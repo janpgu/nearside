@@ -39,6 +39,11 @@ pub enum Request {
     Reverse {
         ticket: u64,
     },
+    Configure {
+        ticket: u64,
+        token: u64,
+        settings: Settings,
+    },
     Input {
         revision: Option<u64>,
         token: u64,
@@ -61,7 +66,9 @@ impl Request {
     // finish a previous drag. A picture change never grants or clears consent.
     pub fn interrupt(&self, gate: &Gate, bundled: bool) {
         match self {
-            Self::Pause | Self::Picture { .. } | Self::Reverse { .. } => gate.pause(),
+            Self::Pause | Self::Picture { .. } | Self::Reverse { .. } | Self::Configure { .. } => {
+                gate.pause()
+            }
             Self::Layout { .. } if bundled => gate.pause(),
             Self::Input { .. } | Self::Enable { .. } => {}
             Self::Layout { .. }
@@ -105,6 +112,21 @@ mod tests {
             Ok(())
         }
         fn wait(&self, _: u64) {}
+    }
+
+    #[test]
+    fn applying_settings_interrupts_queued_input_without_granting_control() {
+        let gate = Gate::default();
+        let before = gate.stamp();
+        Request::Configure {
+            ticket: 1,
+            token: before.token,
+            settings: Settings::for_view(false),
+        }
+        .interrupt(&gate, true);
+        assert!(!gate.allows(before, true, false));
+        assert_eq!(gate.stamp().token, before.token);
+        assert!(!gate.allows(gate.stamp(), false, false));
     }
 
     #[test]

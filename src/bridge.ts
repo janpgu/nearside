@@ -64,6 +64,7 @@ export type Request =
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
   | { type: "reverse"; ticket: number }
+  | { type: "configure"; ticket: number; token: number; settings: Settings }
   | { type: "input"; revision?: number; token: number; input: Input };
 
 export const getStatus = () => invoke<Status>("status");

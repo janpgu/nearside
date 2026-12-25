@@ -84,14 +84,25 @@ impl Approval {
     }
 
     pub fn settings(&self, view: View) -> Settings {
-        self.views.get(&view).copied().unwrap_or_else(|| Settings {
+        if let Some(saved) = self.views.get(&view) {
+            return *saved;
+        }
+        // An absolute mouse follows the displayed frame in all orientations.
+        // Keep explicit calibrations and the fallback of pre-Precise approvals.
+        if self.views.values().any(|entry| entry.mode == Mode::Precise) {
+            return Settings {
+                mode: Mode::Precise,
+                ..Settings::for_view(false)
+            };
+        }
+        Settings {
             mode: if self.pointer {
                 Mode::Pointer
             } else {
                 Mode::Touch
             },
             ..view.defaults()
-        })
+        }
     }
 
     pub fn updated(
@@ -108,26 +119,6 @@ impl Approval {
                 pointer: settings.mode == Mode::Pointer,
                 views: BTreeMap::new(),
             });
-        // One opt-in covers both rotations of the Duo inner panel. Keep
-        // independent axis corrections and leave the outer panel untouched.
-        if settings.mode == Mode::Precise {
-            let other = match view {
-                View::InnerPortrait => Some(View::InnerLandscape),
-                View::InnerLandscape => Some(View::InnerPortrait),
-                _ => None,
-            };
-            if let Some(other) = other
-                && next.settings(other).mode != Mode::Precise
-            {
-                next.views.insert(
-                    other,
-                    Settings {
-                        mode: Mode::Precise,
-                        ..Settings::for_view(false)
-                    },
-                );
-            }
-        }
         next.views.insert(view, settings);
         next
     }
@@ -242,6 +233,28 @@ mod tests {
     }
 
     #[test]
+    fn precise_follows_a_fold_without_overwriting_saved_calibration() {
+        let precise = Settings {
+            mode: Mode::Precise,
+            ..Settings::for_view(false)
+        };
+        let approved = Approval::updated(None, [1; 32], View::Portrait, precise);
+        for view in [
+            View::Portrait,
+            View::Landscape,
+            View::InnerPortrait,
+            View::InnerLandscape,
+        ] {
+            assert_eq!(approved.settings(view), precise);
+        }
+        let custom = Settings::for_view(true);
+        let approved = Approval::updated(Some(&approved), [1; 32], View::InnerLandscape, custom);
+        let approved = Approval::updated(Some(&approved), [1; 32], View::InnerPortrait, precise);
+        assert_eq!(approved.settings(View::InnerLandscape), custom);
+        assert_eq!(approved.settings(View::Portrait), precise);
+    }
+
+    #[test]
     fn upgrading_to_precise_keeps_legacy_outer_settings_and_independent_inner_rotations() {
         let old = serde_json::json!({
             "target":vec![1u8;32], "pointer":false,
@@ -269,7 +282,11 @@ mod tests {
         assert_eq!(next.settings(View::InnerLandscape).mode, Mode::Precise);
         assert_eq!(next.settings(View::Portrait).mode, Mode::Touch);
         assert_eq!(next.settings(View::Portrait).ratio, Ratio::Tall);
-        assert_eq!(next.settings(View::Landscape), Settings::for_view(true));
+        assert_eq!(next.settings(View::Landscape).mode, Mode::Precise);
+        assert_eq!(
+            next.settings(View::Landscape).orientation,
+            Orientation::Portrait
+        );
     }
 
     #[test]

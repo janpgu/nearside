@@ -136,7 +136,10 @@ impl Controller {
         // Reject background events at arrival as well as immediately before transmission.
         if matches!(
             request,
-            Request::Input { .. } | Request::Enable { .. } | Request::Reverse { .. }
+            Request::Input { .. }
+                | Request::Enable { .. }
+                | Request::Reverse { .. }
+                | Request::Configure { .. }
         ) && unsafe { GetForegroundWindow().0 as isize } != self.handle
         {
             self.pause();
@@ -490,22 +493,38 @@ impl Worker {
                 }
                 self.session = Some(Session::new(stamp, settings, preview));
             }
-            Request::Reverse { ticket } => {
+            Request::Reverse { ticket } | Request::Configure { ticket, .. } => {
+                self.refresh(gate);
                 let (Some(session), Some(mirror)) = (&self.session, &self.mirror) else {
                     return Ok(());
                 };
                 if self.status.ticket != ticket
                     || session.stamp != stamp
-                    || session.settings.mode == Mode::Pointer
                     || !gate.allows(stamp, mirror.focused(), false)
-                    || self.saved_settings().is_none()
+                    || (self.status.bundled && self.saved_settings().is_none())
                 {
                     return Ok(());
                 }
-                let mut settings = session.settings;
+                let settings = if let Request::Configure {
+                    token, settings, ..
+                } = request
+                {
+                    if token != stamp.token || !settings.supported(self.discovery.available) {
+                        return Ok(());
+                    }
+                    settings
+                } else {
+                    let mut settings = session.settings;
+                    if settings.mode == Mode::Pointer {
+                        return Ok(());
+                    }
+                    settings.reverse();
+                    settings
+                };
                 let preview = mirror.preview;
-                settings.reverse();
-                self.remember(settings)?;
+                if self.status.bundled {
+                    self.remember(settings)?;
+                }
                 if let Some(session) = &mut self.session {
                     session.settings = settings;
                     session.remap(preview);
