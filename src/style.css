@@ -380,9 +380,6 @@ kbd {
   color: #c5d6da;
 }
 
-.connected {
-  grid-template-rows: 58px minmax(0, 1fr) 54px 84px;
-}
 .connected footer {
   flex-direction: row;
   align-items: center;
@@ -429,6 +426,246 @@ kbd {
     padding-inline: 12px;
   }
   .connected .messages p {
+    font-size: 12px;
+  }
+}
+
+.connected {
+  grid-template-rows: 46px minmax(0, 1fr) 44px 70px;
+}
+.connected header,
+.connected .toolbar,
+.connected footer {
+  min-width: 0;
+  padding-inline: 12px;
+}
+.connected header {
+  gap: 7px;
+}
+.size-actions,
+.size-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.size-actions button,
+.size-actions + .disconnect,
+.size-dialog button {
+  margin-left: 0;
+}
+.size-actions button,
+.connected .disconnect {
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.reset-size span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.size-dialog {
+  color: inherit;
+  width: min(340px, calc(100vw - 16px));
+  border: 1px solid #35404b;
+  border-radius: 14px;
+  padding: 16px;
+  background: #10151d;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+}
+.size-dialog::backdrop {
+  background: #04070bc9;
+}
+.size-dialog form,
+.size-dialog label {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.size-title {
+  margin: 0;
+  justify-content: space-between;
+}
+.size-title strong {
+  font-size: 16px;
+}
+.size-title button {
+  padding: 0 6px;
+}
+.size-dialog label {
+  font-size: 13px;
+  gap: 5px;
+}
+.size-dialog input,
+.size-dialog select {
+  min-width: 0;
+  padding: 6px;
+  width: 100%;
+  border-radius: 6px;
+  background: #1b222d;
+  color: inherit;
+  border: 1px solid #303744;
+  appearance: auto;
+  accent-color: var(--mint);
+  margin: 0;
+}
+.size-dialog p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.measure-line {
+  background: linear-gradient(var(--mint), var(--mint)) center/100% 1px
+    no-repeat;
+  height: 14px;
+  border-inline: 1px solid var(--mint);
+  justify-self: center;
+}
+@media (max-width: 570px) {
+  .connected header strong {
+    display: none;
+  }
+  .connected .toolbar {
+    gap: 5px;
+  }
+  .connected .messages p {
+    -webkit-line-clamp: 1;
+  }
+}
+@media (max-width: 480px) {
+  .connected .disconnect span,
+  .connected header img,
+  .connected .toolbar button span {
+    display: none;
+  }
+  .connected header,
+  .connected .toolbar,
+  .connected footer {
+    padding-inline: 8px;
+  }
+  .connected footer {
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    gap: 4px;
+    padding-block: 4px;
+  }
+  .connected .actions {
+    justify-content: center;
+  }
+  .connected .actions button {
+    min-height: 31px;
+  }
+  .connected .messages div {
+    justify-content: center;
+    font-size: 12px;
+  }
+  .connected .messages p:not(.error) {
+    display: none;
+  }
+  .connected .messages:has(.error) div {
+    display: none;
+  }
+  .connected .messages .error {
+    margin: 0;
+    text-align: center;
+  }
+  .connected .messages:has(.error) .error {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .connected .toolbar label svg {
+    display: none;
+  }
+  .connected .toolbar select {
+    padding: 0 4px;
+    appearance: auto;
+    font-size: 12px;
+  }
+  .simple header strong,
+  .simple .diagram {
+    display: none;
+  }
+  h1 {
+    font-size: 20px;
+  }
+}
+@media (max-width: 350px) {
+  .connected header,
+  .size-actions {
+    gap: 4px;
+  }
+  .connected .badge {
+    font-size: 11px;
+    padding: 3px 5px;
+  }
+  .connected .size-actions button,
+  .connected .disconnect {
+    padding: 0 6px;
+  }
+  .size-dialog {
+    padding: 10px;
+  }
+  .connected .actions {
+    gap: 4px;
+  }
+  .connected .toolbar select {
+    font-size: 11px;
+    padding: 0 1px;
+  }
+  .connected .toolbar .keys {
+    font-size: 11px;
+  }
+  .simple header img,
+  .simple .badge,
+  .broadcast {
+    display: none;
+  }
+  .simple header strong {
+    display: block;
+  }
+  .simple .setup {
+    padding: 0 10px;
+    overflow: auto;
+    justify-content: safe center;
+  }
+}
+@media (max-width: 290px) {
+  .connected .badge i,
+  .connected .toolbar .keys svg,
+  .size-options span {
+    display: none;
+  }
+  .connected .badge {
+    letter-spacing: -0.3px;
+  }
+  .connected .actions .stop-bluetooth {
+    padding: 0 5px;
+  }
+  .connected .input-toggle {
+    padding: 0 7px;
+  }
+  .connected .toolbar select {
+    appearance: none;
+    text-align: center;
+  }
+}
+
+@media (max-width: 250px) {
+  .connected header {
+    padding-inline: 5px;
+  }
+  .connected .badge {
+    font-size: 10px;
+    padding-inline: 3px;
+  }
+  .connected .size-actions button,
+  .connected .disconnect {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .simple .subtle {
+    padding-inline: 5px;
     font-size: 12px;
   }
 }

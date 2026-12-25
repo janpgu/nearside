@@ -47,6 +47,8 @@ beforeEach(() => {
   status = {
     bundled: false,
     stream: null,
+    display: null,
+    monitor: null,
     remembered: false,
     activeSettings: null,
     receiverPin: null,

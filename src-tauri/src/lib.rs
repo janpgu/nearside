@@ -5,4 +5,5 @@ pub mod input;
 pub mod reports;
 pub mod runtime;
 pub mod safety;
+pub mod sizing;
 pub mod video;

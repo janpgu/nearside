@@ -6,6 +6,8 @@ mod bluetooth;
 mod controller;
 #[cfg(windows)]
 mod receiver;
+#[cfg(windows)]
+mod window_size;
 
 #[cfg(windows)]
 use controller::{Controller, Request, Status};
@@ -22,6 +24,40 @@ fn status(controller: State<'_, Controller>) -> Status {
 #[tauri::command]
 fn request(controller: State<'_, Controller>, request: Request) -> Result<(), String> {
     controller.dispatch(request)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn size_window(
+    window: WebviewWindow,
+    controller: State<'_, Controller>,
+    stream: Option<u64>,
+    frame: Option<nearside::sizing::Frame>,
+    reset: bool,
+) -> Result<(), String> {
+    if !cfg!(feature = "bundled-receiver")
+        || frame.is_some_and(|f| !f.valid())
+        || frame.is_some() != stream.is_some()
+    {
+        return Err("Invalid mirror dimensions.".into());
+    }
+    if let Some(id) = stream
+        && controller.stream(id).is_none()
+    {
+        return Ok(());
+    }
+    let (send, mut recv) = tauri::async_runtime::channel(1);
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    window
+        .run_on_main_thread(move || {
+            let _ = send.try_send(window_size::update(
+                windows::Win32::Foundation::HWND(handle as *mut _),
+                frame,
+                reset,
+            ));
+        })
+        .map_err(|e| e.to_string())?;
+    recv.recv().await.ok_or("Window was closed.")?
 }
 
 #[cfg(windows)]
@@ -58,6 +94,9 @@ fn main() {
             let window = app
                 .get_webview_window("main")
                 .ok_or("Missing main window")?;
+            if cfg!(feature = "bundled-receiver") {
+                window_size::install(window.hwnd()?)?;
+            }
             app.manage(Controller::start(window.hwnd()?));
             Ok(())
         })
@@ -74,7 +113,13 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![status, request, launch, frame])
+        .invoke_handler(tauri::generate_handler![
+            status,
+            request,
+            launch,
+            frame,
+            size_window
+        ])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");
 }

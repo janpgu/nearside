@@ -35,12 +35,16 @@ import {
   type Settings,
   type Status,
 } from "./bridge";
+import { MirrorSize } from "./MirrorSize";
+import { clearSize } from "./sizing";
 import { play } from "./video";
 import "./style.css";
 
 const empty: Status = {
   bundled: true,
   stream: null,
+  display: null,
+  monitor: null,
   remembered: false,
   activeSettings: null,
   receiverPin: null,
@@ -204,6 +208,7 @@ export function App() {
     return () => {
       stopVideo.current?.();
       stopVideo.current = null;
+      void clearSize().catch((e: unknown) => setError(String(e)));
     };
   }, [status.stream]);
 
@@ -305,14 +310,30 @@ export function App() {
                   ? "Waiting for iPhone"
                   : "Standby"}
         </span>
+        {status.attached &&
+          status.display &&
+          status.monitor &&
+          status.stream !== null && (
+            <MirrorSize
+              key={status.display.key + status.monitor.id}
+              stream={status.stream}
+              display={status.display}
+              monitor={status.monitor}
+              stage={stage}
+              pause={() => send({ type: "pause" })}
+              onError={setError}
+            />
+          )}
         {status.bundled ? (
           status.stream !== null || status.receiverPin ? (
             <button
-              className="subtle"
+              className="subtle disconnect"
+              aria-label={status.attached ? "Disconnect" : "Stop receiver"}
+              title={status.attached ? "Disconnect" : "Stop receiver"}
               onClick={() => send({ type: "stopReceiver" })}
             >
               <Square />
-              {status.attached ? "Disconnect" : "Stop receiver"}
+              <span>{status.attached ? "Disconnect" : "Stop receiver"}</span>
             </button>
           ) : status.remembered ? (
             <button className="subtle" onClick={() => send({ type: "forget" })}>
@@ -427,21 +448,25 @@ export function App() {
               <>
                 <button
                   className="subtle"
+                  title="Home"
+                  aria-label="Home"
                   disabled={!consumer}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => input({ type: "home", twice: false })}
                 >
                   <House />
-                  Home
+                  <span>Home</span>
                 </button>
                 <button
                   className="subtle"
                   disabled={!consumer}
                   onMouseDown={(e) => e.preventDefault()}
+                  title="App switcher"
+                  aria-label="App switcher"
                   onClick={() => input({ type: "home", twice: true })}
                 >
                   <Layers />
-                  App switcher
+                  <span>App switcher</span>
                 </button>
                 <span className="keys">
                   <Keyboard />
@@ -485,7 +510,9 @@ export function App() {
                       })
                     }
                   >
-                    <option value="full">Full frame</option>
+                    <option value="full">
+                      {status.bundled ? "Auto" : "Full frame"}
+                    </option>
                     <option value="wide">11 × 16</option>
                     <option value="tall">9 × 19.5</option>
                     <option value="classic">9 × 16</option>

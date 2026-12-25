@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import type { Display, Monitor } from "./sizing";
+
 export interface Status {
+  display: Display | null;
+  monitor: Monitor | null;
   bundled: boolean;
   stream: number | null;
   remembered: boolean;

@@ -12,7 +12,9 @@ use nearside::{
     video::Video,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
+    fmt::Write,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -61,12 +63,21 @@ pub enum Request {
     },
 }
 
+#[derive(Clone, Serialize)]
+struct Display {
+    key: String,
+    width: i32,
+    height: i32,
+}
+
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     bundled: bool,
     receiver_pin: Option<String>,
     stream: Option<u64>,
+    display: Option<Display>,
+    monitor: Option<crate::window_size::Monitor>,
     remembered: bool,
     active_settings: Option<Settings>,
     attached: bool,
@@ -150,7 +161,11 @@ impl Controller {
     }
 
     pub fn status(&self) -> Status {
-        self.shared.status.lock().unwrap().clone()
+        let mut status = self.shared.status.lock().unwrap().clone();
+        if status.display.is_some() {
+            status.monitor = crate::window_size::monitor(HWND(self.handle as *mut _));
+        }
+        status
     }
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
@@ -262,6 +277,7 @@ impl Worker {
         self.mirror = None;
         self.receiver = None;
         self.status.stream = None;
+        self.status.display = None;
         self.bluetooth = None;
         self.discovery = Discovery::default();
         self.status.ticket += 1;
@@ -396,7 +412,20 @@ impl Worker {
                 self.stop(gate);
                 self.restore.changed(Instant::now());
                 self.mirror = None;
+                let sender = video.sender().ok_or("Video source unavailable.")?;
+                let key = Sha256::new()
+                    .chain_update(b"Nearside display settings")
+                    .chain_update(sender)
+                    .finalize();
                 self.mirror = Some(Mirror::video(window, video, width, height)?);
+                self.status.display = Some(Display {
+                    key: key.iter().fold(String::with_capacity(64), |mut out, b| {
+                        write!(out, "{b:02x}").unwrap();
+                        out
+                    }),
+                    width,
+                    height,
+                });
                 self.status.ticket += 1;
             }
             Request::StopReceiver => self.disconnect(gate),
