@@ -816,3 +816,132 @@ it("pauses gestures while editing and applies settings to the active session onl
     request: expect.objectContaining({ type: "enable" }),
   });
 });
+
+const clipInfo = {
+  addresses: ["192.168.10.2"],
+  host: "SHA256:pc",
+  paired: null,
+  candidate: null,
+  automatic: false,
+};
+
+async function activeMirror() {
+  status.bundled = status.attached = status.bluetooth = true;
+  status.token = 8;
+  status.available = [true, true, true, true, true];
+  await render();
+  calls.mockClear();
+}
+
+function chord(code: string, repeat = false) {
+  stage().dispatchEvent(
+    new KeyboardEvent("keydown", {
+      code,
+      ctrlKey: true,
+      shiftKey: true,
+      repeat,
+      bubbles: true,
+    }),
+  );
+}
+
+it("pairs clipboard separately and requires an explicit key match", async () => {
+  await activeMirror();
+  expect(calls).not.toHaveBeenCalledWith("clipboard", expect.anything());
+  calls.mockImplementation(async (command, args) => {
+    if (command === "status") return structuredClone(status);
+    if (command !== "clipboard") return;
+    const { action } = args as { action: { type: string } };
+    return {
+      ...clipInfo,
+      candidate: action.type === "pair" ? "SHA256:phone" : null,
+      paired: ["confirm", "assign"].includes(action.type)
+        ? clipInfo.addresses[0]
+        : null,
+    };
+  });
+  await act(async () => clickLabel("Universal Clipboard"));
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "inspect" },
+  });
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    clipInfo.host,
+  );
+  expect(button("Send to iPhone")).toBeUndefined();
+  await act(async () => button("Start pairing").click());
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "pair", address: "192.168.10.2" },
+  });
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    "SHA256:phone",
+  );
+  chord("KeyV");
+  expect(button("Send to iPhone")).toBeUndefined();
+  await act(async () => button("Hashes match").click());
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "confirm", phone: "SHA256:phone" },
+  });
+  expect(button("Send to iPhone")).toBeDefined();
+  expect(
+    document.querySelector<HTMLInputElement>(".clip-check input")?.checked,
+  ).toBe(false);
+  await act(async () => button("From PC · Ctrl+Shift+8").click());
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "assign", receive: false },
+  });
+  expect(calls).not.toHaveBeenCalledWith("clipboard", {
+    token: 8,
+    action: { type: "send" },
+  });
+  await act(async () => button("Forget clipboard pairing").click());
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "forget" },
+  });
+});
+
+it("uses separate transfer hotkeys only on the active mirror and never auto-pastes", async () => {
+  await activeMirror();
+  calls.mockImplementation(async (cmd) =>
+    cmd === "status"
+      ? structuredClone(status)
+      : { ...clipInfo, paired: clipInfo.addresses[0] },
+  );
+  await act(async () => {
+    chord("KeyV");
+    chord("KeyV", true);
+  });
+  expect(calls.mock.calls).toEqual([
+    ["clipboard", { token: 8, action: { type: "send" } }],
+  ]);
+  await act(async () => chord("KeyC"));
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "receive" },
+  });
+  expect(document.body.textContent).toContain("Copied to Windows");
+  press("v", "KeyV", true);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "input", token: 8, input: { type: "edit", paste: true } },
+  });
+  press("c", "KeyC", true);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "input", token: 8, input: { type: "edit", paste: false } },
+  });
+  calls.mockClear();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  chord("KeyV");
+  status.token = null;
+  await tick();
+  chord("KeyC");
+  expect(calls).not.toHaveBeenCalledWith("clipboard", expect.anything());
+  expect(
+    document.querySelector('button[aria-label="Universal Clipboard"]'),
+  ).toBeNull();
+});

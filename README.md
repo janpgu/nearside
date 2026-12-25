@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. The 0.6.0 interface, window restoration, physical sizing and latency still need hardware checks.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. Window restoration, physical sizing, latency and the 0.7.0 clipboard flow still need device tests.
 
 ## Try it on Windows
 
@@ -19,7 +19,38 @@ The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](http
 
 AirPlay and Bluetooth are independent. Nearside remembers one association in `%LOCALAPPDATA%\Nearside\control.json` as a digest of the AirPlay sender public key and Windows Bluetooth device ID, plus touch settings for portrait and landscape, tracked separately for a detected Duo inner display. A changed identity needs approval again. Forgetting control leaves system pairing intact. Each connection accepts one video stream. Nearside cannot detect every frozen picture. Stop input if the image stalls. There are no global keyboard hooks, network control API, recordings or content logs.
 
-### Use Precise on both Duo displays
+## Universal Clipboard (experimental)
+
+Transfer one item at a time with the bundled app and an approved, focused mirror. The clipboard button appears next to **App switcher** when input is active. There is no background clipboard monitor. Apple Shortcuts setup is manual. Start with harmless text.
+
+| In the focused mirror | Action |
+| --- | --- |
+| Ctrl+Shift+V | Send the current Windows clipboard to **From PC** |
+| Ctrl+Shift+C | Get the current iPhone clipboard through **To PC**, replacing the Windows clipboard |
+| Ctrl+C or Ctrl+V | Copy or paste on the iPhone using its Bluetooth keyboard |
+
+Copy first, transfer second, then paste once the Shortcut finishes. A successful send means the data left Nearside. It cannot confirm iOS permission prompts or a completed paste.
+
+### Pair Shortcuts once
+
+1. Open **Universal Clipboard**. Choose the private IPv4 address of the PC adapter on the same subnet as the iPhone. If Windows asks, allow Nearside only on your trusted private network. Keep the mirror focused. If a firewall prompt interrupts pairing, retry afterward.
+2. On iPhone, create **From PC** in Shortcuts. Add [Run Script Over SSH](https://matthewcassinelli.com/actions/run-script-over-ssh/) with the shown PC address, port `48371`, user `nearside`, authentication **SSH Key** and script `get`. Use an [Ed25519 key](https://rosemaryorchard.com/blog/shortcuts-adds-support-for-ssh-keys/). Leave Input empty. No Windows account password or Windows SSH service is needed.
+3. Select **Start pairing** in Nearside, then run that single action within 90 seconds. Verify the PC host fingerprint on the phone before trusting it. On the PC compare the displayed phone fingerprint with **SSH Key → SHA256** in the Shortcut and approve only an exact match within two minutes. Pairing sends a fixed sample. It cannot read either clipboard.
+4. Review any [Shortcuts permissions](https://support.apple.com/guide/shortcuts/adjust-privacy-settings-apd961a4fc65/ios) for the local network, scripts and clipboard. If iOS restricts scripts, review [Apple's advanced settings](https://support.apple.com/guide/shortcuts/apdfeb05586f/ios). Only run actions you trust. Stop on any unexpected key change.
+
+### Complete the two Shortcuts
+
+- **From PC** (text first) — After `get`, add **Base64 Encode**, change it to **Decode**, then **Get Text from Input** and **Copy to Clipboard** with **Local Only** enabled. Copy a short sentence on Windows. Press Ctrl+Shift+V in the mirror and run From PC within 45 seconds. Once it finishes, paste into a blank note.
+- **Add images** — After Decode, use **If** on the original SSH result as text. If it begins with `iVBORw0KGgo`, use **Get Images from Input** on the decoded file. Otherwise use **Get Text from Input** on that file. End If and copy the **If Result**. The prefix identifies the PNG sent by Nearside.
+- **To PC** — Create a second Shortcut with **Get Clipboard → Base64 Encode → Run Script Over SSH**. Choose no line breaks. Reuse the same host, port, user and SSH key. Set the script to just `put` and the SSH **Input** field to the encoded result. Never put clipboard data in the script. Copy on iPhone, press Ctrl+Shift+C in the mirror, then run To PC within 45 seconds. Wait for **Copied to Windows** before switching apps.
+
+**Optional keyboard automation.** In [Full Keyboard Access](https://support.apple.com/guide/iphone/control-iphone-with-an-external-keyboard-ipha4375873f/ios) → Commands, assign Control+Shift+8 to From PC and Control+Shift+9 to To PC. While iPhone waits for each key combination, use the matching button under **Keyboard automation** in Nearside. Then select **Trigger Shortcuts over Bluetooth**. Check ordinary typing, Space, arrows and both transfers in Notes. If iOS intercepts typing, disable automation and Full Keyboard Access and start the Shortcuts manually.
+
+**Limits and privacy.** The app accepts UTF-8 text, PNG and JPEG up to 8 MiB, 16 megapixels and 8192 pixels per side. Convert HEIC to PNG or JPEG in To PC before encoding. Windows text takes precedence when both formats exist. Verify Unicode, newlines and a small screenshot in both directions. Check that switching away, Esc, a fold or a disconnect cancels a waiting transfer. Already sent bytes cannot be recalled.
+
+Nearside opens one temporary SSH connection with [russh](https://docs.rs/russh/) on the selected interface. It accepts only the expected verb and never runs a shell or forwards ports. The Shortcuts key is bound to the approved AirPlay and Bluetooth pair. [Windows DPAPI](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the host key and binding under `%LOCALAPPDATA%\Nearside`. Nearside neither saves nor logs clipboard contents. Other apps with clipboard access may still see them. **Forget clipboard pairing** removes the binding. **Forget control** removes both approvals. If the PC address changes, update both Shortcuts and pair again.
+
+## Use Precise on both Duo displays
 
 The bottom bar has **Home**, **App switcher**, a **Control** switch and **Control settings** (sliders). You can change modes while connected. Select **Precise** and **Apply changes** to update the current view. With input off, use **Enable input**. Nearside keeps your saved choices for each display and orientation. Once you choose Precise, new views use it automatically. Set **Picture ratio** to **Auto** for an uncropped frame.
 
@@ -123,7 +154,5 @@ Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTo
 Precise adapts the [absolute mouse report](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/HIDReportMap.swift) and [click timing](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/Input.swift) from iPhone Use by NewWave AI ([MIT notice](THIRD-PARTY-NOTICES.txt)). Precise waits 60 ms after positioning. Both pointer modes hold a click for at least 80 ms unless interrupted. Each mode releases its own button and retries a failed release once.
 
 The installer includes [UxPlay](https://github.com/FDH2/UxPlay/blob/026f9ba0a59d41002958e32f594c50d4be12c687/LICENSE) as a separate GPLv3 process. The [Windows patch](packaging/windows/uxplay.patch) reads a random per-launch PIN from a private stdin pipe, limits failed attempts, checks for parent exit and supplies the sender key and framed H.264 to Nearside through a private output pipe. Receiver logs are discarded. The PIN stays out of command arguments and files. Its runtime libraries remain separate DLLs. See `receiver/licenses` in the installation for component notices.
-
-Next experiment after reliable control is user-triggered text and image transfer with local pairing, Shortcuts and Full Keyboard Access. First check typing conflicts and permission prompts. Screenshots, edge control, files, notifications, media and battery are later research.
 
 

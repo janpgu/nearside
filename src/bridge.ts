@@ -48,6 +48,7 @@ export type Input =
   | { type: "up" | "leave" }
   | { type: "wheel"; point: Point; down: boolean }
   | { type: "key"; code: string; shift: boolean }
+  | { type: "edit"; paste: boolean }
   | { type: "home"; twice: boolean };
 
 export type Request =
@@ -87,3 +88,22 @@ export function area(element: HTMLElement): Area {
     height: px(bottom) - px(top),
   };
 }
+
+export type ClipboardAction =
+  | { type: "inspect" | "send" | "receive" | "forget" }
+  | { type: "pair"; address: string }
+  | { type: "confirm"; phone: string }
+  | { type: "assign"; receive: boolean }
+  | { type: "automate"; enabled: boolean };
+
+export interface ClipboardInfo {
+  addresses: string[];
+  host: string;
+  paired: string | null;
+  candidate: string | null;
+  automatic: boolean;
+}
+
+// Clipboard data and private keys never cross the WebView boundary.
+export const clipboard = (token: number, action: ClipboardAction) =>
+  invoke<ClipboardInfo>("clipboard", { token, action });

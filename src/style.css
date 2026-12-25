@@ -707,3 +707,136 @@ dialog .primary {
     margin-left: 0;
   }
 }
+.clipboard[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.clipboard .size-title strong {
+  font-size: 16px;
+}
+.clipboard h2 {
+  margin: 0;
+}
+.clipboard code,
+.clipboard dl {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  background: #101115;
+  border-radius: 9px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.clipboard code {
+  display: block;
+  margin-top: 5px;
+  user-select: text;
+  color: var(--accent);
+}
+.clipboard dl {
+  grid-template-columns: auto 1fr;
+}
+.clipboard dt {
+  color: var(--muted);
+}
+.clipboard dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+.clipboard summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.clipboard details {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.clipboard details p,
+.clipboard .quiet {
+  margin-top: 10px;
+}
+.clipboard .clip-check {
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+}
+.clipboard input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+.transfer-actions {
+  display: grid;
+  gap: 7px;
+}
+.transfer-actions button {
+  height: 42px;
+  width: 100%;
+  padding: 0 10px;
+  justify-content: start;
+}
+.transfer-actions svg {
+  color: var(--accent);
+}
+.transfer-actions kbd {
+  margin-left: auto;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+}
+.clip-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: absolute;
+  bottom: 54px;
+  right: 8px;
+  left: 8px;
+  margin: auto;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  background: #202329fa;
+  padding: 6px 6px 6px 13px;
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 22px #0005;
+  border-radius: 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.clip-notice button {
+  flex-shrink: 0;
+}
+@media (max-width: 265px) {
+  .connected footer .switch {
+    padding-inline: 3px;
+  }
+  .clip-notice {
+    font-size: 11px;
+  }
+  .clipboard dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clipboard dd {
+    text-align: left;
+  }
+}
+
+@media (max-width: 308px) {
+  .transfer-actions kbd {
+    display: none;
+  }
+}
+
+.assign {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+}
+.assign button {
+  font-size: 12px;
+  padding: 0 4px;
+}

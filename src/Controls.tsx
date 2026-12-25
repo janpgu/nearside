@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
+import { ClipboardPanel } from "./Clipboard";
 import type { Input, Request, Settings, Status } from "./bridge";
 
 const modes = { precise: "Precise", touch: "Zoom tap", pointer: "Pointer" };
@@ -133,6 +134,16 @@ export function Controls({
             >
               <Layers />
             </button>
+            {status.bundled && status.token !== null && (
+              <ClipboardPanel
+                token={status.token}
+                paused={paused}
+                keyboard={keyboard}
+                pause={() => send({ type: "pause" })}
+                restoreFocus={restoreFocus}
+                edit={(paste) => input({ type: "edit", paste })}
+              />
+            )}
             <span
               className="keys"
               title={keyboard ? "Keyboard available" : "Keyboard unavailable"}
