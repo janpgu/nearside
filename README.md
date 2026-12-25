@@ -4,7 +4,7 @@
 
 A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone. Start Screen Mirroring yourself. Nearside displays a running [UxPlay](https://github.com/FDH2/UxPlay) window through [Windows desktop composition](https://learn.microsoft.com/windows/win32/dwm/thumbnail-ovw) and presents the PC as a Bluetooth LE keyboard, touch digitizer and mouse.
 
-No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required by this design. It does not provide a private locked-phone session. **Windows and iPhone interoperability and latency remain unverified.** Use a non-sensitive test screen.
+No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required by this design. It does not provide a private locked-phone session. One Windows 11 setup has demonstrated mirroring, pairing and mouse taps. Tap accuracy and latency still need hardware testing. Use a non-sensitive test screen.
 
 ## Try it on Windows
 
@@ -20,7 +20,7 @@ No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phon
 
 3. **Pair for control.** Choose **Start Bluetooth** and allow about three seconds for Windows to start advertising. When Nearside shows the PC name, select it in iPhone **Settings → Bluetooth** and verify the pairing prompts. If advertising fails, check the status and Windows error shown in Nearside. The adapter must support the [LE peripheral role](https://learn.microsoft.com/uwp/api/windows.devices.bluetooth.bluetoothadapter.isperipheralrolesupported) and Windows must allow a local HID service. Mirroring works independently of Bluetooth.
 
-4. **Try a tap.** Enable **Settings → Accessibility → Zoom** on the phone and leave magnification at 1×. Select **Zoom tap**, portrait and the matching ratio (9 × 19.5 for most modern iPhones, 9 × 16 for older displays). Check that the paired name matches the phone you see. AirPlay and Bluetooth are independent. Choose **Enable input** and click a digit in Calculator. Try basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note.
+4. **Try a tap.** Enable **Settings → Accessibility → Zoom** on the phone and leave magnification at 1×. Start with **Zoom tap**, **Portrait** and **Full frame**. Check that the paired name matches the phone you see. AirPlay and Bluetooth are independent. Choose **Enable input** and click **7**, **9** and **÷** in Calculator to test the left, center and right columns. Try basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note.
 
 5. **Stop with Esc** or switch windows. Input requires focus, explicit enablement and one paired subscriber. A pending press can finish with its matching release to prevent stuck keys. Changes to subscriptions disarm control. **Stop Bluetooth** ends advertising. Stop Screen Mirroring separately and exit UxPlay when finished. Nearside has no global keyboard hooks, network control API, recording or content logs.
 
@@ -28,7 +28,8 @@ No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phon
 
 - If the PC is missing from iPhone Bluetooth settings, keep one instance of Nearside open. Try **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**. Report the HID and Battery statuses from Nearside. **Started** means Windows accepted the broadcast. **Partial** means Windows omitted some data. Neither confirms the iPhone received it. **No subscribers** means there are no active input subscriptions.
 - Nearside publishes the [Bluetooth HID profile’s Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hogp_v1-2_1777405843/HOGP_v1.2/out/en/index-en.html) where supported. Its fixed 100% represents the externally powered virtual accessory. Nearside reads neither device’s battery. If Windows blocks the Battery Service, Nearside still attempts HID alone.
-- Try center and corner targets, then resize Nearside. Click black margins and confirm nothing happens. After rotating the phone, disarm and choose **Top left** or **Top right** according to the physical top edge. Mapping assumes a centered, uncropped picture. Orientation and ratio are manual.
+- **Full frame** maps the entire UxPlay video window. Nearside's own margins always ignore clicks. If UxPlay itself adds black bars, press **Esc** and choose the phone's portrait ratio to exclude those bars. Use **11 × 16** for a wider display, **9 × 19.5** for a tall display or **9 × 16** for a classic widescreen display. The presets assume a centered, uncropped picture.
+- Test center and corner targets again after resizing Nearside. After rotating the phone, disarm and choose **Top left** or **Top right** according to the physical top edge.
 - If Zoom taps fail, try **Pointer** with [AssistiveTouch](https://support.apple.com/en-us/111775) enabled. Move within the picture and click where the **iPhone pointer** lands. Relative movement and acceleration can separate the two cursors.
 - Test Esc, Alt+Tab, Bluetooth loss, a second subscriber and closing UxPlay. Confirm that typing stays local and control requires re-enabling. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
 - Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps and report median and p95. **Under 150 ms** is a goal.

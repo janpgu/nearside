@@ -8,14 +8,22 @@ internal sealed class MirrorForm : Form
 {
     private static readonly Color Surface = Color.FromArgb(29, 38, 48);
     private static readonly Color Accent = Color.FromArgb(13, 126, 116);
+    private static readonly (string Label, Size? Portrait)[] ScreenRatios =
+    [
+        ("Full frame", null),
+        ("9 × 19.5", new Size(18, 39)),
+        ("9 × 16", new Size(9, 16)),
+        ("11 × 16", new Size(11, 16))
+    ];
+
     private readonly Button attach = Button("Attach UxPlay");
     private readonly Button bluetooth = Button("Start Bluetooth");
     private readonly Button enable = Button("Enable input");
     private readonly ComboBox rotation = Choice("Phone orientation", "Portrait", "Top left", "Top right", "Upside down");
-    private readonly ComboBox shape = Choice("Screen ratio", "9 × 19.5", "9 × 16");
+    private readonly ComboBox shape = Choice("Screen ratio", [.. ScreenRatios.Select(ratio => ratio.Label)]);
     private readonly ComboBox mode = Choice("Input method", "Zoom tap", "Pointer");
     private readonly Label connection = Status("Bluetooth sharing is off.");
-    private readonly Label guidance = Status("Select the phone’s orientation and screen ratio before enabling input.");
+    private readonly Label guidance = Status("Use Full frame unless UxPlay adds black bars around the picture.");
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 750 };
     private UxPlayMirror? mirror;
     private HidPeripheral? hid;
@@ -34,7 +42,7 @@ internal sealed class MirrorForm : Form
     private Orientation Rotation => (Orientation)rotation.SelectedIndex;
     private Rectangle Canvas => new(0, Px(66), ClientSize.Width, ClientSize.Height - Px(184));
     private Rectangle Picture => mirror is null ? Rectangle.Empty :
-        Geometry.Picture(mirror.Preview, shape.SelectedIndex == 0 ? new Size(18, 39) : new Size(9, 16), Rotation);
+        Geometry.Picture(mirror.Preview, ScreenRatios[shape.SelectedIndex].Portrait, Rotation);
 
     public MirrorForm()
     {

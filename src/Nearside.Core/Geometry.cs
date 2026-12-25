@@ -19,10 +19,16 @@ public static class Geometry
         return new(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height);
     }
 
-    // The receiver and the app can each add their own letterboxing.
-    public static Rectangle Picture(Rectangle preview, Size portrait, Orientation orientation) =>
-        Fit(preview, orientation is Orientation.TopLeft or Orientation.TopRight
-            ? new Size(portrait.Height, portrait.Width) : portrait);
+    // The preview already excludes Nearside's margins. Only fit a second time
+    // when the user specifies a ratio to exclude bars inside UxPlay itself.
+    public static Rectangle Picture(Rectangle preview, Size? portrait, Orientation orientation)
+    {
+        if (portrait is not { } size)
+            return preview;
+
+        return Fit(preview, orientation is Orientation.TopLeft or Orientation.TopRight
+            ? new Size(size.Height, size.Width) : size);
+    }
 
     public static TouchPoint? Map(Point click, Rectangle picture, Orientation orientation)
     {
