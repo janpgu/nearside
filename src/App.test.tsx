@@ -683,3 +683,48 @@ it("sends a precise wheel turn at the scaled cursor position only while active",
   wheel({ deltaY: -100 });
   expect(calls).not.toHaveBeenCalled();
 });
+
+it.each(["blur", "Escape", "leave", "resize", "click"])(
+  "cancels a queued Precise scroll on %s",
+  async (action) => {
+    status.bundled = status.bluetooth = status.attached = true;
+    status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
+    status.available = [false, false, false, false, true];
+    status.activeSettings = {
+      mode: "precise",
+      orientation: "portrait",
+      ratio: "full",
+    };
+    status.token = 4;
+    await render();
+    calls.mockClear();
+    stage().dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, deltaY: 400 }),
+    );
+    expect(calls).toHaveBeenCalledTimes(1);
+    act(() => {
+      if (action === "Escape") press("Escape", "Escape");
+      else if (action === "leave")
+        stage().dispatchEvent(
+          new PointerEvent("pointerout", { bubbles: true }),
+        );
+      else if (action === "click") {
+        stage().setPointerCapture = vi.fn();
+        stage().dispatchEvent(
+          new PointerEvent("pointerdown", {
+            button: 0,
+            isPrimary: true,
+            bubbles: true,
+          }),
+        );
+      } else window.dispatchEvent(new Event(action));
+    });
+    calls.mockClear();
+    await tick();
+    expect(calls).not.toHaveBeenCalledWith("request", {
+      request: expect.objectContaining({
+        input: expect.objectContaining({ type: "wheel" }),
+      }),
+    });
+  },
+);

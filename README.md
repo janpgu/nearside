@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. Precise wheel scrolling in 0.5.2, physical sizing and latency still need hardware verification.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. Precise scrolling worked in 0.5.2 but was inverted and uneven. The 0.5.3 direction and pacing changes, physical sizing and latency still need hardware verification.
 
 ## Try it on Windows
 
@@ -26,8 +26,8 @@ Nearside saves the outer and inner display settings separately. If a display sti
 - To hide the floating menu, turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) while leaving **AssistiveTouch** on. The pointer remains visible during use.
 - In Calculator, hover over **7**, **9** and **0**. Start at **0°** and use **Ctrl+R** to rotate the mapping by 90° if needed. Click one digit and check that it appears exactly once. Repeat on the other display.
 - If the pointer moves but clicks do nothing, check the main **AssistiveTouch** switch first. **Pointer release sent** confirms Windows sent the release. Only the phone can show whether the click took effect.
-- In a long Settings list, hover over the middle and turn the wheel one notch each way. Check that the list moves without opening a row. Repeat folded and unfolded. Precise sends a native wheel event at the pointer position. iOS offers [Scrolling Speed](https://support.apple.com/en-gb/guide/iphone/iphec6e1e60b/27/ios/27) under **Settings → Accessibility → Pointer Control**.
-- **Upgrading to 0.5.2** adds a wheel to the Precise Bluetooth mouse. Try the existing pairing first. If scrolling still fails, the pointer stops working or **Re-pair Bluetooth** persists, iOS may have [cached the old report map](https://github.com/onehumanbeing/esp32-iphone-agent/issues/203). Forget the PC in iPhone Bluetooth settings and pair it again with Nearside running. Verify the pairing prompts and reselect **Precise** if prompted.
+- In a long Settings list, turn the wheel down to reveal later items. Scroll quickly, reverse direction and switch windows. Check that scrolling stops and no row opens. Repeat folded and unfolded. Precise combines fractional motion and sends bursts as evenly spaced wheel steps. iOS offers [Scrolling Speed](https://support.apple.com/en-gb/guide/iphone/iphec6e1e60b/27/ios/27) under **Settings → Accessibility → Pointer Control**.
+- **Upgrading from 0.5.2 to 0.5.3** keeps the Bluetooth profile unchanged. Use the existing pairing. If scrolling still fails, the pointer stops working or **Re-pair Bluetooth** persists, iOS may have [cached the old report map](https://github.com/onehumanbeing/esp32-iphone-agent/issues/203). Forget the PC in iPhone Bluetooth settings and pair it again with Nearside running. Verify the pairing prompts and reselect **Precise** if prompted.
 
 ### Match the device screen
 

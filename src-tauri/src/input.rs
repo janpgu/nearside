@@ -310,10 +310,11 @@ impl Session {
                 let Some(at) = map(point) else { return Ok(()) };
                 let direction = if down { -1 } else { 1 };
                 if precise {
-                    // The wheel and its target belong to the same HID mouse.
+                    // AssistiveTouch on the Duo scrolls the opposite way to the
+                    // Windows wheel convention used by the relative mouse.
                     out.send(
                         Report::Absolute,
-                        &reports::absolute(at, false, direction),
+                        &reports::absolute(at, false, -direction),
                         false,
                     )?;
                 } else if self.settings.mode == Mode::Pointer {
@@ -821,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn precise_wheel_uses_the_rotated_target_without_clicking_or_repeating() {
+    fn precise_wheel_compensates_for_ios_direction_and_preserves_rotated_aim() {
         use Event::Frame;
         let out = PointerLog::default();
         let mut s = session();
@@ -835,8 +836,8 @@ mod tests {
         assert_eq!(
             *out.0.borrow(),
             [
-                Frame(Report::Absolute, vec![0, 0, 0, 0, 64, 255], false),
-                Frame(Report::Absolute, vec![0, 0, 64, 0, 0, 1], false),
+                Frame(Report::Absolute, vec![0, 0, 0, 0, 64, 1], false),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 0, 255], false),
                 Frame(Report::Absolute, vec![0, 0, 64, 0, 0, 0], false),
             ]
         );

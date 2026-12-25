@@ -41,6 +41,7 @@ import {
 import { MirrorSize } from "./MirrorSize";
 import { clearSize, duoScreen } from "./sizing";
 import { play } from "./video";
+import { PreciseWheel } from "./wheel";
 import "./style.css";
 
 const modeNames = { touch: "Zoom tap", precise: "Precise", pointer: "Pointer" };
@@ -88,6 +89,7 @@ export function App() {
   const lastMove = useRef(-Infinity);
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
+  const preciseWheel = useRef(new PreciseWheel());
   const simple = status.bundled && !status.attached;
   const armed = status.token !== null;
   const paused = armed && (!focused || status.layoutPending);
@@ -101,13 +103,24 @@ export function App() {
     window.clearTimeout(hoverTimer.current);
     hoverTimer.current = undefined;
   }, []);
-  useEffect(
-    () => cancelHover,
-    [cancelHover, status.token, status.display?.revision, settings.mode],
-  );
+  useEffect(() => {
+    const wheel = preciseWheel.current;
+    return () => {
+      cancelHover();
+      wheel.reset();
+    };
+  }, [
+    cancelHover,
+    status.token,
+    status.display?.revision,
+    status.layoutPending,
+    settings.mode,
+  ]);
 
   const send = useCallback(
     (command: Request) => {
+      if (command.type !== "input" || command.input.type !== "wheel")
+        preciseWheel.current.reset();
       if (command.type !== "input" || command.input.type !== "move")
         cancelHover();
       if (
@@ -195,6 +208,7 @@ export function App() {
     if (!status.attached) return;
     let timer: number;
     const schedule = () => {
+      preciseWheel.current.reset();
       window.clearTimeout(timer);
       timer = window.setTimeout(measure, 60);
     };
@@ -321,6 +335,7 @@ export function App() {
     const elapsed = event.timeStamp - lastMove.current;
     const position = point(event);
     if (precise) {
+      preciseWheel.current.reset();
       // Send the final hover even when the mouse stops between BLE updates.
       cancelHover();
       if (paused) return;
@@ -456,18 +471,23 @@ export function App() {
         onLostPointerCapture={() => input({ type: "up" })}
         onPointerLeave={() => input({ type: "leave" })}
         onWheel={(e) => {
+          if (!armed || paused || e.ctrlKey || e.buttons & 1 || !e.deltaY)
+            return;
+          const position = point(e);
+          if (precise) {
+            cancelHover();
+            preciseWheel.current.push(e.deltaY, e.deltaMode, (down) =>
+              input({ type: "wheel", point: position, down }),
+            );
+            return;
+          }
           if (
-            !armed ||
-            paused ||
-            e.ctrlKey ||
-            e.buttons & 1 ||
-            !e.deltaY ||
             e.timeStamp - lastScroll.current <
-              (settings.mode === "touch" ? 170 : precise ? 30 : 40)
+            (settings.mode === "touch" ? 170 : 40)
           )
             return;
           lastScroll.current = e.timeStamp;
-          input({ type: "wheel", point: point(e), down: e.deltaY > 0 });
+          input({ type: "wheel", point: position, down: e.deltaY > 0 });
         }}
       >
         {status.stream !== null && (
