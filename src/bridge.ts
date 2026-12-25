@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface Status {
+  bundled: boolean;
   attached: boolean;
   bluetooth: boolean;
   connection: string;

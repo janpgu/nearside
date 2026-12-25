@@ -45,6 +45,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.querySelector("#root")!);
   status = {
+    bundled: false,
     attached: false,
     bluetooth: false,
     connection: "",
@@ -226,4 +227,12 @@ it("uses physical pixels for the DWM destination and click", async () => {
       input: { type: "down", point: { x: 36, y: 150 } },
     },
   });
+});
+
+it("starts the packaged receiver without asking for an executable path", async () => {
+  status.bundled = true;
+  await render();
+  button("Start receiver").click();
+  expect(calls).toHaveBeenLastCalledWith("launch");
+  expect(document.body.textContent).not.toContain("Start UxPlay…");
 });

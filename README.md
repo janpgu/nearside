@@ -8,13 +8,13 @@ No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phon
 
 The current app uses **Rust, Tauri 2, React and TypeScript**. Rust owns the live DWM thumbnail, Windows Bluetooth services, input mapping and focus checks. The webview renders controls and passes local input events in physical pixels. Video stays in the Windows compositor.
 
-**Hardware status** — The [C# reference build](reference/dotnet) was tested on one Windows 11 PC with UxPlay 1.74. Mirroring, Bluetooth pairing, accurate full-frame portrait taps and basic typing worked. The Rust port preserves the same HID descriptor and mapping. Its Windows runtime, reconnection, gestures, rotation and latency still need hardware testing.
+**Hardware status** — Mirroring, Bluetooth pairing, taps and typing have worked on a Windows 11 PC with an external UxPlay 1.74 build. The new installer, reconnection, gestures, rotation and latency still need Windows hardware checks.
 
 ## Try it on Windows
 
-1. **Start Nearside.** Extract the whole Windows x64 ZIP and run `Nearside.exe`. Keep any accompanying DLL beside it. Close other copies, including the reference build. You need [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), a trusted private network shared with the phone, and a separate [UxPlay 1.74 build](https://github.com/FDH2/UxPlay/tree/026f9ba0a59d41002958e32f594c50d4be12c687). Choose **Start UxPlay…** and select your trusted `UxPlay\build\uxplay.exe`. Skip this if the receiver is already running.
+1. **Run `Nearside-Setup-win-x64.exe`.** Close old copies of Nearside and UxPlay first. Setup installs for your user and opens Nearside. Choose **Start receiver** and leave the PIN console open. UxPlay, GStreamer and the codecs are included. Stock Windows 11 includes [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution). If it was removed, [restore the runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-2. **Attach video.** Allow UxPlay on the private network only. On the iPhone choose **Control Center → Screen Mirroring → Nearside**. Enter the PIN shown in the receiver console if requested. Once video appears, choose **Attach UxPlay**. Keep the receiver restored. Resizing or replacing the receiver can require reattaching. Nearside cannot detect a frozen stream or a change of sender within the same window.
+2. **Attach video.** Use a trusted private network shared with the phone. Allow UxPlay on that network only. On the iPhone choose **Control Center → Screen Mirroring → Nearside**. Enter the PIN shown in the receiver console if requested. Once video appears, choose **Attach UxPlay**. Keep the receiver restored. Resizing or replacing the receiver can require reattaching. Nearside cannot detect a frozen stream or a change of sender within the same window.
 
 3. **Pair for control.** Choose **Start Bluetooth** and allow about three seconds for Windows to start advertising. When Nearside shows the PC name, select it in iPhone **Settings → Bluetooth** and verify the pairing prompts. If advertising fails, check the status and Windows error shown in Nearside. The adapter must support the [LE peripheral role](https://learn.microsoft.com/uwp/api/windows.devices.bluetooth.bluetoothadapter.isperipheralrolesupported) and Windows must allow a local HID service. Mirroring works independently of Bluetooth.
 
@@ -25,6 +25,12 @@ The current app uses **Rust, Tauri 2, React and TypeScript**. Rust owns the live
 6. **Switch windows freely.** Once enabled, input pauses when Nearside loses focus. A held press is released and queued input is discarded. Returning to Nearside resumes control, including the first click inside the picture. Click the title bar or use Alt+Tab to return without tapping the phone.
 
 7. **Stop with Esc** or turn off the input switch. Resizing, losing the receiver or changing Bluetooth subscriptions also requires enabling input again. **Stop Bluetooth** ends advertising. Stop Screen Mirroring separately and exit UxPlay with Ctrl+C in its console. Closing Nearside leaves the receiver running. Nearside has no global keyboard hooks, network control API, recording or content logs.
+
+### Moving from the manual build
+
+Test a new mirroring session, audio, a tap and typing with the old receiver closed. A new firewall prompt or AirPlay PIN is expected. The installed receiver keeps its key and plugin cache in `%LOCALAPPDATA%\Nearside\Receiver`. Setup does not import old keys or change firewall rules.
+
+If you installed MSYS2 only for Nearside, back up anything you want to keep under `C:\msys64`, especially `home`, then uninstall MSYS2 through **Settings → Apps → Installed apps**. The UCRT64 tools and packages from the manual build live inside that installation. Keep shared developer tools if other projects use them. To remove Nearside itself, close both programs and uninstall Nearside from the same page. This preserves the private receiver data for reinstalls.
 
 ## Hardware checks
 
@@ -38,7 +44,7 @@ The current app uses **Rust, Tauri 2, React and TypeScript**. Rust owns the live
 - Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps and report median and p95. **Under 150 ms** is a goal.
 
 <details>
-<summary>Build the external receiver in an updated MSYS2 UCRT64 shell</summary>
+<summary>Optional external receiver for development builds only (MSYS2 UCRT64)</summary>
 
 ```bash
 pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,libplist,openssl,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav}
@@ -50,7 +56,7 @@ cmake --build build
 cd build
 ```
 
-This revision includes mDNS discovery. Nearside looks for the UCRT64 runtime under the MSYS2 root when launching this build. If the receiver exits or you built elsewhere, run it directly in UCRT64 and use **Attach UxPlay**.
+Use **Start UxPlay…** in an unbundled build and select `uxplay.exe`. This revision includes mDNS discovery. Nearside looks for the UCRT64 runtime under the MSYS2 root when launching this build. If the receiver exits or you built elsewhere, run it directly in UCRT64 and use **Attach UxPlay**.
 
 ```bash
 ./uxplay.exe -n Nearside -nh -pin -key -nofreeze -vs d3d11videosink -vsync no
@@ -86,7 +92,15 @@ cargo clippy --locked --all-targets -- -D warnings
 
 The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it. To run the fallback with the .NET 10 SDK use `dotnet run --project reference/dotnet/src/Nearside` from the repository root.
 
-Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTouch](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/docs/ARCHITECTURE.md) by Shin-plaster ([notice](THIRD-PARTY-NOTICES.txt)). The [iOS 27 hardware report](https://github.com/onehumanbeing/esp32-iphone-agent/issues/277) used different hardware. Zoom acceptance can change with iOS. UxPlay is a separate GPLv3 program and is not bundled.
+### Build the Windows installer on Linux
+
+With Node.js 24, stable Rust and the Windows GNU target installed, run `npm ci` and `packaging/windows/build.sh` from the repository root. The Debian build host needs Python 3.11+, MinGW-w64 GCC/G++ with UCRT support, CMake, Make, pkg-config, NASM, curl, GNU tar, xz, zstd, NSIS 3.11 and 7-Zip. The script verifies [pinned inputs](packaging/windows/inputs.sha256), builds UxPlay and a shared FFmpeg with H.264, AAC and ALAC decoding, checks DLL imports, and compares the extracted installer with its staging directory. Set `NEARSIDE_CACHE` to reuse downloaded archives.
+
+The unsigned installer in `artifacts/` installs under `%LOCALAPPDATA%\Programs\Nearside` and creates a Start menu shortcut. Test on a clean Windows 11 x64 machine without MSYS2 before distribution. Confirm the PIN console, audio, video, input, restart and removal from Installed apps. For redistribution, provide the matching `Nearside-Receiver-Sources.zip` alongside the installer and review licensing and signing before release.
+
+## Licenses
+
+Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTouch](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/docs/ARCHITECTURE.md) by Shin-plaster ([notice](THIRD-PARTY-NOTICES.txt)). The [iOS 27 hardware report](https://github.com/onehumanbeing/esp32-iphone-agent/issues/277) used different hardware. Zoom acceptance can change with iOS. The installer includes [UxPlay](https://github.com/FDH2/UxPlay/blob/026f9ba0a59d41002958e32f594c50d4be12c687/LICENSE) as a separate GPLv3 process. Its runtime libraries remain separate DLLs. See `receiver/licenses` in the installation for component notices.
 
 Next experiment after reliable control is user-triggered text and image transfer with local pairing, Shortcuts and Full Keyboard Access. First check typing conflicts and permission prompts. Screenshots, edge control, files, notifications, media and battery are later research.
 

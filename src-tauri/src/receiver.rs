@@ -1,4 +1,4 @@
-use nearside::geometry::Rect;
+use nearside::{geometry::Rect, runtime};
 use std::{
     env,
     ffi::OsString,
@@ -52,11 +52,8 @@ fn receiver_pid() -> Result<Option<u32>, String> {
     Ok(pid)
 }
 
-// A local file picker is the only source of executable paths. Never accept one from IPC.
-pub fn launch(owner: HWND) -> Result<(), String> {
-    if receiver_pid()?.is_some() {
-        return Err("UxPlay is already running. Choose Attach.".into());
-    }
+// Standalone developer builds can still launch a manually selected UxPlay.
+fn select_receiver(owner: HWND) -> Result<Option<PathBuf>, String> {
     let mut file = [0u16; 32768];
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -71,7 +68,7 @@ pub fn launch(owner: HWND) -> Result<(), String> {
     unsafe {
         if !GetOpenFileNameW(&mut dialog).as_bool() {
             return match CommDlgExtendedError().0 {
-                0 => Ok(()),
+                0 => Ok(None),
                 code => Err(format!("Cannot open the file picker ({code}).")),
             };
         }
@@ -84,6 +81,26 @@ pub fn launch(owner: HWND) -> Result<(), String> {
     {
         return Err("Choose uxplay.exe from your UxPlay build folder.".into());
     }
+    Ok(Some(path))
+}
+
+pub fn launch(owner: HWND) -> Result<(), String> {
+    if receiver_pid()?.is_some() {
+        return Err("UxPlay is already running. Choose Attach.".into());
+    }
+    let bundled = cfg!(feature = "bundled-receiver");
+    let path = if bundled {
+        let exe = env::current_exe().map_err(|e| e.to_string())?;
+        exe.parent()
+            .ok_or("Missing application directory.")?
+            .join("receiver")
+            .join("bin")
+            .join("uxplay.exe")
+    } else if let Some(selected) = select_receiver(owner)? {
+        selected
+    } else {
+        return Ok(());
+    };
     let mut command = Command::new(&path);
     command
         .current_dir(path.parent().ok_or("Missing build directory.")?)
@@ -100,7 +117,11 @@ pub fn launch(owner: HWND) -> Result<(), String> {
             "-vsync",
             "no",
         ]);
-    if let Some(root) = path
+    if bundled {
+        let local = env::var_os("LOCALAPPDATA").ok_or("Cannot find local app data.")?;
+        let data = PathBuf::from(local).join("Nearside").join("Receiver");
+        runtime::configure(&mut command, &path, &data)?;
+    } else if let Some(root) = path
         .ancestors()
         .find(|p| p.join("ucrt64/bin/gst-inspect-1.0.exe").is_file())
     {

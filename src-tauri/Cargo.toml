@@ -21,6 +21,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [features]
+bundled-receiver = []
 custom-protocol = ["tauri/custom-protocol"]
 
 [profile.release]

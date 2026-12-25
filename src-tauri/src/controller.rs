@@ -40,6 +40,7 @@ pub enum Request {
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    bundled: bool,
     attached: bool,
     bluetooth: bool,
     connection: String,
@@ -326,6 +327,7 @@ impl Worker {
     }
 
     fn run(mut self, window: HWND, shared: Arc<Shared>, receiver: Receiver<(Stamp, Request)>) {
+        self.status.bundled = cfg!(feature = "bundled-receiver");
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {

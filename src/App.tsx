@@ -36,6 +36,7 @@ import {
 import "./style.css";
 
 const empty: Status = {
+  bundled: false,
   attached: false,
   bluetooth: false,
   connection: "",
@@ -269,7 +270,10 @@ export function App() {
             <p>Connect both devices to the same network.</p>
             <ol>
               <li>
-                <span>1</span>Start UxPlay and keep its PIN window open.
+                <span>1</span>
+                {status.bundled
+                  ? "Start the receiver and keep its PIN window open."
+                  : "Start UxPlay and keep its PIN window open."}
               </li>
               <li>
                 <span>2</span>On iPhone, choose Screen Mirroring → Nearside.
@@ -286,7 +290,7 @@ export function App() {
               }}
             >
               <Play />
-              Start UxPlay…
+              {status.bundled ? "Start receiver" : "Start UxPlay…"}
             </button>
           </section>
         )}

@@ -1,0 +1,281 @@
+"""Stage the pinned Windows runtime and verify the resulting NSIS download."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tomllib
+import zipfile
+from pathlib import Path, PureWindowsPath
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+OUT = REPO / "artifacts"
+CACHE = Path.cwd().parent
+STAGE = Path.cwd() / "stage"
+SDK = Path("ucrt64")
+FFMPEG = Path("ffmpeg-9.1")
+TARGET = "x86_64-pc-windows-gnu"
+VERSION = tomllib.loads((REPO / "src-tauri/Cargo.toml").read_text())["package"][
+    "version"
+]
+PLUGINS = [
+    "coreelements",
+    "app",
+    "playback",
+    "autodetect",
+    "videoparsersbad",
+    "libav",
+    "videocrop",
+    "videoconvertscale",
+    "videofilter",
+    "d3d11",
+    "audioconvert",
+    "audioresample",
+    "volume",
+    "level",
+    "wasapi",
+    "wasapi2",
+    "directsound",
+    "typefindfunctions",
+    "debug",
+]
+SYSTEM = {
+    "advapi32",
+    "avrt",
+    "bcrypt",
+    "bcryptprimitives",
+    "combase",
+    "comctl32",
+    "crypt32",
+    "d2d1",
+    "d3d11",
+    "dnsapi",
+    "dsound",
+    "dwmapi",
+    "dxgi",
+    "gdi32",
+    "imm32",
+    "iphlpapi",
+    "kernel32",
+    "mmdevapi",
+    "msimg32",
+    "msvcrt",
+    "ntdll",
+    "ole32",
+    "oleaut32",
+    "propsys",
+    "rpcrt4",
+    "shell32",
+    "shlwapi",
+    "user32",
+    "userenv",
+    "winmm",
+    "ws2_32",
+    "wsock32",
+}
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, text=True, errors="replace", **kwargs)
+
+
+def imports(path):
+    headers = output("x86_64-w64-mingw32-objdump", "-p", path)
+    if "pei-x86-64" not in headers:
+        raise ValueError(f"Expected x64 binary: {path}")
+    for dll in re.findall(r"dll name: (.*)", headers.lower()):
+        if not dll.startswith("api-ms-win-") and dll.removesuffix(".dll") not in SYSTEM:
+            yield dll
+
+
+def stage_receiver():
+    libs = {p.name.lower(): p for p in (SDK / "bin").glob("*.dll")}
+    libs.update({p.name.lower(): p for p in FFMPEG.glob("lib*/*.dll")})
+    pending = [
+        Path("ux/uxplay.exe"),
+        SDK / "libexec/gstreamer-1.0/gst-plugin-scanner.exe",
+    ]
+    pending.extend(SDK / f"lib/gstreamer-1.0/libgst{name}.dll" for name in PLUGINS)
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for dll in imports(path):
+            if dll not in libs:
+                raise ValueError(f"{path} requires missing DLL {dll}")
+            pending.append(libs[dll])
+        relative = (
+            path.relative_to(SDK)
+            if path.is_relative_to(SDK)
+            else Path("bin") / path.name
+        )
+        dest = STAGE / "receiver" / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+
+
+def stage_app():
+    app = REPO / "src-tauri"
+    cargo = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    registry = next((cargo / "registry/src").glob("index.crates.io-*"))
+    deps = output(
+        "cargo",
+        "tree",
+        "--locked",
+        "--target",
+        TARGET,
+        "--features",
+        "custom-protocol,bundled-receiver",
+        "-e",
+        "normal",
+        "--prefix",
+        "none",
+        "--format",
+        "{p} {l}",
+        cwd=app,
+    ).splitlines()[1:]
+    deps = sorted({line.removesuffix(" (*)") for line in deps})
+    licenses = {}
+
+    def collect(label, folder):
+        for file in sorted(folder.iterdir()):
+            if file.is_file() and file.name.lower().startswith(
+                ("license", "copyright", "notice", "licence")
+            ):
+                licenses.setdefault(
+                    file.read_text(errors="replace").strip(), []
+                ).append(label)
+
+    for line in deps:
+        name, version, *_ = line.split()
+        folder = registry / f"{name}-{version[1:]}"
+        collect(f"{name} {version}", folder)
+        if name == "webview2-com-sys":
+            shutil.copy(folder / "x64/WebView2Loader.dll", STAGE)
+    packages = json.loads((REPO / "package.json").read_text())["dependencies"]
+    for name in [*packages, "scheduler"]:
+        folder = REPO / "node_modules" / name
+        meta = json.loads((folder / "package.json").read_text())
+        label = f"{name} v{meta['version']}"
+        deps.append(f"{label} {meta['license']}")
+        collect(label, folder)
+
+    with (STAGE / "DEPENDENCIES.txt").open("w") as file:
+        print(f"Nearside {VERSION}", *deps, sep="\n", file=file)
+        print(
+            "WebView2Loader.dll — Microsoft Edge WebView2 SDK\nhttps://aka.ms/webview2/license",
+            file=file,
+        )
+        for license_text, names in licenses.items():
+            print("\n" + "-" * 70, ", ".join(names), license_text, sep="\n", file=file)
+        for name in ("rust-alloc-no-stdlib", "webview2-rs"):
+            print(name, (CACHE / name).read_text(), file=file)
+        print("Unmodified MPL-2.0 dependencies and sources", file=file)
+        for line in deps:
+            if "MPL-2.0" in line:
+                name, version, *_ = line.split()
+                print(f"https://crates.io/crates/{name}/{version[1:]}", file=file)
+        print(Path("/usr/share/common-licenses/MPL-2.0").read_text(), file=file)
+
+    shutil.copyfile(
+        app / "target" / TARGET / "release/nearside.exe", STAGE / "Nearside.exe"
+    )
+    for path in (STAGE / "Nearside.exe", STAGE / "WebView2Loader.dll"):
+        for dll in imports(path):
+            if dll != "webview2loader.dll":
+                raise ValueError(f"Missing app dependency {dll}")
+    for name in ("LICENSE", "THIRD-PARTY-NOTICES.txt"):
+        shutil.copy(REPO / name, STAGE)
+    shutil.copyfile(
+        os.getenv("NSIS_LICENSE", "/usr/share/doc/nsis/copyright"), STAGE / "NSIS.txt"
+    )
+
+
+def stage_notices():
+    notices = STAGE / "receiver/licenses"
+    shutil.copytree(SDK / "share/licenses", notices)
+    for path in ("LICENSE", "lib/llhttp/LICENSE-MIT", "lib/playfair/LICENSE.md"):
+        dest = notices / "UxPlay" / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path("UxPlay") / path, dest)
+    shutil.copy(FFMPEG / "COPYING.LGPLv2.1", notices)
+    with (notices / "COMPONENTS.txt").open("w") as file:
+        print("UxPlay 1.74 — GPL-3.0 — https://github.com/FDH2/UxPlay", file=file)
+        print("FFmpeg 9.1 — LGPL-2.1-or-later — https://ffmpeg.org", file=file)
+        print(
+            "Source and build scripts accompany this installer in Nearside-Receiver-Sources.zip.",
+            file=file,
+        )
+        print(
+            "MSYS2 UCRT64 packages (selected shared libraries and plugins only)",
+            file=file,
+        )
+        for line in (HERE / "inputs.sha256").read_text().splitlines():
+            _, path = line.split()
+            if path.startswith("packages/"):
+                info = output("tar", "-xOf", CACHE / path, ".PKGINFO")
+                print(file=file)
+                for entry in info.splitlines():
+                    if entry.startswith(
+                        ("pkgname =", "pkgver =", "url =", "license =")
+                    ):
+                        print(entry, file=file)
+
+
+def source_archive():
+    with zipfile.ZipFile(OUT / "Nearside-Receiver-Sources.zip", "w") as archive:
+        for line in (HERE / "inputs.sha256").read_text().splitlines():
+            _, path = line.split()
+            if not path.startswith("packages/"):
+                archive.write(CACHE / path, path)
+        for name in ("inputs.sha256", "build.sh", "package.py", "Nearside.nsi"):
+            archive.write(HERE / name, f"packaging/windows/{name}")
+        archive.write(REPO / "README.md", "README.md")
+
+
+def installer():
+    files = sorted(p.relative_to(STAGE) for p in STAGE.rglob("*") if p.is_file())
+    directories = {d for path in files for d in path.parents if d != Path(".")}
+    manifest = STAGE.parent / "uninstall.nsh"
+    with manifest.open("w") as file:
+        for path in files:
+            print(f'Delete "$INSTDIR\\{PureWindowsPath(path)}"', file=file)
+        for path in sorted(directories, reverse=True):
+            print(f'RMDir "$INSTDIR\\{PureWindowsPath(path)}"', file=file)
+
+    setup = STAGE.parent / "Nearside-Setup-win-x64.exe"
+    subprocess.run(
+        [
+            "makensis",
+            "-V2",
+            f"-DSTAGE={STAGE}",
+            f"-DOUTPUT={setup}",
+            f"-DMANIFEST={manifest}",
+            f"-DVERSION={VERSION}",
+            HERE / "Nearside.nsi",
+        ],
+        check=True,
+    )
+    unpack = STAGE.parent / "extracted"
+    subprocess.run([os.getenv("SEVENZIP", "7z"), "x", setup, f"-o{unpack}"], check=True)
+    contents = {p.relative_to(unpack) for p in unpack.rglob("*") if p.is_file()}
+    if contents != set(files) | {Path("Uninstall.exe")}:
+        raise ValueError(f"Unexpected installer contents: {contents ^ set(files)}")
+    for path in files:
+        if (unpack / path).read_bytes() != (STAGE / path).read_bytes():
+            raise ValueError(f"Incorrect installer payload: {path}")
+    shutil.copy(setup, OUT)
+    print(f"Verified {len(files)} files in {setup.name}")
+
+
+if __name__ == "__main__":
+    STAGE.mkdir()
+    stage_app()
+    stage_receiver()
+    stage_notices()
+    installer()
+    source_archive()
