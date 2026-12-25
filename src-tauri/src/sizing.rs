@@ -1,5 +1,30 @@
 use crate::geometry::Rect;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+// Keep manual placement separate from automatic resizes. A temporary work-area
+// clamp or a fold must not replace the scale chosen by dragging the window.
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub struct Placement {
+    pub home: Option<Rect>,
+    pub mirror: Option<Rect>,
+    pub zoom: Option<f64>,
+}
+
+impl Placement {
+    pub fn decode(bytes: &[u8]) -> Self {
+        let mut saved: Self = serde_json::from_slice(bytes).unwrap_or_default();
+        let valid = |r: &Rect| {
+            r.x.unsigned_abs() <= 100_000
+                && r.y.unsigned_abs() <= 100_000
+                && (220..=32768).contains(&r.width)
+                && (320..=32768).contains(&r.height)
+        };
+        saved.home = saved.home.filter(valid);
+        saved.mirror = saved.mirror.filter(valid);
+        saved.zoom = saved.zoom.filter(|z| (0.01..=100.0).contains(z));
+        saved
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct Frame {
@@ -41,13 +66,26 @@ impl Sizing {
         (width.min(self.work.width), height.min(self.work.height))
     }
 
-    pub fn actual_size(&self, current: Rect) -> Rect {
-        let diagonal = (self.frame.width as f64).hypot(self.frame.height as f64);
-        let scale = self
-            .frame
-            .diagonal
-            .map_or(f64::INFINITY, |pixels| pixels / diagonal);
-        self.work.centered(current, self.size(scale))
+    fn scale_in(&self, rect: Rect) -> f64 {
+        let width = rect.width - self.borders.0;
+        let height = rect.height - self.borders.1 - self.frame.controls;
+        (width as f64 / self.frame.width as f64).min(height as f64 / self.frame.height as f64)
+    }
+
+    fn base_scale(&self) -> f64 {
+        self.frame.diagonal.map_or_else(
+            || self.scale_in(self.work),
+            |pixels| pixels / (self.frame.width as f64).hypot(self.frame.height as f64),
+        )
+    }
+
+    pub fn zoom(&self, current: Rect) -> f64 {
+        self.scale_in(current) / self.base_scale()
+    }
+
+    pub fn scaled(&self, current: Rect, zoom: f64) -> Rect {
+        self.work
+            .centered(current, self.size(self.base_scale() * zoom))
     }
 
     // WM_SIZING identifies which edges are being dragged. Keep the opposite
@@ -122,7 +160,7 @@ mod tests {
     fn physical_size_is_independent_of_airplay_resolution() {
         let mut s = sizing(640, 1360);
         s.frame.diagonal = Some(320f64.hypot(680.0));
-        let rect = s.actual_size(s.work);
+        let rect = s.scaled(s.work, 1.);
         assert_eq!((rect.width, rect.height), (336, 880));
         assert_eq!(rect.x, -1128);
         assert_eq!(rect.y, 80);
@@ -132,7 +170,7 @@ mod tests {
     fn small_phone_keeps_physical_height_even_below_minimum_window_width() {
         let mut s = sizing(480, 1040);
         s.frame.diagonal = Some(180f64.hypot(390.));
-        let rect = s.actual_size(s.work);
+        let rect = s.scaled(s.work, 1.);
         assert_eq!((rect.width, rect.height), (236, 590));
         assert_eq!(
             Rect {
@@ -145,7 +183,7 @@ mod tests {
             180
         );
         s.frame.diagonal = None;
-        assert_eq!(s.actual_size(s.work).height, s.work.height);
+        assert_eq!(s.scaled(s.work, 1.).height, s.work.height);
     }
 
     #[test]
@@ -159,7 +197,7 @@ mod tests {
             (1200, 1200),
         ] {
             let s = sizing(w, h);
-            rect = s.actual_size(rect);
+            rect = s.scaled(rect, 1.);
             assert!(rect.x >= -1920 && rect.x + rect.width <= 0);
             assert!(rect.y >= 0 && rect.y + rect.height <= 1040);
             assert_eq!(rect.height, 1040);
@@ -171,9 +209,52 @@ mod tests {
     }
 
     #[test]
+    fn resize_survives_rotation_fold_and_resolution_changes() {
+        let mut s = sizing(400, 800);
+        let resized = s.scaled(s.work, 0.75);
+        let zoom = s.zoom(resized);
+        assert_eq!(zoom, 0.75);
+        s.frame.width = 1600;
+        s.frame.height = 800;
+        let rotated = s.scaled(resized, zoom);
+        assert_eq!((rotated.width, rotated.height), (616, 500));
+        s.frame.diagonal = Some(1200f64.hypot(600.));
+        assert_eq!(s.scaled(rotated, zoom).width, 916);
+        s.frame.diagonal = None;
+        assert!((s.zoom(s.scaled(rotated, zoom)) - zoom).abs() < 0.002);
+    }
+
+    #[test]
+    fn restores_valid_geometry_and_clamps_to_a_remaining_display() {
+        let saved = Placement {
+            home: Some(Rect {
+                x: 2000,
+                y: 1200,
+                width: 580,
+                height: 860,
+            }),
+            mirror: Some(Rect {
+                x: i32::MAX,
+                ..Rect::default()
+            }),
+            zoom: Some(1.25),
+        };
+        let read = Placement::decode(&serde_json::to_vec(&saved).unwrap());
+        assert_eq!(read.home, saved.home);
+        assert_eq!(read.zoom, Some(1.25));
+        assert_eq!(read.mirror, None);
+        let restored = sizing(400, 800)
+            .work
+            .centered(read.home.unwrap(), (580, 860));
+        assert_eq!((restored.x, restored.y), (-580, 180));
+        assert!(Placement::decode(b"corrupt").zoom.is_none());
+        assert!(Placement::decode(br#"{"zoom":-1}"#).zoom.is_none());
+    }
+
+    #[test]
     fn drag_preserves_opposite_edge_and_video_ratio() {
         let s = sizing(400, 800);
-        let current = s.actual_size(s.work);
+        let current = s.scaled(s.work, 1.);
         let smaller = Rect {
             x: current.x + 100,
             width: current.width - 100,
@@ -198,7 +279,7 @@ mod tests {
         s.minimum_client = (440, 640);
         s.borders = (32, 80);
         s.frame.controls = 320;
-        let rect = s.actual_size(s.work);
+        let rect = s.scaled(s.work, 1.);
         assert_eq!((rect.width, rect.height), (472, 1040));
         assert!(!sizing(0, 100).frame.valid());
         assert!(!sizing(8193, 100).frame.valid());
