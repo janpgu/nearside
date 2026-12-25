@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Nearside.Core/Nearside.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Nearside.Tests/Nearside.Tests.csproj" />
+  </Folder>
+</Solution>
