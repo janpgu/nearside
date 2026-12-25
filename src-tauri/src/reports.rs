@@ -25,7 +25,7 @@ pub fn touch((x, y): (u16, u16), down: bool) -> [u8; 13] {
     let [xl, xh] = x.to_le_bytes();
     let [yl, yh] = y.to_le_bytes();
     // A lift still has one contact and retains its identifier and last position.
-    [down as u8, 1, xl, xh, yl, yh, 0, 0, 0, 0, 0, 0, 1]
+    [down as u8, 0, xl, xh, yl, yh, 0, 0, 0, 0, 0, 0, 1]
 }
 
 pub fn mouse(dx: i32, dy: i32, wheel: i8, down: bool) -> [u8; 4] {
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn contact_lifts_in_place() {
         let press = touch((5000, 10000), true);
-        assert_eq!(press, [1, 1, 136, 19, 16, 39, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(press, [1, 0, 136, 19, 16, 39, 0, 0, 0, 0, 0, 0, 1]);
         let release = touch((5000, 10000), false);
         assert_eq!(release[0], 0);
         assert_eq!(release[1..], press[1..]);

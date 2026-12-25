@@ -1,4 +1,4 @@
-IceScreenTouch — HID report descriptor (adapted from HidReports.cs)
+IceScreenTouch — HID report descriptor (adapted from HidReports.cs) and touch protocol reference (TouchPlayer.cs and TouchGestureEngine.cs)
 https://github.com/shinplaster/IceScreenTouch/tree/7d30b0f4ee1bbde677146929659a29b0752cac09
 
 MIT License

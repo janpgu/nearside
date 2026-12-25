@@ -14,6 +14,7 @@ import {
   ChevronDown,
   House,
   Keyboard,
+  KeyboardOff,
   Layers,
   Link2,
   Monitor,
@@ -521,12 +522,12 @@ export function App() {
                   </button>
                 )}
                 <span className="keys">
-                  <Keyboard />
-                  {paused
-                    ? "Paused"
-                    : keyboard
-                      ? "Keyboard on"
-                      : "Keyboard off"}
+                  {keyboard ? (
+                    <Keyboard aria-label="Keyboard on" />
+                  ) : (
+                    <KeyboardOff aria-label="Keyboard off" />
+                  )}
+                  {settings.pointer ? "Pointer" : "Zoom tap"}
                 </span>
               </>
             ) : (
@@ -599,7 +600,7 @@ export function App() {
                   {pending
                     ? "Updating Bluetooth…"
                     : status.touchSent && armed && !paused
-                      ? "Touch sent over Bluetooth"
+                      ? "Touch sequence sent"
                       : status.connection || "Bluetooth is off"}
                 </span>
               </div>

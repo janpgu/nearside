@@ -190,6 +190,30 @@ it("pauses on blur and sends the activating click before the next status poll", 
   });
 });
 
+it("shows which input method the current display actually uses", async () => {
+  status.bundled = true;
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true];
+  status.token = 4;
+  status.activeSettings = {
+    ratio: "full",
+    orientation: "portrait",
+    pointer: false,
+  };
+  await render();
+  expect(document.querySelector(".keys")?.textContent).toBe("Zoom tap");
+  status.activeSettings = {
+    ratio: "full",
+    orientation: "topRight",
+    pointer: true,
+  };
+  status.ticket++;
+  await tick();
+  expect(document.querySelector(".keys")?.textContent).toBe("Pointer");
+  expect(document.querySelector('[aria-label="Keyboard on"]')).toBeTruthy();
+});
+
 it("never restores a session lost while paused", async () => {
   status.attached = true;
   status.bluetooth = true;
@@ -443,7 +467,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   });
   status.touchSent = true;
   await tick();
-  expect(document.body.textContent).toContain("Touch sent over Bluetooth");
+  expect(document.body.textContent).toContain("Touch sequence sent");
   press("Escape", "Escape");
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "disable" },

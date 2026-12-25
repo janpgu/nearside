@@ -4,7 +4,11 @@ use crate::{
     safety::Stamp,
 };
 use serde::Deserialize;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+// Match IceScreenTouch's single-finger timing without delaying a drag or a safety release.
+const MIN_HOLD: Duration = Duration::from_millis(70);
+const MIN_GAP: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,12 +62,18 @@ pub enum Input {
     Home { twice: bool },
 }
 
+enum Held {
+    Mouse,
+    Touch { at: (u16, u16), started: Instant },
+}
+
 pub struct Session {
     pub stamp: Stamp,
     pub settings: Settings,
     picture: Rect,
     last: Option<Point>,
-    held: Option<Vec<u8>>,
+    held: Option<Held>,
+    last_lift: Option<Instant>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,6 +84,15 @@ pub enum SendError {
 
 pub trait Output {
     fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError>;
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn wait_until(&self, deadline: Instant) {
+        let delay = deadline.saturating_duration_since(self.now());
+        if !delay.is_zero() {
+            self.wait(delay.as_nanos().div_ceil(1_000_000) as u64);
+        }
+    }
     fn wait(&self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
@@ -87,6 +106,7 @@ impl Session {
             picture: preview.picture(settings.ratio, settings.orientation),
             last: None,
             held: None,
+            last_lift: None,
         }
     }
 
@@ -111,16 +131,33 @@ impl Session {
     }
 
     fn lift(&mut self, out: &impl Output) -> Result<(), SendError> {
-        if let Some(bytes) = self.held.take() {
-            out.send(self.settings.report(), &bytes, true)?;
+        match self.held.take() {
+            None => Ok(()),
+            Some(Held::Mouse) => out.send(Report::Mouse, Report::Mouse.idle(), true),
+            Some(Held::Touch { at, .. }) => {
+                // A lifted contact retains its final position. A separate report
+                // closes the frame with zero contacts, even if the lift failed.
+                let lift = out.send(Report::Touch, &reports::touch(at, false), true);
+                let clear = out.send(Report::Touch, Report::Touch.idle(), true);
+                self.last_lift = Some(out.now());
+                lift.and(clear)
+            }
         }
-        Ok(())
     }
 
     fn contact(&mut self, out: &impl Output, at: (u16, u16)) -> Result<(), SendError> {
+        if self.held.is_none()
+            && let Some(lift) = self.last_lift
+        {
+            out.wait_until(lift + MIN_GAP);
+        }
         let sent = out.send(Report::Touch, &reports::touch(at, true), false);
         if sent != Err(SendError::Interrupted) {
-            self.held = Some(reports::touch(at, false).to_vec());
+            let started = match self.held {
+                Some(Held::Touch { started, .. }) => started,
+                _ => out.now(),
+            };
+            self.held = Some(Held::Touch { at, started });
         }
         sent
     }
@@ -137,12 +174,11 @@ impl Session {
                 if self.settings.pointer {
                     let sent = out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false);
                     if sent != Err(SendError::Interrupted) {
-                        self.held = Some(Report::Mouse.idle().to_vec());
+                        self.held = Some(Held::Mouse);
                     }
                     sent?;
                 } else {
                     self.contact(out, at)?;
-                    out.wait(25);
                 }
             }
             Input::Move { point } => {
@@ -168,7 +204,12 @@ impl Session {
                 }
             }
             Input::Leave => self.pause(out)?,
-            Input::Up => self.lift(out)?,
+            Input::Up => {
+                if let Some(Held::Touch { started, .. }) = self.held {
+                    out.wait_until(started + MIN_HOLD);
+                }
+                self.lift(out)?;
+            }
             Input::Key { code, shift } => {
                 if let Some(bytes) = reports::key(&code, shift) {
                     pulse(out, Report::Keyboard, &bytes)?;
@@ -260,6 +301,91 @@ mod tests {
             },
         )
     }
+    struct TimedSink {
+        now: std::cell::Cell<Instant>,
+        frames: Sink,
+    }
+    impl Output for TimedSink {
+        fn now(&self) -> Instant {
+            self.now.get()
+        }
+        fn wait(&self, ms: u64) {
+            self.now.set(self.now() + Duration::from_millis(ms));
+        }
+        fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+            assert_eq!(report, Report::Touch);
+            assert_eq!(release, data[0] == 0);
+            self.frames.send(report, data, release)
+        }
+    }
+
+    #[test]
+    fn short_taps_match_reference_frames_and_timing_without_delaying_safety_releases() {
+        let start = Instant::now();
+        let out = TimedSink {
+            now: std::cell::Cell::new(start),
+            frames: Sink::default(),
+        };
+        let mut s = session();
+        let down = || Input::Down {
+            point: Point { x: 50, y: 100 },
+        };
+        s.handle(down(), &out).unwrap();
+        assert_eq!(out.now(), start);
+        out.wait(15);
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(out.now() - start, Duration::from_millis(70));
+        // Independent expected bytes: contact 0 at (5000,5000), lift, no contacts.
+        assert_eq!(
+            *out.frames.0.borrow(),
+            [
+                [1, 0, 0x88, 0x13, 0x88, 0x13, 0, 0, 0, 0, 0, 0, 1],
+                [0, 0, 0x88, 0x13, 0x88, 0x13, 0, 0, 0, 0, 0, 0, 1],
+                [0; 13]
+            ]
+        );
+        out.wait(10);
+        s.handle(down(), &out).unwrap();
+        assert_eq!(out.now() - start, Duration::from_millis(95));
+        s.pause(&out).unwrap();
+        assert_eq!(out.now() - start, Duration::from_millis(95));
+        out.wait(250);
+        s.handle(down(), &out).unwrap();
+        out.wait(100);
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(out.now() - start, Duration::from_millis(445));
+    }
+
+    #[test]
+    fn a_failed_lift_still_clears_the_contact_and_reports_the_error() {
+        struct FailLift(Sink);
+        impl Output for FailLift {
+            fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+                self.0.send(report, data, release)?;
+                if release && data[12] == 1 {
+                    return Err(SendError::Transport("lift failed".into()));
+                }
+                Ok(())
+            }
+        }
+        let out = FailLift(Sink::default());
+        let mut s = session();
+        s.handle(
+            Input::Down {
+                point: Point { x: 50, y: 100 },
+            },
+            &out,
+        )
+        .unwrap();
+        assert_eq!(
+            s.pause(&out),
+            Err(SendError::Transport("lift failed".into()))
+        );
+        s.pause(&out).unwrap();
+        assert_eq!(out.0.0.borrow().len(), 3);
+        assert_eq!(out.0.0.borrow()[2], [0; 13]);
+    }
+
     #[test]
     fn drag_and_cancel_lift_once_at_last_position() {
         let mut s = session();
@@ -281,8 +407,9 @@ mod tests {
         s.lift(&out).unwrap();
         s.handle(Input::Up, &out).unwrap();
         let frames = out.0.borrow();
-        assert_eq!(frames.len(), 3);
+        assert_eq!(frames.len(), 4);
         assert_eq!(frames[2], reports::touch((5000, 5000), false));
+        assert_eq!(frames[3], [0; 13]);
     }
     #[test]
     fn pause_ends_a_drag_and_accepts_the_first_new_tap() {
@@ -300,8 +427,10 @@ mod tests {
             [
                 reports::touch((1000, 2000), true),
                 reports::touch((1000, 2000), false),
+                [0; 13],
                 reports::touch((7000, 6000), true),
                 reports::touch((7000, 6000), false),
+                [0; 13],
             ]
         );
     }
@@ -331,8 +460,10 @@ mod tests {
             [
                 reports::touch((5000, 5000), true),
                 reports::touch((5000, 5000), false),
+                [0; 13],
                 reports::touch((7500, 2500), true),
                 reports::touch((7500, 2500), false),
+                [0; 13],
             ]
         );
     }
@@ -368,6 +499,7 @@ mod tests {
             [
                 reports::touch((5000, 6000), true),
                 reports::touch((5000, 6000), false),
+                [0; 13],
             ]
         );
     }
@@ -394,9 +526,10 @@ mod tests {
         )
         .unwrap();
         let frames = out.0.borrow();
-        assert_eq!(frames.len(), 10);
+        assert_eq!(frames.len(), 11);
         assert_eq!(frames[0], reports::touch((5000, 2000), true));
         assert_eq!(frames[9], reports::touch((5000, 0), false));
+        assert_eq!(frames[10], [0; 13]);
     }
     #[test]
     fn double_home_has_two_releases() {

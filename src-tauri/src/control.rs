@@ -148,9 +148,10 @@ mod tests {
             assert!(!gate.allows(previous, true, false));
             assert_eq!(gate.stamp().token, start.token);
             session.pause(&out).unwrap();
-            assert_eq!(
-                out.0.borrow().last().unwrap(),
-                &reports::touch((5000, 5000), false)
+            assert!(
+                out.0
+                    .borrow()
+                    .ends_with(&[reports::touch((5000, 5000), false).to_vec(), vec![0; 13]])
             );
             let display = Display {
                 key: "same".into(),

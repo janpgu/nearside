@@ -172,12 +172,22 @@ struct Sender<'a> {
 }
 
 impl Output for Sender<'_> {
+    fn wait_until(&self, deadline: Instant) {
+        while self.gate.stamp() == self.stamp {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
+    }
+
     fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
         match self.bluetooth.notify(self.revision, report, bytes, || {
             self.gate.allows(self.stamp, self.mirror.focused(), release)
         }) {
             Ok(true) => {
-                if report == Report::Touch && !release {
+                if report == Report::Touch && release && bytes == Report::Touch.idle() {
                     self.last_touch.set(Some(Instant::now()));
                 }
                 Ok(())
