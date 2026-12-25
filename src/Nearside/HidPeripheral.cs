@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Nearside.Core;
@@ -12,6 +13,9 @@ namespace Nearside;
 internal sealed class HidPeripheral : IDisposable
 {
     private readonly Dictionary<ReportId, GattLocalCharacteristic> reports = [];
+    private readonly AdvertisingStartup startup = new();
+    private readonly Stopwatch advertisingTime = new();
+    private volatile BluetoothError advertisingError;
     private GattServiceProvider? provider;
     private BluetoothLEDevice? phone;
     private int revision;
@@ -58,11 +62,13 @@ internal sealed class HidPeripheral : IDisposable
             reports.Add(id, report);
         }
 
+        provider.AdvertisementStatusChanged += OnAdvertisementStatusChanged;
         provider.StartAdvertising(new GattServiceProviderAdvertisingParameters
         {
             IsConnectable = true,
             IsDiscoverable = true
         });
+        advertisingTime.Start();
     }
 
     private static Guid Uuid(ushort id) => BluetoothUuidHelper.FromShortId(id);
@@ -136,8 +142,36 @@ internal sealed class HidPeripheral : IDisposable
         }
     }
 
-    private bool Advertising => provider?.AdvertisementStatus is GattServiceProviderAdvertisementStatus.Started
+    private static bool IsAdvertising(GattServiceProviderAdvertisementStatus status) =>
+        status is GattServiceProviderAdvertisementStatus.Started
         or GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData;
+
+    private void OnAdvertisementStatusChanged(GattServiceProvider sender,
+        GattServiceProviderAdvertisementStatusChangedEventArgs args)
+    {
+        if (IsAdvertising(args.Status))
+        {
+            advertisingError = BluetoothError.Success;
+            return;
+        }
+        if (args.Error != BluetoothError.Success)
+            advertisingError = args.Error;
+        Interlocked.Increment(ref revision);
+    }
+
+    private static string AdvertisingFailure(GattServiceProviderAdvertisementStatus status, BluetoothError error)
+    {
+        string reason = error == BluetoothError.Success ? status.ToString() : $"{status}, {error}";
+        string tip = error switch
+        {
+            BluetoothError.RadioNotAvailable or BluetoothError.DisabledByUser => "Turn on Bluetooth in Windows.",
+            BluetoothError.ResourceInUse => "Close other Bluetooth sharing apps and retry.",
+            BluetoothError.DisabledByPolicy => "Windows policy blocks Bluetooth sharing.",
+            BluetoothError.NotSupported or BluetoothError.TransportNotSupported => "Check adapter and driver support.",
+            _ => "Check Bluetooth and retry."
+        };
+        return $"HID advertising failed ({reason}). {tip}";
+    }
 
     private IEnumerable<string> Subscribers() => reports.Values.SelectMany(report => report.SubscribedClients)
         .Select(client => client.Session.DeviceId.Id);
@@ -146,11 +180,13 @@ internal sealed class HidPeripheral : IDisposable
     {
         if (requestFailed)
             throw new InvalidOperationException("Bluetooth request failed. Restart Bluetooth sharing.");
-        if (!Advertising)
+        var status = provider!.AdvertisementStatus;
+        switch (startup.Observe(IsAdvertising(status), advertisingTime.Elapsed))
         {
-            if (provider?.AdvertisementStatus == GattServiceProviderAdvertisementStatus.Created)
+            case AdvertisingState.Starting:
                 return "Starting Bluetooth advertising…";
-            throw new InvalidOperationException("HID advertising stopped. Check Bluetooth and retry.");
+            case AdvertisingState.Failed:
+                throw new InvalidOperationException(AdvertisingFailure(status, advertisingError));
         }
 
         int snapshot = Revision;
@@ -193,7 +229,7 @@ internal sealed class HidPeripheral : IDisposable
 
     private GattSubscribedClient? Target(ReportId id, InputTarget expected)
     {
-        if (!Advertising || requestFailed || suspended || protocolMode != 1 ||
+        if (provider == null || !IsAdvertising(provider.AdvertisementStatus) || requestFailed || suspended || protocolMode != 1 ||
             expected != Verified || phone == null ||
             !expected.Matches(Revision, phone.DeviceInformation.Pairing.IsPaired, Subscribers()))
             return null;
@@ -238,8 +274,10 @@ internal sealed class HidPeripheral : IDisposable
         ForgetTarget();
         var service = provider;
         provider = null;
-        if (service?.AdvertisementStatus is GattServiceProviderAdvertisementStatus.Started
-            or GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData)
+        if (service == null)
+            return;
+        service.AdvertisementStatusChanged -= OnAdvertisementStatusChanged;
+        if (advertisingTime.IsRunning)
             service.StopAdvertising();
     }
 }

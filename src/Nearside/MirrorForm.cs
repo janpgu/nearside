@@ -217,7 +217,7 @@ internal sealed class MirrorForm : Form
         }
         catch (Exception ex)
         {
-            connection.Text = Describe(ex);
+            guidance.Text = $"Could not stop Bluetooth sharing (0x{ex.HResult:X8}). Close Nearside.";
         }
     }
 
