@@ -39,7 +39,7 @@ export type Input =
 
 export type Request =
   | { type: "layout" | "attach"; area: Area }
-  | { type: "detach" | "disable" }
+  | { type: "detach" | "pause" | "disable" }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
   | { type: "input"; token: number; input: Input };

@@ -73,6 +73,10 @@ header button,
 .live {
   background: #12322e;
 }
+.badge.paused {
+  color: #ffcb82;
+  background: #382b1b;
+}
 svg {
   width: 16px;
   height: 16px;
@@ -111,10 +115,33 @@ button:disabled {
   border-color: transparent;
   color: #072e27;
 }
-.stop {
-  background: #49272a;
-  color: #ffc2b7;
-  border-color: #723d41;
+.input-toggle.enabled {
+  border-color: #2e7165;
+  background: #12322e;
+  color: var(--mint);
+}
+.track {
+  width: 28px;
+  height: 16px;
+  border-radius: 12px;
+  background: #697483;
+  padding: 3px;
+  flex-shrink: 0;
+}
+.track::after {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+}
+.enabled .track {
+  background: var(--mint);
+}
+.enabled .track::after {
+  transform: translateX(12px);
+  background: #072e27;
 }
 .subtle {
   font-size: 13px;

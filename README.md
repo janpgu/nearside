@@ -22,7 +22,9 @@ The current app uses **Rust, Tauri 2, React and TypeScript**. Rust owns the live
 
 5. **Test gestures** on a non-sensitive screen. Hold for a long press, drag to swipe, and use the wheel for short vertical swipes. **Home** sends the consumer Menu usage once and **App switcher** sends it twice. Both need a consumer subscription. iOS behavior may vary.
 
-6. **Stop with Esc** or switch windows. Input requires focus, explicit enablement and one paired subscriber. A pending press can finish with its matching release to prevent stuck keys. Changes to subscriptions disarm control. **Stop Bluetooth** ends advertising. Stop Screen Mirroring separately and exit UxPlay with Ctrl+C in its console. Closing Nearside leaves the receiver running. Nearside has no global keyboard hooks, network control API, recording or content logs.
+6. **Switch windows freely.** Once enabled, input pauses when Nearside loses focus. A held press is released and queued input is discarded. Returning to Nearside resumes control, including the first click inside the picture. Click the title bar or use Alt+Tab to return without tapping the phone.
+
+7. **Stop with Esc** or turn off the input switch. Resizing, losing the receiver or changing Bluetooth subscriptions also requires enabling input again. **Stop Bluetooth** ends advertising. Stop Screen Mirroring separately and exit UxPlay with Ctrl+C in its console. Closing Nearside leaves the receiver running. Nearside has no global keyboard hooks, network control API, recording or content logs.
 
 ## Hardware checks
 
@@ -32,7 +34,7 @@ The current app uses **Rust, Tauri 2, React and TypeScript**. Rust owns the live
 - **Full frame** maps the entire UxPlay video window. Nearside's own margins always ignore clicks. If UxPlay itself adds black bars, press **Esc** and choose the phone's portrait ratio to exclude those bars. Use **11 × 16** for a wider display, **9 × 19.5** for a tall display or **9 × 16** for a classic widescreen display. The presets assume a centered, uncropped picture.
 - Test center and corner targets again after resizing Nearside. After rotating the phone, disarm and choose **Top left** or **Top right** according to the physical top edge.
 - If Zoom taps fail, try **Pointer** with [AssistiveTouch](https://support.apple.com/en-us/111775) enabled. Move within the picture and click where the **iPhone pointer** lands. Relative movement and acceleration can separate the two cursors.
-- Test Esc, Alt+Tab, Bluetooth loss, a second subscriber and closing UxPlay. Confirm that typing stays local and control requires re-enabling. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
+- Alt+Tab out during a drag, type into a PC app, then click a digit in the mirror. Verify the drag ends, typing stays local and the digit registers exactly once. Repeat after Esc, Bluetooth loss, a second subscriber or closing UxPlay. Verify that focus alone cannot restart a disabled session. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
 - Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps and report median and p95. **Under 150 ms** is a goal.
 
 <details>

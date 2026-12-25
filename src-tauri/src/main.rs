@@ -45,7 +45,8 @@ fn main() {
             if let Some(controller) = window.try_state::<Controller>() {
                 match event {
                     WindowEvent::CloseRequested { .. } => controller.shutdown(),
-                    WindowEvent::Focused(false) | WindowEvent::Resized(_) => controller.revoke(),
+                    WindowEvent::Focused(false) => controller.pause(),
+                    WindowEvent::Resized(_) => controller.revoke(),
                     _ => {}
                 }
             }

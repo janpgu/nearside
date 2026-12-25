@@ -388,7 +388,7 @@ impl Peripheral {
         report: Report,
         data: &[u8],
         permitted: impl FnOnce() -> bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let changed = || fail("Bluetooth subscription changed. Check the pairing.");
         let phone = self.phone.as_ref().ok_or_else(changed)?;
         if !advertising(self.hid.AdvertisementStatus()?)
@@ -410,8 +410,11 @@ impl Peripheral {
         }
         let target = target.ok_or_else(changed)?;
         let value = buffer(data)?;
-        if self.revision() != revision || !permitted() {
+        if self.revision() != revision {
             return Err(changed());
+        }
+        if !permitted() {
+            return Ok(false);
         }
         let result = self.reports[index]
             .NotifyValueForSubscribedClientAsync(&value, &target)?
@@ -419,7 +422,7 @@ impl Peripheral {
         if result.Status()? != GattCommunicationStatus::Success {
             return Err(fail("Bluetooth send failed. Reconnect the phone."));
         }
-        Ok(())
+        Ok(true)
     }
 }
 

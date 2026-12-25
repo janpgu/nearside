@@ -1,6 +1,7 @@
 use crate::{
     geometry::{Orientation, Point, Ratio, Rect},
     reports::{self, Report},
+    safety::Stamp,
 };
 use serde::Deserialize;
 use std::time::Duration;
@@ -36,24 +37,30 @@ pub enum Input {
 }
 
 pub struct Session {
-    pub token: u64,
+    pub stamp: Stamp,
     pub settings: Settings,
     picture: Rect,
     last: Option<Point>,
     held: Option<Vec<u8>>,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum SendError {
+    Interrupted,
+    Transport(String),
+}
+
 pub trait Output {
-    fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), String>;
+    fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError>;
     fn wait(&self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
 }
 
 impl Session {
-    pub fn new(token: u64, settings: Settings, preview: Rect) -> Self {
+    pub fn new(stamp: Stamp, settings: Settings, preview: Rect) -> Self {
         Self {
-            token,
+            stamp,
             settings,
             picture: preview.picture(settings.ratio, settings.orientation),
             last: None,
@@ -61,27 +68,38 @@ impl Session {
         }
     }
 
-    pub fn lift(&mut self, out: &impl Output) -> Result<(), String> {
+    pub fn pause(&mut self, out: &impl Output) -> Result<(), SendError> {
+        self.last = None;
+        self.lift(out)
+    }
+
+    fn lift(&mut self, out: &impl Output) -> Result<(), SendError> {
         if let Some(bytes) = self.held.take() {
             out.send(self.settings.report(), &bytes, true)?;
         }
         Ok(())
     }
 
-    fn contact(&mut self, out: &impl Output, at: (u16, u16)) -> Result<(), String> {
-        self.held = Some(reports::touch(at, false).to_vec());
-        out.send(Report::Touch, &reports::touch(at, true), false)
+    fn contact(&mut self, out: &impl Output, at: (u16, u16)) -> Result<(), SendError> {
+        let sent = out.send(Report::Touch, &reports::touch(at, true), false);
+        if sent != Err(SendError::Interrupted) {
+            self.held = Some(reports::touch(at, false).to_vec());
+        }
+        sent
     }
 
-    pub fn handle(&mut self, input: Input, out: &impl Output) -> Result<(), String> {
+    pub fn handle(&mut self, input: Input, out: &impl Output) -> Result<(), SendError> {
         let map = |p| self.picture.map(p, self.settings.orientation);
         match input {
             Input::Down { point } if self.held.is_none() => {
                 let Some(at) = map(point) else { return Ok(()) };
                 self.last = Some(point);
                 if self.settings.pointer {
-                    self.held = Some(Report::Mouse.idle().to_vec());
-                    out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false)?;
+                    let sent = out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false);
+                    if sent != Err(SendError::Interrupted) {
+                        self.held = Some(Report::Mouse.idle().to_vec());
+                    }
+                    sent?;
                 } else {
                     self.contact(out, at)?;
                     out.wait(25);
@@ -109,10 +127,7 @@ impl Session {
                     self.contact(out, at)?;
                 }
             }
-            Input::Leave => {
-                self.last = None;
-                self.lift(out)?;
-            }
+            Input::Leave => self.pause(out)?,
             Input::Up => self.lift(out)?,
             Input::Key { code, shift } => {
                 if let Some(bytes) = reports::key(&code, shift) {
@@ -163,8 +178,11 @@ impl Session {
     }
 }
 
-fn pulse(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), String> {
+fn pulse(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendError> {
     let press = out.send(report, bytes, false);
+    if press == Err(SendError::Interrupted) {
+        return press;
+    }
     if press.is_ok() && report == Report::Consumer {
         out.wait(25);
     }
@@ -180,7 +198,7 @@ mod tests {
     #[derive(Default)]
     struct Sink(RefCell<Vec<Vec<u8>>>);
     impl Output for Sink {
-        fn send(&self, _: Report, data: &[u8], _: bool) -> Result<(), String> {
+        fn send(&self, _: Report, data: &[u8], _: bool) -> Result<(), SendError> {
             self.0.borrow_mut().push(data.to_vec());
             Ok(())
         }
@@ -188,7 +206,7 @@ mod tests {
     }
     fn session() -> Session {
         Session::new(
-            1,
+            Stamp::default(),
             Settings {
                 pointer: false,
                 orientation: Orientation::Portrait,
@@ -226,6 +244,63 @@ mod tests {
         assert_eq!(frames.len(), 3);
         assert_eq!(frames[2], reports::touch((5000, 5000), false));
     }
+    #[test]
+    fn pause_ends_a_drag_and_accepts_the_first_new_tap() {
+        let mut s = session();
+        let out = Sink::default();
+        let first = Point { x: 10, y: 40 };
+        let next = Point { x: 70, y: 120 };
+        s.handle(Input::Down { point: first }, &out).unwrap();
+        s.pause(&out).unwrap();
+        s.handle(Input::Move { point: next }, &out).unwrap();
+        s.handle(Input::Down { point: next }, &out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                reports::touch((1000, 2000), true),
+                reports::touch((1000, 2000), false),
+                reports::touch((7000, 6000), true),
+                reports::touch((7000, 6000), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn interrupted_scroll_lifts_only_the_last_transmitted_position() {
+        #[derive(Default)]
+        struct InterruptAfterFirst {
+            sink: Sink,
+        }
+        impl Output for InterruptAfterFirst {
+            fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+                if !release && !self.sink.0.borrow().is_empty() {
+                    return Err(SendError::Interrupted);
+                }
+                self.sink.send(report, data, release)
+            }
+            fn wait(&self, _: u64) {}
+        }
+        let mut s = session();
+        let out = InterruptAfterFirst::default();
+        let result = s.handle(
+            Input::Wheel {
+                point: Point { x: 50, y: 100 },
+                down: true,
+            },
+            &out,
+        );
+        assert_eq!(result, Err(SendError::Interrupted));
+        s.pause(&out).unwrap();
+        assert_eq!(
+            *out.sink.0.borrow(),
+            [
+                reports::touch((5000, 6000), true),
+                reports::touch((5000, 6000), false),
+            ]
+        );
+    }
+
     #[test]
     fn margins_ignore_input() {
         let mut s = session();
@@ -290,9 +365,9 @@ mod tests {
     fn key_release_is_attempted_even_if_press_fails() {
         struct BrokenLink(RefCell<Vec<bool>>);
         impl Output for BrokenLink {
-            fn send(&self, _: Report, _: &[u8], release: bool) -> Result<(), String> {
+            fn send(&self, _: Report, _: &[u8], release: bool) -> Result<(), SendError> {
                 self.0.borrow_mut().push(release);
-                Err("disconnected".into())
+                Err(SendError::Transport("disconnected".into()))
             }
         }
         let out = BrokenLink(RefCell::default());

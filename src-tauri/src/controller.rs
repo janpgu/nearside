@@ -4,9 +4,9 @@ use crate::{
 };
 use nearside::{
     geometry::Rect,
-    input::{Input, Output, Session, Settings},
+    input::{Input, Output, SendError, Session, Settings},
     reports::Report,
-    safety::Gate,
+    safety::{Gate, Stamp},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,6 +21,7 @@ use std::{
 use windows::Win32::{
     Foundation::HWND,
     System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+    UI::WindowsAndMessaging::GetForegroundWindow,
 };
 
 #[derive(Deserialize)]
@@ -31,6 +32,7 @@ pub enum Request {
     Detach,
     Bluetooth { start: bool },
     Enable { ticket: u64, settings: Settings },
+    Pause,
     Disable,
     Input { token: u64, input: Input },
 }
@@ -55,8 +57,9 @@ struct Shared {
 }
 
 pub struct Controller {
+    handle: isize,
     shared: Arc<Shared>,
-    sender: SyncSender<(u64, Request)>,
+    sender: SyncSender<(Stamp, Request)>,
     stopped: Mutex<Receiver<()>>,
 }
 
@@ -79,10 +82,15 @@ impl Controller {
             let _ = finished.send(());
         });
         Self {
+            handle,
             shared,
             sender,
             stopped: Mutex::new(stopped),
         }
+    }
+
+    pub fn pause(&self) {
+        self.shared.gate.pause();
     }
 
     pub fn revoke(&self) {
@@ -105,11 +113,20 @@ impl Controller {
     }
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
-        if !matches!(request, Request::Input { .. } | Request::Enable { .. }) {
-            self.revoke();
+        match request {
+            Request::Pause => self.pause(),
+            Request::Input { .. } | Request::Enable { .. } => {}
+            _ => self.revoke(),
         }
-        let epoch = self.shared.gate.epoch();
-        self.sender.try_send((epoch, request)).map_err(|_| {
+        let stamp = self.shared.gate.stamp();
+        // Reject background events at arrival as well as immediately before transmission.
+        if matches!(request, Request::Input { .. } | Request::Enable { .. })
+            && unsafe { GetForegroundWindow().0 as isize } != self.handle
+        {
+            self.pause();
+            return Ok(());
+        }
+        self.sender.try_send((stamp, request)).map_err(|_| {
             self.revoke();
             "Input stopped. The Windows worker is busy or unavailable.".into()
         })
@@ -130,35 +147,62 @@ struct Sender<'a> {
     mirror: &'a Mirror,
     bluetooth: &'a Peripheral,
     revision: u64,
-    token: u64,
+    stamp: Stamp,
 }
 
 impl Output for Sender<'_> {
-    fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), String> {
-        self.bluetooth
-            .notify(self.revision, report, bytes, || {
-                self.gate.allows(self.token, self.mirror.focused(), release)
-            })
-            .map_err(|e| e.to_string())
+    fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
+        match self.bluetooth.notify(self.revision, report, bytes, || {
+            self.gate.allows(self.stamp, self.mirror.focused(), release)
+        }) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(SendError::Interrupted),
+            Err(error) => Err(SendError::Transport(error.to_string())),
+        }
     }
 }
 
 impl Worker {
-    fn stop(&mut self, gate: &Gate) {
-        if let Some(mut s) = self.session.take() {
-            gate.revoke();
-            if let (Some(mirror), Some(bluetooth), Some(revision)) =
-                (&self.mirror, &self.bluetooth, self.discovery.revision)
-                && let Err(e) = s.lift(&Sender {
-                    gate,
-                    mirror,
-                    bluetooth,
-                    revision,
-                    token: s.token,
-                })
-            {
+    fn pause(&mut self, gate: &Gate, stamp: Stamp) {
+        if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
+            &mut self.session,
+            &self.mirror,
+            &self.bluetooth,
+            self.discovery.revision,
+        ) {
+            let sender = Sender {
+                gate,
+                mirror,
+                bluetooth,
+                revision,
+                stamp,
+            };
+            if let Err(SendError::Transport(e)) = s.pause(&sender) {
                 self.status.error = Some(e);
+                gate.revoke();
+                self.session = None;
+            } else {
+                s.stamp.focus = stamp.focus;
             }
+        }
+    }
+
+    fn stop(&mut self, gate: &Gate) {
+        if self.session.is_some() {
+            gate.revoke();
+            self.pause(gate, gate.stamp());
+            self.session = None;
+        }
+    }
+
+    fn sync_focus(&mut self, gate: &Gate) {
+        let Some(s) = &self.session else { return };
+        let stamp = gate.stamp();
+        if s.stamp.token != stamp.token || !self.mirror.as_ref().is_some_and(Mirror::current) {
+            self.stop(gate);
+        } else if stamp.focus != s.stamp.focus || !self.mirror.as_ref().is_some_and(Mirror::focused)
+        {
+            self.pause(gate, stamp);
         }
     }
 
@@ -198,10 +242,13 @@ impl Worker {
         &mut self,
         window: HWND,
         gate: &Gate,
-        epoch: u64,
+        stamp: Stamp,
         request: Request,
     ) -> Result<(), String> {
-        if !matches!(request, Request::Input { .. } | Request::Layout { .. }) {
+        if !matches!(
+            request,
+            Request::Input { .. } | Request::Layout { .. } | Request::Pause
+        ) {
             self.status.error = None;
         }
         match request {
@@ -236,7 +283,7 @@ impl Worker {
                     return Err("Attach the video first.".into());
                 };
                 if self.session.is_some()
-                    || !gate.allows(epoch, mirror.focused(), false)
+                    || !gate.allows(stamp, mirror.focused(), false)
                     || self.status.ticket != ticket
                     || self.discovery.revision.is_none()
                     || !self.discovery.available[settings.report() as usize - 1]
@@ -245,8 +292,10 @@ impl Worker {
                         "Check the focused mirror and paired phone, then enable again.".into(),
                     );
                 }
-                self.session = Some(Session::new(epoch, settings, mirror.preview));
+                self.session = Some(Session::new(stamp, settings, mirror.preview));
             }
+            // The message wakes the worker. sync_focus already handled the latest blur.
+            Request::Pause => {}
             Request::Disable => self.stop(gate),
             Request::Input { token, input } => {
                 if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
@@ -254,27 +303,29 @@ impl Worker {
                     &self.mirror,
                     &self.bluetooth,
                     self.discovery.revision,
-                ) && token == epoch
-                    && token == s.token
-                    && gate.allows(token, mirror.focused(), false)
+                ) && token == stamp.token
+                    && stamp == s.stamp
+                    && gate.allows(stamp, mirror.focused(), false)
                 {
-                    s.handle(
-                        input,
-                        &Sender {
-                            gate,
-                            mirror,
-                            bluetooth,
-                            revision,
-                            token,
-                        },
-                    )?;
+                    let sender = Sender {
+                        gate,
+                        mirror,
+                        bluetooth,
+                        revision,
+                        stamp,
+                    };
+                    match s.handle(input, &sender) {
+                        Ok(()) => {}
+                        Err(SendError::Interrupted) => self.pause(gate, gate.stamp()),
+                        Err(SendError::Transport(e)) => return Err(e),
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    fn run(mut self, window: HWND, shared: Arc<Shared>, receiver: Receiver<(u64, Request)>) {
+    fn run(mut self, window: HWND, shared: Arc<Shared>, receiver: Receiver<(Stamp, Request)>) {
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
@@ -282,18 +333,10 @@ impl Worker {
             if shared.closing.load(Ordering::Acquire) {
                 break;
             }
-            if self.session.as_ref().is_some_and(|s| {
-                !gate.allows(
-                    s.token,
-                    self.mirror.as_ref().is_some_and(Mirror::focused),
-                    false,
-                )
-            }) {
-                self.stop(gate);
-            }
+            self.sync_focus(gate);
             match message {
-                Ok((epoch, request)) => {
-                    if let Err(e) = self.handle(window, gate, epoch, request) {
+                Ok((stamp, request)) => {
+                    if let Err(e) = self.handle(window, gate, stamp, request) {
                         self.stop(gate);
                         self.status.error = Some(e);
                     }
@@ -313,7 +356,7 @@ impl Worker {
             } else {
                 [false; 4]
             };
-            self.status.token = self.session.as_ref().map(|s| s.token);
+            self.status.token = self.session.as_ref().map(|s| s.stamp.token);
             shared.status.lock().unwrap().clone_from(&self.status);
         }
         self.stop(gate);

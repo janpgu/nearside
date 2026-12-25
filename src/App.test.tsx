@@ -86,7 +86,7 @@ it("requires a mirror and a matching report before offering control", async () =
   });
 });
 
-it("keeps local shortcuts local and stops on Esc or blur", async () => {
+it("keeps local shortcuts local and stops on Esc", async () => {
   status.attached = true;
   status.bluetooth = true;
   status.available = [true, true, true, true];
@@ -110,11 +110,93 @@ it("keeps local shortcuts local and stops on Esc or blur", async () => {
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "disable" },
   });
+  status.token = null;
+  await tick();
   calls.mockClear();
-  window.dispatchEvent(new Event("blur"));
-  expect(calls).toHaveBeenCalledWith("request", {
-    request: { type: "disable" },
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
   });
+  press("b", "KeyB");
+  expect(calls).not.toHaveBeenCalled();
+  expect(button("Enable input").getAttribute("aria-checked")).toBe("false");
+});
+
+it("pauses on blur and sends the activating click before the next status poll", async () => {
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true];
+  status.token = 4;
+  await render();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "pause" },
+  });
+  expect(document.body.textContent).toContain("Input paused");
+  expect(button("Disable input").getAttribute("aria-checked")).toBe("true");
+  calls.mockClear();
+  press("a", "KeyA");
+  stage().dispatchEvent(new WheelEvent("wheel", { deltaY: 30, bubbles: true }));
+  expect(calls).not.toHaveBeenCalled();
+  stage().setPointerCapture = vi.fn();
+  const event = {
+    clientX: 40,
+    clientY: 120,
+    isPrimary: true,
+    button: 0,
+    bubbles: true,
+  };
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+    stage().dispatchEvent(new PointerEvent("pointerdown", event));
+    stage().dispatchEvent(new PointerEvent("pointerup", event));
+  });
+  expect(calls.mock.calls).toEqual([
+    [
+      "request",
+      {
+        request: {
+          type: "input",
+          token: 4,
+          input: { type: "down", point: { x: 60, y: 180 } },
+        },
+      },
+    ],
+    [
+      "request",
+      { request: { type: "input", token: 4, input: { type: "up" } } },
+    ],
+  ]);
+  expect(document.body.textContent).toContain("Input active");
+  press("b", "KeyB");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "input",
+      token: 4,
+      input: { type: "key", code: "KeyB", shift: false },
+    },
+  });
+});
+
+it("never restores a session lost while paused", async () => {
+  status.attached = true;
+  status.bluetooth = true;
+  status.token = 8;
+  await render();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  status.token = null;
+  status.bluetooth = false;
+  await tick();
+  calls.mockClear();
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalled();
+  expect(button("Enable input").disabled).toBe(true);
 });
 
 it("uses physical pixels for the DWM destination and click", async () => {

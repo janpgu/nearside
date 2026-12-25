@@ -11,7 +11,6 @@ import {
   Bluetooth,
   Check,
   ChevronDown,
-  CircleStop,
   House,
   Keyboard,
   Layers,
@@ -55,16 +54,23 @@ export function App() {
   });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [focused, setFocused] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
   const lastMove = useRef(0);
   const lastScroll = useRef(-Infinity);
   const armed = status.token !== null;
+  const paused = armed && !focused;
   const [mouse, touch, consumer, keyboard] = status.available;
   const ready = settings.pointer ? mouse : touch;
   const canEnable = ready && status.attached && !pending;
 
   function send(command: Request) {
-    if (command.type !== "input" && command.type !== "layout") setError("");
+    if (
+      command.type !== "input" &&
+      command.type !== "layout" &&
+      command.type !== "pause"
+    )
+      setError("");
     if (command.type === "bluetooth") setPending(true);
     void request(command).catch((e: unknown) => {
       setPending(false);
@@ -72,8 +78,11 @@ export function App() {
     });
   }
   function input(input: Input) {
-    if (status.token !== null)
-      send({ type: "input", token: status.token, input });
+    if (status.token === null) return;
+    // Activation can deliver pointerdown before React renders the focus event.
+    // Windows checks the actual foreground window on every request.
+    if (!focused && input.type !== "down" && input.type !== "up") return;
+    send({ type: "input", token: status.token, input });
   }
 
   useEffect(() => {
@@ -108,12 +117,19 @@ export function App() {
     const observer = new ResizeObserver(update);
     observer.observe(el);
     const disable = () => send({ type: "disable" });
-    window.addEventListener("blur", disable);
+    const pause = () => {
+      setFocused(false);
+      send({ type: "pause" });
+    };
+    const resume = () => setFocused(true);
+    window.addEventListener("blur", pause);
+    window.addEventListener("focus", resume);
     window.addEventListener("pagehide", disable);
     window.addEventListener("resize", update);
     return () => {
       observer.disconnect();
-      window.removeEventListener("blur", disable);
+      window.removeEventListener("blur", pause);
+      window.removeEventListener("focus", resume);
       window.removeEventListener("pagehide", disable);
       window.removeEventListener("resize", update);
     };
@@ -172,19 +188,21 @@ export function App() {
         : { type: "attach", area: area(stage.current!) },
     );
   }
-  const guidance = armed
-    ? (settings.pointer
-        ? "Click at the iPhone pointer."
-        : "Click, hold or drag in the mirror.") + " Esc stops input."
-    : !status.attached
-      ? "Attach a live video window to begin."
-      : !status.bluetooth
-        ? "Start Bluetooth to pair your iPhone."
-        : !ready
-          ? "Waiting for the " +
-            (settings.pointer ? "mouse" : "touch") +
-            " subscription."
-          : "Confirm this is the mirrored phone before enabling input.";
+  const guidance = paused
+    ? "Click the mirror to resume. Your first click goes to the phone."
+    : armed
+      ? (settings.pointer
+          ? "Click at the iPhone pointer."
+          : "Click, hold or drag in the mirror.") + " Esc stops input."
+      : !status.attached
+        ? "Attach a live video window to begin."
+        : !status.bluetooth
+          ? "Start Bluetooth to pair your iPhone."
+          : !ready
+            ? "Waiting for the " +
+              (settings.pointer ? "mouse" : "touch") +
+              " subscription."
+            : "Confirm this is the mirrored phone before enabling input.";
   const problem = error || status.error;
 
   return (
@@ -192,9 +210,19 @@ export function App() {
       <header>
         <img src={logo} width={28} height={28} alt="" />
         <strong>Nearside</strong>
-        <span className={"badge" + (status.attached ? " live" : "")}>
+        <span
+          className={
+            "badge" + (paused ? " paused" : status.attached ? " live" : "")
+          }
+        >
           <i />
-          {status.attached ? "Mirroring" : "Standby"}
+          {paused
+            ? "Input paused"
+            : armed
+              ? "Input active"
+              : status.attached
+                ? "Mirroring"
+                : "Standby"}
         </span>
         <button className="subtle" disabled={armed} onClick={attach}>
           {status.attached ? <Unlink /> : <Link2 />}
@@ -202,7 +230,7 @@ export function App() {
         </button>
       </header>
       <div
-        className={"stage" + (armed ? " armed" : "")}
+        className={"stage" + (armed && focused ? " armed" : "")}
         ref={stage}
         role="application"
         aria-label="iPhone mirror"
@@ -213,7 +241,7 @@ export function App() {
         onPointerUp={(e) => {
           if (e.isPrimary && e.button === 0) input({ type: "up" });
         }}
-        onPointerCancel={() => send({ type: "disable" })}
+        onPointerCancel={() => input({ type: "leave" })}
         onLostPointerCapture={() => input({ type: "up" })}
         onPointerLeave={() => input({ type: "leave" })}
         onWheel={(e) => {
@@ -286,7 +314,7 @@ export function App() {
             </button>
             <span className="keys">
               <Keyboard />
-              {keyboard ? "Keyboard on" : "Keyboard off"}
+              {paused ? "Paused" : keyboard ? "Keyboard on" : "Keyboard off"}
             </span>
           </>
         ) : (
@@ -373,23 +401,24 @@ export function App() {
             <Bluetooth />
             {status.bluetooth ? "Stop" : "Start"} Bluetooth
           </button>
-          {armed ? (
-            <button className="stop" onClick={() => send({ type: "disable" })}>
-              <CircleStop />
-              Disable input <kbd>Esc</kbd>
-            </button>
-          ) : (
-            <button
-              className="primary"
-              disabled={!canEnable}
-              onClick={() =>
-                send({ type: "enable", ticket: status.ticket, settings })
-              }
-            >
-              <MousePointer2 />
-              Enable input
-            </button>
-          )}
+          <button
+            role="switch"
+            aria-label="iPhone input"
+            aria-checked={armed}
+            className={armed ? "input-toggle enabled" : "input-toggle"}
+            disabled={!armed && !canEnable}
+            onClick={() =>
+              send(
+                armed
+                  ? { type: "disable" }
+                  : { type: "enable", ticket: status.ticket, settings },
+              )
+            }
+          >
+            <span className="track" aria-hidden="true" />
+            {armed ? "Disable input" : "Enable input"}
+            {armed && <kbd>Esc</kbd>}
+          </button>
         </div>
       </footer>
     </main>
