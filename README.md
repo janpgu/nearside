@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On Windows 11 with iPhone Duo, the outer screen accepted direct touches. The inner screen accepted keyboard and AssistiveTouch pointer input but ignored direct touches through 0.4.1, even when connected unfolded. The revised touch sequence in 0.4.2 needs a device test on both screens. Physical sizing and latency remain unverified.
+**Hardware status** — On the Windows 11 test PC, iPhone Duo accepted direct touches on the outer screen. On the inner screen, typing, Home and the AssistiveTouch pointer worked, but the pointer could drift. Direct taps and drawing in Notes still failed with 0.4.2. Physical sizing and latency remain unverified.
 
 ## Try it on Windows
 
@@ -36,6 +36,7 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 
 ## Hardware checks
 
+- **Duo inner display.** A [physical Duo report](https://github.com/RayrenSX/iPhoneMirror/issues/97#issuecomment-7066222567) describes selecting a separate touch surface for each display through Apple's developer services. Nearside's Bluetooth touch reports have no display selector. Screen routing remains a hypothesis for the missing touches. Home and keyboard commands work independently of touch coordinates.
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Try another sender or another Bluetooth subscriber, then repeat after **Forget control**. Each should require explicit approval. Confirm that disconnecting stops the receiver.
 - Click **7**, **9** and **÷** in Calculator, then test basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note. Try a long press, drag and wheel swipe. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
 - If the PC is missing from iPhone Bluetooth settings, check that the desktop's external Wi-Fi/Bluetooth antenna is attached, even on Ethernet. Connecting the antenna resolved discovery on the test PC. Keep one instance of Nearside open and check **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.
