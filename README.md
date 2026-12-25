@@ -2,4 +2,66 @@
 
 # Nearside
 
+A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone. Start Screen Mirroring yourself. Nearside displays a running [UxPlay](https://github.com/FDH2/UxPlay) window through [Windows desktop composition](https://learn.microsoft.com/windows/win32/dwm/thumbnail-ovw) and presents the PC as a Bluetooth LE keyboard, touch digitizer and mouse.
+
+No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required by this design. It does not provide a private locked-phone session. **Windows and iPhone interoperability and latency remain unverified.** Use a non-sensitive test screen.
+
+## Try it on Windows
+
+1. **Start the receiver.** Put both devices on the same trusted private network. Use [UxPlay 1.74's Windows build instructions](https://github.com/FDH2/UxPlay/blob/026f9ba0a59d41002958e32f594c50d4be12c687/README.md#building-uxplay-on-microsoft-windows-using-msys2-with-the-mingw-64-compiler) with MSYS2 UCRT64, built-in mDNS and GStreamer including the bad, good and libav plugins. From its build directory in UCRT64, run
+
+   ```sh
+   ./uxplay.exe -n Nearside -nh -pin -key -nofreeze -vs d3d11videosink -vsync no
+   ```
+
+   Allow the receiver only on the private network. Choose **Control Center → Screen Mirroring → Nearside** and enter the receiver's random PIN when prompted. Keep the video window restored. UxPlay manages its own pairing key and terminal output.
+
+2. **Open Nearside.** Launch the extracted `Nearside.exe` or run `dotnet run --project src/Nearside` with the .NET 10 SDK. Choose **Attach UxPlay**. Only one receiver process should be running. Verify that the picture updates. A minimized, resized or replaced receiver window may require reattaching. Nearside cannot detect a frozen stream or a change of sender within the same window.
+
+3. **Pair for control.** Choose **Start Bluetooth**. Windows must support the [LE peripheral role](https://learn.microsoft.com/uwp/api/windows.devices.bluetooth.bluetoothadapter.isperipheralrolesupported) and allow a local HID service. You can still view the mirror without Bluetooth. In iPhone **Settings → Bluetooth**, choose the PC name and verify the pairing prompts. If a stale HID layout prevents subscription, forget the pairing on both devices and pair again.
+
+4. **Try a tap.** Enable **Settings → Accessibility → Zoom** on the phone and leave magnification at 1×. Select **Zoom tap**, portrait and the matching ratio (9 × 19.5 for most modern iPhones, 9 × 16 for older displays). Check that the paired name matches the phone you see. AirPlay and Bluetooth are independent. Choose **Enable input** and click a digit in Calculator. Try basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note.
+
+5. **Stop with Esc** or switch windows. Input requires focus, explicit enablement and one paired subscriber. A pending press can finish with its matching release to prevent stuck keys. Changes to subscriptions disarm control. **Stop Bluetooth** ends advertising. Stop Screen Mirroring separately and exit UxPlay when finished. Nearside has no global keyboard hooks, network control API, recording or content logs.
+
+## Hardware checks
+
+- Try center and corner targets, then resize Nearside. Click black margins and confirm nothing happens. After rotating the phone, disarm and choose **Top left** or **Top right** according to the physical top edge. Mapping assumes a centered, uncropped picture. Orientation and ratio are manual.
+- If Zoom taps fail, try **Pointer** with [AssistiveTouch](https://support.apple.com/en-us/111775) enabled. Move within the picture and click where the **iPhone pointer** lands. Relative movement and acceleration can separate the two cursors.
+- Test Esc, Alt+Tab, Bluetooth loss, a second subscriber and closing UxPlay. Confirm that typing stays local and control requires re-enabling. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
+- Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps and report median and p95. **Under 150 ms** is a goal.
+
+<details>
+<summary>Build the external receiver in an updated MSYS2 UCRT64 shell</summary>
+
+```bash
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,libplist,openssl,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav}
+git clone https://github.com/FDH2/UxPlay.git
+cd UxPlay
+git checkout --detach 026f9ba0a59d41002958e32f594c50d4be12c687
+cmake -S . -B build -G Ninja
+cmake --build build
+cd build
+```
+
+This revision includes mDNS discovery. No Bonjour SDK is needed. Keep using the UCRT64 shell so UxPlay can find GStreamer.
+
+</details>
+
+## Development
+
+```sh
+dotnet restore --locked-mode
+dotnet build -c Release --no-restore
+dotnet test -c Release --no-build
+dotnet format --verify-no-changes --no-restore
+dotnet publish src/Nearside -c Release --self-contained true -o artifacts/win-x64
+```
+
+The portable tests cover coordinate mapping, HID reports, target selection and input gating. The Windows build can be cross-compiled on Linux.
+
+Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTouch](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/docs/ARCHITECTURE.md) by Shin-plaster ([notice](THIRD-PARTY-NOTICES.txt)). The [iOS 27 hardware report](https://github.com/onehumanbeing/esp32-iphone-agent/issues/277) used different hardware. Zoom acceptance can change with iOS. UxPlay is a separate GPLv3 program and is not bundled.
+
+Next experiment after reliable control is user-triggered text and image transfer with local pairing, Shortcuts and Full Keyboard Access. First check typing conflicts and permission prompts. Screenshots, edge control, files, notifications, media and battery are later research.
+
 
