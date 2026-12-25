@@ -8,6 +8,8 @@ mod controller;
 mod receiver;
 #[cfg(windows)]
 mod window_size;
+#[cfg(windows)]
+mod windows_clipboard;
 
 #[cfg(windows)]
 use controller::{Controller, Status};
@@ -99,6 +101,7 @@ fn main() {
             if cfg!(feature = "bundled-receiver") {
                 window_size::install(window.hwnd()?)?;
             }
+            app.manage(windows_clipboard::State::default());
             app.manage(Controller::start(window.hwnd()?));
             Ok(())
         })
@@ -120,7 +123,8 @@ fn main() {
             request,
             launch,
             frame,
-            size_window
+            size_window,
+            windows_clipboard::clipboard
         ])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");

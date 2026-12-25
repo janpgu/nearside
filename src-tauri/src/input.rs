@@ -101,13 +101,33 @@ impl Settings {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
-    Down { point: Point },
-    Move { point: Point },
+    Down {
+        point: Point,
+    },
+    Move {
+        point: Point,
+    },
     Up,
     Leave,
-    Wheel { point: Point, down: bool },
-    Key { code: String, shift: bool },
-    Home { twice: bool },
+    Wheel {
+        point: Point,
+        down: bool,
+    },
+    Key {
+        code: String,
+        shift: bool,
+    },
+    Home {
+        twice: bool,
+    },
+    Edit {
+        paste: bool,
+    },
+    // Only the native clipboard command can start a configured Shortcut.
+    #[serde(skip)]
+    Shortcut {
+        receive: bool,
+    },
 }
 
 enum Held {
@@ -298,6 +318,22 @@ impl Session {
                 if let Some(bytes) = reports::key(&code, shift) {
                     pulse(out, Report::Keyboard, &bytes)?;
                 }
+            }
+            Input::Edit { paste } if self.held.is_none() => {
+                // Command + V / C. A paste is always a separate user action.
+                pulse(
+                    out,
+                    Report::Keyboard,
+                    &[8, 0, if paste { 25 } else { 6 }, 0, 0, 0, 0, 0],
+                )?;
+            }
+            Input::Shortcut { receive } if self.held.is_none() => {
+                // Control + Shift + 8 (get) or 9 (put) in Full Keyboard Access.
+                pulse(
+                    out,
+                    Report::Keyboard,
+                    &[3, 0, if receive { 38 } else { 37 }, 0, 0, 0, 0, 0],
+                )?;
             }
             Input::Home { twice } if self.held.is_none() => {
                 pulse(out, Report::Consumer, &[0x40, 0])?;
@@ -981,6 +1017,24 @@ mod tests {
             *out.0.borrow(),
             [[1, 0, 0, 0], [1, 2, 255, 0], [0, 0, 0, 0]]
         );
+    }
+
+    #[test]
+    fn clipboard_chords_release_all_modifiers() {
+        for (input, modifiers, key) in [
+            (Input::Edit { paste: false }, 8, 6),
+            (Input::Edit { paste: true }, 8, 25),
+            (Input::Shortcut { receive: false }, 3, 37),
+            (Input::Shortcut { receive: true }, 3, 38),
+        ] {
+            let out = Sink::default();
+            session().handle(input, &out).unwrap();
+            assert_eq!(
+                *out.0.borrow(),
+                [[modifiers, 0, key, 0, 0, 0, 0, 0], [0; 8]]
+            );
+        }
+        assert!(serde_json::from_str::<Input>(r#"{"type":"shortcut","receive":true}"#).is_err());
     }
 
     #[test]
