@@ -34,6 +34,7 @@ while read -r _ file; do
 done < "$here/inputs.sha256"
 mkdir UxPlay
 tar -xf ../uxplay.tar.gz -C UxPlay --strip-components=1
+patch --batch --fuzz=0 -p1 -d UxPlay < "$here/uxplay.patch"
 tar -xf ../ffmpeg-9.1.tar.xz
 # Upstream uses Windows header casing on a case-sensitive build host.
 echo '#include <windows.h>' > ucrt64/include/Windows.h

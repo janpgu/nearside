@@ -46,6 +46,7 @@ beforeEach(() => {
   root = createRoot(document.querySelector("#root")!);
   status = {
     bundled: false,
+    receiverPin: null,
     attached: false,
     bluetooth: false,
     connection: "",
@@ -235,4 +236,30 @@ it("starts the packaged receiver without asking for an executable path", async (
   button("Start receiver").click();
   expect(calls).toHaveBeenLastCalledWith("launch");
   expect(document.body.textContent).not.toContain("Start UxPlay…");
+});
+
+it("keeps the receiver code across retries, hides it on attach and clears it on exit", async () => {
+  status.bundled = true;
+  status.receiverPin = "0042";
+  await render();
+  expect(stage().querySelector("output")?.textContent).toBe("0042");
+  expect(button("Start receiver")).toBeUndefined();
+  status.error = "Start Screen Mirroring first.";
+  await tick();
+  expect(stage().querySelector("output")?.textContent).toBe("0042");
+  status.attached = true;
+  await tick();
+  expect(document.body.textContent).not.toContain("0042");
+  status.attached = false;
+  await tick();
+  button("Stop receiver").click();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+  status.receiverPin = null;
+  status.error = "Receiver stopped. Start it again.";
+  await tick();
+  expect(button("Start receiver")).toBeDefined();
+  expect(document.body.textContent).not.toContain("0042");
+  expect(document.body.textContent).toContain(status.error);
 });

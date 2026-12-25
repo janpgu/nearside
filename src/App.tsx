@@ -19,6 +19,7 @@ import {
   MousePointer2,
   Play,
   Smartphone,
+  Square,
   Unlink,
 } from "lucide-react";
 import logo from "../assets/icon.svg";
@@ -37,6 +38,7 @@ import "./style.css";
 
 const empty: Status = {
   bundled: false,
+  receiverPin: null,
   attached: false,
   bluetooth: false,
   connection: "",
@@ -223,7 +225,9 @@ export function App() {
               ? "Input active"
               : status.attached
                 ? "Mirroring"
-                : "Standby"}
+                : status.receiverPin
+                  ? "Waiting for iPhone"
+                  : "Standby"}
         </span>
         <button className="subtle" disabled={armed} onClick={attach}>
           {status.attached ? <Unlink /> : <Link2 />}
@@ -259,39 +263,67 @@ export function App() {
       >
         {!status.attached && (
           <section className="setup">
-            <div className="diagram" aria-hidden="true">
-              <Monitor />
-              <span>
-                <Airplay />
-              </span>
-              <Smartphone />
-            </div>
-            <h1>Mirror your iPhone</h1>
-            <p>Connect both devices to the same network.</p>
-            <ol>
-              <li>
-                <span>1</span>
-                {status.bundled
-                  ? "Start the receiver and keep its PIN window open."
-                  : "Start UxPlay and keep its PIN window open."}
-              </li>
-              <li>
-                <span>2</span>On iPhone, choose Screen Mirroring → Nearside.
-              </li>
-              <li>
-                <span>3</span>Click Attach UxPlay when the video appears.
-              </li>
-            </ol>
-            <button
-              className="primary"
-              onClick={() => {
-                setError("");
-                void launch().catch((e) => setError(String(e)));
-              }}
-            >
-              <Play />
-              {status.bundled ? "Start receiver" : "Start UxPlay…"}
-            </button>
+            {status.receiverPin ? (
+              <>
+                <h1>AirPlay code</h1>
+                <output className="pin" aria-label="AirPlay code">
+                  {status.receiverPin}
+                </output>
+                <ol>
+                  <li>
+                    <span>1</span>On iPhone, choose Screen Mirroring → Nearside.
+                  </li>
+                  <li>
+                    <span>2</span>Enter this code if prompted, including any
+                    leading zero.
+                  </li>
+                  <li>
+                    <span>3</span>Click Attach UxPlay when the video appears.
+                  </li>
+                </ol>
+                <button onClick={() => send({ type: "stopReceiver" })}>
+                  <Square />
+                  Stop receiver
+                </button>
+                <p className="retry">Stop and start again for a new code.</p>
+              </>
+            ) : (
+              <>
+                <div className="diagram" aria-hidden="true">
+                  <Monitor />
+                  <span>
+                    <Airplay />
+                  </span>
+                  <Smartphone />
+                </div>
+                <h1>Mirror your iPhone</h1>
+                <p>Connect both devices to the same network.</p>
+                <ol>
+                  <li>
+                    <span>1</span>
+                    {status.bundled
+                      ? "Start the receiver to see your AirPlay code."
+                      : "Start UxPlay and keep its PIN window open."}
+                  </li>
+                  <li>
+                    <span>2</span>On iPhone, choose Screen Mirroring → Nearside.
+                  </li>
+                  <li>
+                    <span>3</span>Click Attach UxPlay when the video appears.
+                  </li>
+                </ol>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setError("");
+                    void launch().catch((e) => setError(String(e)));
+                  }}
+                >
+                  <Play />
+                  {status.bundled ? "Start receiver" : "Start UxPlay…"}
+                </button>
+              </>
+            )}
           </section>
         )}
       </div>

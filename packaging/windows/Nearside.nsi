@@ -17,7 +17,7 @@ UninstPage instfiles
     ClearErrors
     FileOpen $0 "${PATH}" a
     ${If} ${Errors}
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Close Nearside and its UxPlay console before continuing." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Close Nearside and any running copy of UxPlay before continuing." /SD IDOK
       Abort
     ${EndIf}
     FileClose $0

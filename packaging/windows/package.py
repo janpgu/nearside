@@ -205,6 +205,10 @@ def stage_notices():
     shutil.copy(FFMPEG / "COPYING.LGPLv2.1", notices)
     with (notices / "COMPONENTS.txt").open("w") as file:
         print("UxPlay 1.74 — GPL-3.0 — https://github.com/FDH2/UxPlay", file=file)
+        print(
+            "Modified by Nearside on 2026-12-25 for private PIN input, retry limits and receiver shutdown.",
+            file=file,
+        )
         print("FFmpeg 9.1 — LGPL-2.1-or-later — https://ffmpeg.org", file=file)
         print(
             "Source and build scripts accompany this installer in Nearside-Receiver-Sources.zip.",
@@ -232,7 +236,13 @@ def source_archive():
             _, path = line.split()
             if not path.startswith("packages/"):
                 archive.write(CACHE / path, path)
-        for name in ("inputs.sha256", "build.sh", "package.py", "Nearside.nsi"):
+        for name in (
+            "inputs.sha256",
+            "build.sh",
+            "package.py",
+            "Nearside.nsi",
+            "uxplay.patch",
+        ):
             archive.write(HERE / name, f"packaging/windows/{name}")
         archive.write(REPO / "README.md", "README.md")
 

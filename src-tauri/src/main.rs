@@ -28,7 +28,11 @@ fn request(controller: State<'_, Controller>, request: Request) -> Result<(), St
 #[tauri::command]
 fn launch(window: WebviewWindow, controller: State<'_, Controller>) -> Result<(), String> {
     controller.revoke();
-    receiver::launch(window.hwnd().map_err(|e| e.to_string())?)
+    if cfg!(feature = "bundled-receiver") {
+        controller.dispatch(Request::StartReceiver)
+    } else {
+        receiver::launch_external(window.hwnd().map_err(|e| e.to_string())?)
+    }
 }
 
 #[cfg(windows)]

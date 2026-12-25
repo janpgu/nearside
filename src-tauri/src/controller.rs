@@ -1,11 +1,12 @@
 use crate::{
     bluetooth::{Discovery, Peripheral},
-    receiver::Mirror,
+    receiver::{self, Mirror},
 };
 use nearside::{
     geometry::Rect,
     input::{Input, Output, SendError, Session, Settings},
     reports::Report,
+    runtime::ReceiverProcess,
     safety::{Gate, Stamp},
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ pub enum Request {
     Layout { area: Rect },
     Attach { area: Rect },
     Detach,
+    StartReceiver,
+    StopReceiver,
     Bluetooth { start: bool },
     Enable { ticket: u64, settings: Settings },
     Pause,
@@ -41,6 +44,7 @@ pub enum Request {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     bundled: bool,
+    receiver_pin: Option<String>,
     attached: bool,
     bluetooth: bool,
     connection: String,
@@ -136,6 +140,7 @@ impl Controller {
 
 #[derive(Default)]
 struct Worker {
+    receiver: Option<ReceiverProcess>,
     session: Option<Session>,
     mirror: Option<Mirror>,
     bluetooth: Option<Peripheral>,
@@ -208,6 +213,12 @@ impl Worker {
     }
 
     fn refresh(&mut self, gate: &Gate) {
+        if let Some(receiver) = &mut self.receiver
+            && let Err(error) = receiver.check()
+        {
+            self.receiver = None;
+            self.status.error = Some(error);
+        }
         if self.mirror.as_ref().is_some_and(|m| !m.current()) {
             self.stop(gate);
             self.mirror = None;
@@ -260,6 +271,18 @@ impl Worker {
                     self.mirror = None;
                     return Err(e);
                 }
+            }
+            Request::StartReceiver => {
+                if !self.status.bundled || self.mirror.is_some() || self.receiver.is_some() {
+                    return Err("Receiver cannot start in this state.".into());
+                }
+                self.receiver = Some(receiver::start_bundled()?);
+            }
+            Request::StopReceiver => {
+                if self.mirror.is_some() {
+                    return Err("Detach the mirror before stopping the receiver.".into());
+                }
+                self.receiver = None;
             }
             Request::Attach { area } => {
                 self.mirror = Some(Mirror::attach(window, area)?);
@@ -351,6 +374,11 @@ impl Worker {
                 last = Instant::now();
             }
             self.status.attached = self.mirror.is_some();
+            self.status.receiver_pin = self
+                .receiver
+                .as_ref()
+                .filter(|_| !self.status.attached)
+                .map(|r| r.pin.clone());
             self.status.bluetooth = self.bluetooth.is_some();
             self.status.connection.clone_from(&self.discovery.message);
             self.status.available = if self.discovery.revision.is_some() {
@@ -362,5 +390,6 @@ impl Worker {
             shared.status.lock().unwrap().clone_from(&self.status);
         }
         self.stop(gate);
+        self.receiver = None;
     }
 }

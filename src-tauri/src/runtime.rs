@@ -1,4 +1,71 @@
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+fn new_pin() -> Result<String, String> {
+    loop {
+        // Rejection sampling gives each of UxPlay's 9999 valid codes equal weight.
+        let sample = getrandom::u32().map_err(|_| "Cannot generate an AirPlay PIN.")?;
+        if sample < u32::MAX - u32::MAX % 9999 {
+            return Ok(format!("{:04}", sample % 9999 + 1));
+        }
+    }
+}
+
+pub struct ReceiverProcess {
+    child: Child,
+    pub pin: String,
+}
+
+impl ReceiverProcess {
+    pub fn start(command: &mut Command) -> Result<Self, String> {
+        let pin = new_pin()?;
+        let child = command
+            .args(["-pin", "stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Cannot start receiver: {e}"))?;
+        let mut process = Self { child, pin };
+        let pipe = process
+            .child
+            .stdin
+            .as_mut()
+            .ok_or("Missing receiver pipe.")?;
+        writeln!(pipe, "{}", process.pin).map_err(|_| "Cannot initialize receiver.")?;
+        Ok(process)
+    }
+
+    pub fn check(&mut self) -> Result<(), String> {
+        match self.child.try_wait() {
+            Ok(None) => Ok(()),
+            Ok(Some(status)) => Err(format!("Receiver stopped ({status}). Start it again.")),
+            Err(e) => Err(format!("Cannot check receiver: {e}")),
+        }
+    }
+}
+
+impl Drop for ReceiverProcess {
+    fn drop(&mut self) {
+        // EOF asks our receiver to quit. Never terminate an independently started UxPlay.
+        drop(self.child.stdin.take());
+        let deadline = Instant::now() + Duration::from_millis(350);
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= deadline {
+                if self.child.kill().is_ok() {
+                    let _ = self.child.wait();
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
 
 // Use a private plugin directory, registry and pairing key even if a different
 // GStreamer or UxPlay installation has configured the parent environment.
@@ -41,6 +108,56 @@ pub fn configure(command: &mut Command, exe: &Path, data: &Path) -> Result<(), S
 mod tests {
     use super::*;
     use std::{collections::HashMap, ffi::OsStr};
+
+    #[test]
+    fn airplay_codes_are_four_decimal_digits_and_never_zero() {
+        for _ in 0..100 {
+            let pin = new_pin().unwrap();
+            assert_eq!(pin.len(), 4);
+            assert!(pin.bytes().all(|b| b.is_ascii_digit()));
+            assert_ne!(pin, "0000");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_process_receives_its_pin_over_stdin_and_stops_on_eof() {
+        let marker = std::env::temp_dir().join(format!("nearside-eof-{}", std::process::id()));
+        let mut command = Command::new("sh");
+        command
+            .args([
+                "-c",
+                r#"
+            test "$1" = "-pin" && test "$2" = "stdin" || exit 1
+            read -r pin || exit 1
+            case "$pin" in
+                [0-9][0-9][0-9][0-9]) ;;
+                *) exit 1 ;;
+            esac
+            read -r extra && exit 1
+            printf stopped > "$0"
+        "#,
+            ])
+            .arg(&marker);
+        let mut process = ReceiverProcess::start(&mut command).unwrap();
+        process.check().unwrap();
+        assert!(!command.get_args().any(|arg| arg == process.pin.as_str()));
+        drop(process);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "stopped");
+        fs::remove_file(marker).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unexpected_exit_is_reported_without_receiver_output() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "read -r pin; echo sensitive; exit 7", "receiver"]);
+        let mut process = ReceiverProcess::start(&mut command).unwrap();
+        process.child.wait().unwrap();
+        let message = process.check().unwrap_err();
+        assert!(message.contains("Receiver stopped"));
+        assert!(!message.contains("sensitive"));
+    }
 
     #[test]
     fn receiver_uses_only_its_packaged_runtime() {

@@ -224,6 +224,17 @@ h1 {
   color: var(--muted);
   margin-top: 7px;
 }
+.pin {
+  color: var(--mint);
+  font-size: 46px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.18em;
+  padding-left: 0.18em;
+}
+.retry {
+  font-size: 12px;
+}
 ol {
   padding: 0;
   list-style-type: none;

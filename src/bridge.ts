@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface Status {
   bundled: boolean;
+  receiverPin: string | null;
   attached: boolean;
   bluetooth: boolean;
   connection: string;
@@ -40,7 +41,7 @@ export type Input =
 
 export type Request =
   | { type: "layout" | "attach"; area: Area }
-  | { type: "detach" | "pause" | "disable" }
+  | { type: "detach" | "pause" | "disable" | "stopReceiver" }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
   | { type: "input"; token: number; input: Input };

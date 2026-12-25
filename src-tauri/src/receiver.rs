@@ -11,7 +11,10 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HWND, LPARAM, RECT},
         Graphics::Dwm::*,
-        System::{Diagnostics::ToolHelp::*, Threading::CREATE_NEW_CONSOLE},
+        System::{
+            Diagnostics::ToolHelp::*,
+            Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW},
+        },
         UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
     },
     core::{BOOL, PWSTR, w},
@@ -84,32 +87,17 @@ fn select_receiver(owner: HWND) -> Result<Option<PathBuf>, String> {
     Ok(Some(path))
 }
 
-pub fn launch(owner: HWND) -> Result<(), String> {
+fn command(path: &std::path::Path) -> Result<Command, String> {
     if receiver_pid()?.is_some() {
-        return Err("UxPlay is already running. Choose Attach.".into());
+        return Err("UxPlay is already running. Attach it or close it first.".into());
     }
-    let bundled = cfg!(feature = "bundled-receiver");
-    let path = if bundled {
-        let exe = env::current_exe().map_err(|e| e.to_string())?;
-        exe.parent()
-            .ok_or("Missing application directory.")?
-            .join("receiver")
-            .join("bin")
-            .join("uxplay.exe")
-    } else if let Some(selected) = select_receiver(owner)? {
-        selected
-    } else {
-        return Ok(());
-    };
-    let mut command = Command::new(&path);
+    let mut command = Command::new(path);
     command
         .current_dir(path.parent().ok_or("Missing build directory.")?)
-        .creation_flags(CREATE_NEW_CONSOLE.0)
         .args([
             "-n",
             "Nearside",
             "-nh",
-            "-pin",
             "-key",
             "-nofreeze",
             "-vs",
@@ -117,11 +105,32 @@ pub fn launch(owner: HWND) -> Result<(), String> {
             "-vsync",
             "no",
         ]);
-    if bundled {
-        let local = env::var_os("LOCALAPPDATA").ok_or("Cannot find local app data.")?;
-        let data = PathBuf::from(local).join("Nearside").join("Receiver");
-        runtime::configure(&mut command, &path, &data)?;
-    } else if let Some(root) = path
+    Ok(command)
+}
+
+pub fn start_bundled() -> Result<runtime::ReceiverProcess, String> {
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let path = exe
+        .parent()
+        .ok_or("Missing application directory.")?
+        .join("receiver")
+        .join("bin")
+        .join("uxplay.exe");
+    let local = env::var_os("LOCALAPPDATA").ok_or("Cannot find local app data.")?;
+    let data = PathBuf::from(local).join("Nearside").join("Receiver");
+    let mut command = command(&path)?;
+    command.creation_flags(CREATE_NO_WINDOW.0);
+    runtime::configure(&mut command, &path, &data)?;
+    runtime::ReceiverProcess::start(&mut command)
+}
+
+pub fn launch_external(owner: HWND) -> Result<(), String> {
+    let Some(path) = select_receiver(owner)? else {
+        return Ok(());
+    };
+    let mut command = command(&path)?;
+    command.creation_flags(CREATE_NEW_CONSOLE.0).arg("-pin");
+    if let Some(root) = path
         .ancestors()
         .find(|p| p.join("ucrt64/bin/gst-inspect-1.0.exe").is_file())
     {

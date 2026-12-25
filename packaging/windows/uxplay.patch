@@ -1,0 +1,53 @@
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -2085,3 +2085,23 @@
+                 unsigned int n = 9999;
+-                if (!get_value(argv[++i], &n)) {
++                const char *value = argv[++i];
++                // Nearside, 2026-12-25: keep the launch PIN out of argv and files.
++                char input[6] = {};
++                if (!strcmp(value, "stdin")) {
++                    if (!fgets(input, sizeof(input), stdin) || strlen(input) != 5 ||
++                        input[4] != '\n' || strspn(input, "0123456789") != 4) {
++                        exit(1);
++                    }
++                    input[4] = '\0';
++                    value = input;
++                    // Check for parent exit on the GLib loop without blocking stdio on shutdown.
++                    g_timeout_add(100, [](gpointer) -> gboolean {
++                        DWORD available = 0;
++                        if (!gmainloop || PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0,
++                                                       NULL, &available, NULL)) {
++                            return G_SOURCE_CONTINUE;
++                        }
++                        return handle_signal(NULL);
++                    }, NULL);
++                }
++                if (!get_value(value, &n)) {
+                     fprintf(stderr, "invalid \"-pin %s\"; -pin nnnn : nnnn range [0001:9999], (4 digits)\n", argv[i]);
+@@ -3436,3 +3456,3 @@
+ #ifdef _WIN32
+-    if (!SetConsoleCtrlHandler(CtrlHandler, TRUE)) {
++    if (GetConsoleWindow() && !SetConsoleCtrlHandler(CtrlHandler, TRUE)) {
+         LOGE("Could not set control handler");
+--- a/lib/raop.c
++++ b/lib/raop.c
+@@ -78,2 +78,3 @@
+     unsigned short pin;
++    unsigned int failed_pin_attempts; /* Nearside, 2026-12-25: bound retries per receiver. */
+     bool use_pin;
+--- a/lib/raop_handlers.h
++++ b/lib/raop_handlers.h
+@@ -280,2 +280,8 @@
+     raop_t *raop = conn->raop;
++    /* Nearside, 2026-12-25: bound retries for the per-launch PIN. */
++    if (raop->pin > 9999 && raop->failed_pin_attempts >= MAX_PW_ATTEMPTS) {
++        http_response_init(response, "RTSP/1.0", 403, "Forbidden");
++        http_response_set_disconnect(response, 1);
++        return;
++    }
+     const char *request_data = NULL;;
+@@ -445,2 +451,3 @@
+  authentication_failed:;
++    if (raop->pin > 9999) raop->failed_pin_attempts++;
+     http_response_init(response, "RTSP/1.0", 470, "Client Authentication Failure");
