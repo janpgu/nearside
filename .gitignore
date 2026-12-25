@@ -4,3 +4,7 @@ obj/
 *.user
 artifacts/
 TestResults/
+node_modules/
+dist/
+target/
+src-tauri/gen/

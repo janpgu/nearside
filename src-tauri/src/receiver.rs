@@ -1,0 +1,251 @@
+use nearside::geometry::Rect;
+use std::{
+    env,
+    ffi::OsString,
+    mem::size_of,
+    os::windows::{ffi::OsStringExt, process::CommandExt},
+    path::PathBuf,
+    process::Command,
+};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HWND, LPARAM, RECT},
+        Graphics::Dwm::*,
+        System::{Diagnostics::ToolHelp::*, Threading::CREATE_NEW_CONSOLE},
+        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
+    },
+    core::{BOOL, PWSTR, w},
+};
+
+fn receiver_pid() -> Result<Option<u32>, String> {
+    let mut pid = None;
+    // The snapshot is owned here, including when enumeration ends with an error.
+    unsafe {
+        let handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| e.to_string())?;
+        let mut info = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut next = Process32FirstW(handle, &mut info);
+        let mut duplicate = false;
+        while next.is_ok() {
+            let name = String::from_utf16_lossy(&info.szExeFile);
+            if name
+                .trim_end_matches('\0')
+                .eq_ignore_ascii_case("uxplay.exe")
+                && pid.replace(info.th32ProcessID).is_some()
+            {
+                duplicate = true;
+            }
+            next = Process32NextW(handle, &mut info);
+        }
+        CloseHandle(handle).map_err(|e| e.to_string())?;
+        if let Err(e) = next
+            && e.code() != ERROR_NO_MORE_FILES.to_hresult()
+        {
+            return Err(e.to_string());
+        }
+        if duplicate {
+            return Err("Keep only one UxPlay receiver running.".into());
+        }
+    }
+    Ok(pid)
+}
+
+// A local file picker is the only source of executable paths. Never accept one from IPC.
+pub fn launch(owner: HWND) -> Result<(), String> {
+    if receiver_pid()?.is_some() {
+        return Err("UxPlay is already running. Choose Attach.".into());
+    }
+    let mut file = [0u16; 32768];
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: w!("Select your trusted uxplay.exe to start AirPlay"),
+        lpstrFilter: w!("UxPlay\0uxplay.exe\0\0"),
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+        ..Default::default()
+    };
+    unsafe {
+        if !GetOpenFileNameW(&mut dialog).as_bool() {
+            return match CommDlgExtendedError().0 {
+                0 => Ok(()),
+                code => Err(format!("Cannot open the file picker ({code}).")),
+            };
+        }
+    }
+    let len = file.iter().position(|&n| n == 0).unwrap_or(file.len());
+    let path = PathBuf::from(OsString::from_wide(&file[..len]));
+    if !path
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case("uxplay.exe"))
+    {
+        return Err("Choose uxplay.exe from your UxPlay build folder.".into());
+    }
+    let mut command = Command::new(&path);
+    command
+        .current_dir(path.parent().ok_or("Missing build directory.")?)
+        .creation_flags(CREATE_NEW_CONSOLE.0)
+        .args([
+            "-n",
+            "Nearside",
+            "-nh",
+            "-pin",
+            "-key",
+            "-nofreeze",
+            "-vs",
+            "d3d11videosink",
+            "-vsync",
+            "no",
+        ]);
+    if let Some(root) = path
+        .ancestors()
+        .find(|p| p.join("ucrt64/bin/gst-inspect-1.0.exe").is_file())
+    {
+        let bin = root.join("ucrt64/bin");
+        let current = env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(bin).chain(env::split_paths(&current));
+        command.env("PATH", env::join_paths(dirs).map_err(|e| e.to_string())?);
+        if let Some(home) = path
+            .ancestors()
+            .find(|p| p.parent() == Some(root.join("home").as_path()))
+        {
+            command.env("HOME", home);
+        }
+    }
+    // UxPlay owns the console, PIN, and lifetime. Closing Nearside leaves it running.
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Cannot start UxPlay: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+struct Search {
+    pid: u32,
+    windows: Vec<HWND>,
+}
+
+unsafe extern "system" fn collect_window(hwnd: HWND, param: LPARAM) -> BOOL {
+    // EnumWindows calls synchronously with a pointer to the caller's Search.
+    unsafe {
+        let search = &mut *(param.0 as *mut Search);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == search.pid && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+            let mut class = [0; 64];
+            let length = GetClassNameW(hwnd, &mut class);
+            if length > 0
+                && String::from_utf16_lossy(&class[..length as usize]) != "ConsoleWindowClass"
+            {
+                search.windows.push(hwnd);
+            }
+        }
+    }
+    true.into()
+}
+
+fn client(hwnd: HWND) -> Option<RECT> {
+    let mut r = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut r).ok()? };
+    (r.right > 1 && r.bottom > 1).then_some(r)
+}
+
+pub struct Mirror {
+    source: HWND,
+    destination: HWND,
+    pid: u32,
+    thumbnail: isize,
+    source_size: RECT,
+    destination_size: RECT,
+    pub preview: Rect,
+}
+
+impl Mirror {
+    pub fn attach(destination: HWND, area: Rect) -> Result<Self, String> {
+        let pid = receiver_pid()?.ok_or("Start UxPlay first.")?;
+        let mut search = Search {
+            pid,
+            windows: Vec::new(),
+        };
+        unsafe {
+            EnumWindows(
+                Some(collect_window),
+                LPARAM(&mut search as *mut Search as isize),
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        let &[source] = search.windows.as_slice() else {
+            return Err("Start Screen Mirroring and keep one UxPlay video window restored.".into());
+        };
+        let source_size = client(source).ok_or("Restore the UxPlay video window.")?;
+        let destination_size = client(destination).ok_or("Restore Nearside.")?;
+        let thumbnail =
+            unsafe { DwmRegisterThumbnail(destination, source) }.map_err(|e| e.to_string())?;
+        let mut mirror = Self {
+            source,
+            destination,
+            pid,
+            thumbnail,
+            source_size,
+            destination_size,
+            preview: Rect::default(),
+        };
+        mirror.layout(area)?;
+        Ok(mirror)
+    }
+
+    pub fn layout(&mut self, area: Rect) -> Result<(), String> {
+        self.destination_size = client(self.destination).ok_or("Restore Nearside.")?;
+        if !area.valid_in(self.destination_size.right, self.destination_size.bottom) {
+            return Err("Preview size changed. Restore Nearside and attach again.".into());
+        }
+        self.preview = area.fit(self.source_size.right, self.source_size.bottom);
+        let p = self.preview;
+        let props = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: RECT {
+                left: p.x,
+                top: p.y,
+                right: p.x + p.width,
+                bottom: p.y + p.height,
+            },
+            fVisible: true.into(),
+            fSourceClientAreaOnly: true.into(),
+            ..Default::default()
+        };
+        unsafe { DwmUpdateThumbnailProperties(self.thumbnail, &props) }.map_err(|e| e.to_string())
+    }
+
+    pub fn current(&self) -> bool {
+        let mut pid = 0;
+        unsafe {
+            IsWindowVisible(self.source).as_bool()
+                && !IsIconic(self.source).as_bool()
+                && GetWindowThreadProcessId(self.source, Some(&mut pid)) != 0
+                && pid == self.pid
+                && client(self.source) == Some(self.source_size)
+        }
+    }
+
+    pub fn focused(&self) -> bool {
+        unsafe {
+            GetForegroundWindow() == self.destination
+                && !IsIconic(self.destination).as_bool()
+                && client(self.destination) == Some(self.destination_size)
+                && self.current()
+        }
+    }
+}
+
+impl Drop for Mirror {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DwmUnregisterThumbnail(self.thumbnail);
+        }
+    }
+}

@@ -1,0 +1,66 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Status {
+  attached: boolean;
+  bluetooth: boolean;
+  connection: string;
+  available: [
+    mouse: boolean,
+    touch: boolean,
+    consumer: boolean,
+    keyboard: boolean,
+  ];
+  ticket: number;
+  token: number | null;
+  error: string | null;
+}
+
+export interface Settings {
+  orientation: "portrait" | "topLeft" | "topRight" | "upsideDown";
+  ratio: "full" | "tall" | "wide" | "classic";
+  pointer: boolean;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+interface Area extends Point {
+  width: number;
+  height: number;
+}
+
+export type Input =
+  | { type: "down" | "move"; point: Point }
+  | { type: "up" | "leave" }
+  | { type: "wheel"; point: Point; down: boolean }
+  | { type: "key"; code: string; shift: boolean }
+  | { type: "home"; twice: boolean };
+
+export type Request =
+  | { type: "layout" | "attach"; area: Area }
+  | { type: "detach" | "disable" }
+  | { type: "bluetooth"; start: boolean }
+  | { type: "enable"; ticket: number; settings: Settings }
+  | { type: "input"; token: number; input: Input };
+
+export const getStatus = () => invoke<Status>("status");
+export const request = (request: Request) =>
+  invoke<void>("request", { request });
+export const launch = () => invoke<void>("launch");
+
+// WebView coordinates are CSS pixels. DWM and the input mapper share physical client pixels.
+const px = (value: number) => Math.round(value * window.devicePixelRatio);
+export const point = (event: { clientX: number; clientY: number }): Point => ({
+  x: px(event.clientX),
+  y: px(event.clientY),
+});
+export function area(element: HTMLElement): Area {
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return {
+    x: px(left),
+    y: px(top),
+    width: px(right) - px(left),
+    height: px(bottom) - px(top),
+  };
+}
