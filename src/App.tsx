@@ -34,10 +34,14 @@ import {
   type Settings,
   type Status,
 } from "./bridge";
+import { play } from "./video";
 import "./style.css";
 
 const empty: Status = {
-  bundled: false,
+  bundled: true,
+  stream: null,
+  remembered: false,
+  activeSettings: null,
   receiverPin: null,
   attached: false,
   bluetooth: false,
@@ -58,9 +62,12 @@ export function App() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [focused, setFocused] = useState(true);
+  const stopVideo = useRef<(() => void) | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const lastMove = useRef(0);
   const lastScroll = useRef(-Infinity);
+  const simple = status.bundled && !status.attached;
   const armed = status.token !== null;
   const paused = armed && !focused;
   const [mouse, touch, consumer, keyboard] = status.available;
@@ -74,6 +81,7 @@ export function App() {
       command.type !== "pause"
     )
       setError("");
+    if (command.type === "stopReceiver") stopVideo.current?.();
     if (command.type === "bluetooth") setPending(true);
     void request(command).catch((e: unknown) => {
       setPending(false);
@@ -96,6 +104,7 @@ export function App() {
         const next = await getStatus();
         if (active) {
           setStatus(next);
+          if (next.activeSettings) setSettings(next.activeSettings);
           if (next.bluetooth !== status.bluetooth || next.error)
             setPending(false);
         }
@@ -139,8 +148,41 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (status.token === null) return;
-    stage.current?.focus({ preventScroll: true });
+    const stream = status.stream;
+    if (stream === null || !canvas.current) return;
+    let active = true;
+    const stop = play(
+      stream,
+      canvas.current,
+      (width, height) => {
+        void request({
+          type: "picture",
+          stream,
+          width,
+          height,
+          area: area(stage.current!),
+        }).catch(() => fail("Cannot display video. Please reconnect."));
+      },
+      fail,
+    );
+    function fail(message: string) {
+      if (!active) return;
+      setError(message);
+      void request({ type: "stopReceiver" }).catch((e) => setError(String(e)));
+    }
+    stopVideo.current = () => {
+      active = false;
+      stop();
+    };
+    return () => {
+      stopVideo.current?.();
+      stopVideo.current = null;
+    };
+  }, [status.stream]);
+
+  useEffect(() => {
+    if (status.token === null && status.stream === null) return;
+    if (status.token !== null) stage.current?.focus({ preventScroll: true });
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -149,7 +191,7 @@ export function App() {
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [status.token]);
+  }, [status.token, status.stream]);
 
   function key(event: KeyboardEvent) {
     if (
@@ -192,7 +234,7 @@ export function App() {
     );
   }
   const guidance = paused
-    ? "Click the mirror to resume. Your first click goes to the phone."
+    ? "Click the mirror to resume and tap."
     : armed
       ? (settings.pointer
           ? "Click at the iPhone pointer."
@@ -202,14 +244,19 @@ export function App() {
         : !status.bluetooth
           ? "Start Bluetooth to pair your iPhone."
           : !ready
-            ? "Waiting for the " +
-              (settings.pointer ? "mouse" : "touch") +
-              " subscription."
-            : "Confirm this is the mirrored phone before enabling input.";
+            ? "Waiting for " +
+              (settings.pointer ? "pointer" : "touch") +
+              " control."
+            : status.bundled
+              ? "Allow future control of this phone?"
+              : "Confirm this is the mirrored phone before enabling input.";
   const problem = error || status.error;
 
   return (
-    <main onContextMenu={(e) => e.preventDefault()}>
+    <main
+      className={simple ? "simple" : status.bundled ? "connected" : ""}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <header>
         <img src={logo} width={28} height={28} alt="" />
         <strong>Nearside</strong>
@@ -229,10 +276,26 @@ export function App() {
                   ? "Waiting for iPhone"
                   : "Standby"}
         </span>
-        <button className="subtle" disabled={armed} onClick={attach}>
-          {status.attached ? <Unlink /> : <Link2 />}
-          {status.attached ? "Detach" : "Attach UxPlay"}
-        </button>
+        {status.bundled ? (
+          status.stream !== null || status.receiverPin ? (
+            <button
+              className="subtle"
+              onClick={() => send({ type: "stopReceiver" })}
+            >
+              <Square />
+              {status.attached ? "Disconnect" : "Stop receiver"}
+            </button>
+          ) : status.remembered ? (
+            <button className="subtle" onClick={() => send({ type: "forget" })}>
+              Forget control
+            </button>
+          ) : null
+        ) : (
+          <button className="subtle" disabled={armed} onClick={attach}>
+            {status.attached ? <Unlink /> : <Link2 />}
+            {status.attached ? "Detach" : "Attach UxPlay"}
+          </button>
+        )}
       </header>
       <div
         className={"stage" + (armed && focused ? " armed" : "")}
@@ -261,31 +324,29 @@ export function App() {
           input({ type: "wheel", point: point(e), down: e.deltaY > 0 });
         }}
       >
+        {status.stream !== null && (
+          <canvas
+            key={status.stream}
+            ref={canvas}
+            aria-label="Live iPhone display"
+          />
+        )}
         {!status.attached && (
           <section className="setup">
             {status.receiverPin ? (
               <>
-                <h1>AirPlay code</h1>
-                <output className="pin" aria-label="AirPlay code">
-                  {status.receiverPin}
-                </output>
-                <ol>
-                  <li>
-                    <span>1</span>On iPhone, choose Screen Mirroring → Nearside.
-                  </li>
-                  <li>
-                    <span>2</span>Enter this code if prompted, including any
-                    leading zero.
-                  </li>
-                  <li>
-                    <span>3</span>Click Attach UxPlay when the video appears.
-                  </li>
-                </ol>
-                <button onClick={() => send({ type: "stopReceiver" })}>
-                  <Square />
-                  Stop receiver
-                </button>
-                <p className="retry">Stop and start again for a new code.</p>
+                <Airplay className="broadcast" />
+                <h1>Choose Nearside on your iPhone</h1>
+                <p>Control Center → Screen Mirroring → Nearside</p>
+                <div className="code-card">
+                  <span>AirPlay code</span>
+                  <output className="pin" aria-label="AirPlay code">
+                    {status.receiverPin}
+                  </output>
+                </div>
+                <p className="retry">
+                  Enter the code if prompted. Your screen will appear here.
+                </p>
               </>
             ) : (
               <>
@@ -297,21 +358,11 @@ export function App() {
                   <Smartphone />
                 </div>
                 <h1>Mirror your iPhone</h1>
-                <p>Connect both devices to the same network.</p>
-                <ol>
-                  <li>
-                    <span>1</span>
-                    {status.bundled
-                      ? "Start the receiver to see your AirPlay code."
-                      : "Start UxPlay and keep its PIN window open."}
-                  </li>
-                  <li>
-                    <span>2</span>On iPhone, choose Screen Mirroring → Nearside.
-                  </li>
-                  <li>
-                    <span>3</span>Click Attach UxPlay when the video appears.
-                  </li>
-                </ol>
+                {status.bundled ? (
+                  <p>Keep your iPhone nearby on the same network.</p>
+                ) : (
+                  <p>Start UxPlay, then attach the video window.</p>
+                )}
                 <button
                   className="primary"
                   onClick={() => {
@@ -320,143 +371,176 @@ export function App() {
                   }}
                 >
                   <Play />
-                  {status.bundled ? "Start receiver" : "Start UxPlay…"}
+                  {status.bundled ? "Connect iPhone" : "Start UxPlay…"}
                 </button>
+                {status.bundled && (
+                  <p className="retry">
+                    {status.remembered
+                      ? "Starts AirPlay and restores control for your approved phone."
+                      : "Starts AirPlay and Bluetooth. You choose when to allow control."}
+                  </p>
+                )}
               </>
+            )}
+            {simple && problem && (
+              <p role="alert" className="error">
+                {problem}
+              </p>
             )}
           </section>
         )}
       </div>
-      <div className="toolbar">
-        {armed ? (
-          <>
-            <button
-              className="subtle"
-              disabled={!consumer}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => input({ type: "home", twice: false })}
-            >
-              <House />
-              Home
-            </button>
-            <button
-              className="subtle"
-              disabled={!consumer}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => input({ type: "home", twice: true })}
-            >
-              <Layers />
-              App switcher
-            </button>
-            <span className="keys">
-              <Keyboard />
-              {paused ? "Paused" : keyboard ? "Keyboard on" : "Keyboard off"}
-            </span>
-          </>
-        ) : (
-          <>
-            <label>
-              <Smartphone />
-              <select
-                aria-label="Orientation"
-                value={settings.orientation}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    orientation: e.target.value as Settings["orientation"],
-                  })
-                }
-              >
-                <option value="portrait">Portrait</option>
-                <option value="topLeft">Top left</option>
-                <option value="topRight">Top right</option>
-                <option value="upsideDown">Upside down</option>
-              </select>
-              <ChevronDown />
-            </label>
-            <label>
-              <AppWindow />
-              <select
-                aria-label="Picture ratio"
-                value={settings.ratio}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    ratio: e.target.value as Settings["ratio"],
-                  })
-                }
-              >
-                <option value="full">Full frame</option>
-                <option value="wide">11 × 16</option>
-                <option value="tall">9 × 19.5</option>
-                <option value="classic">9 × 16</option>
-              </select>
-              <ChevronDown />
-            </label>
-            <label>
-              <MousePointer2 />
-              <select
-                aria-label="Input mode"
-                value={settings.pointer ? "pointer" : "touch"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    pointer: e.target.value === "pointer",
-                  })
-                }
-              >
-                <option value="touch">Zoom tap</option>
-                <option value="pointer">Pointer</option>
-              </select>
-              <ChevronDown />
-            </label>
-          </>
-        )}
-      </div>
-      <footer>
-        <div className="messages" role="status">
-          <div className={ready ? "paired" : ""}>
-            {ready ? <Check /> : <Bluetooth />}
-            <span>
-              {pending
-                ? "Updating Bluetooth…"
-                : status.connection || "Bluetooth is off"}
-            </span>
+      {!simple && (
+        <>
+          <div className="toolbar">
+            {armed ? (
+              <>
+                <button
+                  className="subtle"
+                  disabled={!consumer}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => input({ type: "home", twice: false })}
+                >
+                  <House />
+                  Home
+                </button>
+                <button
+                  className="subtle"
+                  disabled={!consumer}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => input({ type: "home", twice: true })}
+                >
+                  <Layers />
+                  App switcher
+                </button>
+                <span className="keys">
+                  <Keyboard />
+                  {paused
+                    ? "Paused"
+                    : keyboard
+                      ? "Keyboard on"
+                      : "Keyboard off"}
+                </span>
+              </>
+            ) : (
+              <>
+                <label>
+                  <Smartphone />
+                  <select
+                    aria-label="Orientation"
+                    value={settings.orientation}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        orientation: e.target.value as Settings["orientation"],
+                      })
+                    }
+                  >
+                    <option value="portrait">Portrait</option>
+                    <option value="topLeft">Top left</option>
+                    <option value="topRight">Top right</option>
+                    <option value="upsideDown">Upside down</option>
+                  </select>
+                  <ChevronDown />
+                </label>
+                <label>
+                  <AppWindow />
+                  <select
+                    aria-label="Picture ratio"
+                    value={settings.ratio}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        ratio: e.target.value as Settings["ratio"],
+                      })
+                    }
+                  >
+                    <option value="full">Full frame</option>
+                    <option value="wide">11 × 16</option>
+                    <option value="tall">9 × 19.5</option>
+                    <option value="classic">9 × 16</option>
+                  </select>
+                  <ChevronDown />
+                </label>
+                <label>
+                  <MousePointer2 />
+                  <select
+                    aria-label="Input mode"
+                    value={settings.pointer ? "pointer" : "touch"}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        pointer: e.target.value === "pointer",
+                      })
+                    }
+                  >
+                    <option value="touch">Zoom tap</option>
+                    <option value="pointer">Pointer</option>
+                  </select>
+                  <ChevronDown />
+                </label>
+              </>
+            )}
           </div>
-          <p className={problem ? "error" : ""} title={problem || guidance}>
-            {problem || guidance}
-          </p>
-        </div>
-        <div className="actions">
-          <button
-            disabled={pending}
-            onClick={() =>
-              send({ type: "bluetooth", start: !status.bluetooth })
-            }
-          >
-            <Bluetooth />
-            {status.bluetooth ? "Stop" : "Start"} Bluetooth
-          </button>
-          <button
-            role="switch"
-            aria-label="iPhone input"
-            aria-checked={armed}
-            className={armed ? "input-toggle enabled" : "input-toggle"}
-            disabled={!armed && !canEnable}
-            onClick={() =>
-              send(
-                armed
-                  ? { type: "disable" }
-                  : { type: "enable", ticket: status.ticket, settings },
-              )
-            }
-          >
-            <span className="track" aria-hidden="true" />
-            {armed ? "Disable input" : "Enable input"}
-            {armed && <kbd>Esc</kbd>}
-          </button>
-        </div>
-      </footer>
+          <footer>
+            <div className="messages" role="status">
+              <div className={ready ? "paired" : ""}>
+                {ready ? <Check /> : <Bluetooth />}
+                <span>
+                  {pending
+                    ? "Updating Bluetooth…"
+                    : status.connection || "Bluetooth is off"}
+                </span>
+              </div>
+              <p className={problem ? "error" : ""} title={problem || guidance}>
+                {problem || guidance}
+              </p>
+            </div>
+            <div className="actions">
+              <button
+                className={
+                  status.bundled && status.bluetooth ? "stop-bluetooth" : ""
+                }
+                title={status.bluetooth ? "Stop Bluetooth" : "Start Bluetooth"}
+                disabled={pending}
+                onClick={() =>
+                  send({ type: "bluetooth", start: !status.bluetooth })
+                }
+              >
+                <Bluetooth />
+                <span>{status.bluetooth ? "Stop" : "Start"} Bluetooth</span>
+              </button>
+              <button
+                role="switch"
+                aria-label="iPhone input"
+                aria-checked={armed}
+                className={armed ? "input-toggle enabled" : "input-toggle"}
+                hidden={status.bundled && !status.bluetooth}
+                disabled={!armed && !canEnable}
+                onClick={() =>
+                  send(
+                    armed
+                      ? { type: "disable" }
+                      : { type: "enable", ticket: status.ticket, settings },
+                  )
+                }
+              >
+                {(!status.bundled || armed) && (
+                  <span className="track" aria-hidden="true" />
+                )}
+                {armed
+                  ? status.bundled
+                    ? "Control"
+                    : "Disable input"
+                  : status.bundled
+                    ? "Allow & remember"
+                    : "Enable input"}
+                {armed && <kbd>Esc</kbd>}
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
     </main>
   );
 }

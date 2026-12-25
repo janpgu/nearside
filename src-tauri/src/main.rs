@@ -36,6 +36,22 @@ fn launch(window: WebviewWindow, controller: State<'_, Controller>) -> Result<()
 }
 
 #[cfg(windows)]
+#[tauri::command]
+async fn frame(
+    stream: u64,
+    controller: State<'_, Controller>,
+) -> Result<tauri::ipc::Response, String> {
+    let Some(video) = controller.stream(stream) else {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    };
+    tauri::async_runtime::spawn_blocking(move || video.next_frame())
+        .await
+        .map_err(|_| "Video worker stopped.")?
+        .map(tauri::ipc::Response::new)
+        .map_err(|_| "Receiver video ended unexpectedly.".into())
+}
+
+#[cfg(windows)]
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -55,7 +71,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![status, request, launch])
+        .invoke_handler(tauri::generate_handler![status, request, launch, frame])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");
 }

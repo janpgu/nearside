@@ -196,6 +196,8 @@ pub struct Peripheral {
 
 #[derive(Default)]
 pub struct Discovery {
+    pub device: Option<String>,
+    pub ambiguous: bool,
     pub message: String,
     pub revision: Option<u64>,
     pub available: [bool; 4],
@@ -322,24 +324,14 @@ impl Peripheral {
             self.link.suspended.store(false, SeqCst);
             self.link.protocol.store(1, SeqCst);
             let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this PC".into());
-            let hid = if status == Advertising::Started {
-                "started"
-            } else {
-                "partial"
-            };
-            let battery = match &self.battery {
-                Ok(b) if advertising(b.AdvertisementStatus()?) => "started".to_owned(),
-                Ok(_) => "inactive".to_owned(),
-                Err(e) => format!("unavailable ({:X})", e.code().0),
-            };
-            info.message =
-                format!("Pair with {name} · HID {hid} · Battery {battery} · No subscribers");
+            info.message = format!("Select {name} in iPhone Bluetooth settings");
             return Ok(info);
         };
         if id.is_empty()
             || !nearside::safety::single_target(id, clients.iter().map(|(_, other, _)| other))
         {
             self.phone = None;
+            info.ambiguous = true;
             info.message = "Keep only the mirrored phone connected.".into();
             return Ok(info);
         }
@@ -377,6 +369,7 @@ impl Peripheral {
         }
         if self.revision() == revision {
             info.revision = Some(revision);
+            info.device = Some(phone.id.to_string());
             info.message = format!("Paired with {name}");
         }
         Ok(info)

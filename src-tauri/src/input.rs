@@ -6,7 +6,7 @@ use crate::{
 use serde::Deserialize;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub orientation: Orientation,

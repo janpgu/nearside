@@ -46,6 +46,9 @@ beforeEach(() => {
   root = createRoot(document.querySelector("#root")!);
   status = {
     bundled: false,
+    stream: null,
+    remembered: false,
+    activeSettings: null,
     receiverPin: null,
     attached: false,
     bluetooth: false,
@@ -63,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -233,7 +237,7 @@ it("uses physical pixels for the DWM destination and click", async () => {
 it("starts the packaged receiver without asking for an executable path", async () => {
   status.bundled = true;
   await render();
-  button("Start receiver").click();
+  button("Connect iPhone").click();
   expect(calls).toHaveBeenLastCalledWith("launch");
   expect(document.body.textContent).not.toContain("Start UxPlay…");
 });
@@ -243,7 +247,7 @@ it("keeps the receiver code across retries, hides it on attach and clears it on 
   status.receiverPin = "0042";
   await render();
   expect(stage().querySelector("output")?.textContent).toBe("0042");
-  expect(button("Start receiver")).toBeUndefined();
+  expect(button("Connect iPhone")).toBeUndefined();
   status.error = "Start Screen Mirroring first.";
   await tick();
   expect(stage().querySelector("output")?.textContent).toBe("0042");
@@ -259,7 +263,127 @@ it("keeps the receiver code across retries, hides it on attach and clears it on 
   status.receiverPin = null;
   status.error = "Receiver stopped. Start it again.";
   await tick();
-  expect(button("Start receiver")).toBeDefined();
+  expect(button("Connect iPhone")).toBeDefined();
   expect(document.body.textContent).not.toContain("0042");
   expect(document.body.textContent).toContain(status.error);
+});
+
+it("offers one connection action and lets the user forget saved control", async () => {
+  status.bundled = true;
+  status.remembered = true;
+  await render();
+  expect(button("Attach UxPlay")).toBeUndefined();
+  expect(button("Start Bluetooth")).toBeUndefined();
+  expect(button("Enable input")).toBeUndefined();
+  button("Forget control").click();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "forget" },
+  });
+});
+
+it("shows the first decoded picture without attaching or sending input", async () => {
+  status.bundled = true;
+  status.stream = 11;
+  status.receiverPin = "1234";
+  status.bluetooth = true;
+  const drawImage = vi.fn();
+  const closeFrame = vi.fn();
+  const configure = vi.fn();
+  const closeDecoder = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage,
+  } as unknown as CanvasRenderingContext2D);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  vi.stubGlobal(
+    "VideoDecoder",
+    class {
+      configure = configure;
+      close = closeDecoder;
+      decodeQueueSize = 0;
+      init: VideoDecoderInit;
+      constructor(init: VideoDecoderInit) {
+        this.init = init;
+      }
+      decode() {
+        this.init.output({
+          displayWidth: 1100,
+          displayHeight: 1600,
+          close: closeFrame,
+        } as unknown as VideoFrame);
+      }
+    },
+  );
+  const packet = new Uint8Array([
+    0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x65, 1,
+  ]).buffer;
+  let received = false;
+  let rejectRead: (error: Error) => void = () => {};
+  calls.mockImplementation(async (command) => {
+    if (command === "status") return structuredClone(status);
+    if (command === "frame") {
+      if (received)
+        return new Promise((_, reject) => {
+          rejectRead = reject;
+        });
+      received = true;
+      return packet;
+    }
+  });
+  await render();
+  expect(calls).toHaveBeenCalledWith("frame", { stream: 11 });
+  expect(configure).toHaveBeenCalledWith({
+    codec: "avc1.640028",
+    optimizeForLatency: true,
+  });
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect(closeFrame).toHaveBeenCalledOnce();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "picture",
+      stream: 11,
+      width: 1100,
+      height: 1600,
+      area: expect.anything(),
+    },
+  });
+  expect(button("Attach UxPlay")).toBeUndefined();
+  status.attached = true;
+  status.receiverPin = null;
+  status.available = [true, true, true, true];
+  await tick();
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "input" }),
+  });
+  button("Allow & remember").click();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+  status.token = 9;
+  await tick();
+  expect(button("Allow & remember")).toBeUndefined();
+  expect(document.activeElement).toBe(stage());
+  button("Disconnect").click();
+  expect(closeDecoder).toHaveBeenCalledOnce();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+  await act(async () => rejectRead(new Error("stopped")));
+  expect(document.body.textContent).not.toContain("interrupted");
+});
+
+it("stops a bundled session if video decoding is unavailable", async () => {
+  status.bundled = true;
+  status.receiverPin = "1234";
+  status.stream = 1;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  await render();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+  expect(document.body.textContent).toContain("WebView2");
+  press("Escape", "Escape");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
 });

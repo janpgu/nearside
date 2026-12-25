@@ -89,7 +89,7 @@ fn select_receiver(owner: HWND) -> Result<Option<PathBuf>, String> {
 
 fn command(path: &std::path::Path) -> Result<Command, String> {
     if receiver_pid()?.is_some() {
-        return Err("UxPlay is already running. Attach it or close it first.".into());
+        return Err("Close the running UxPlay receiver before connecting.".into());
     }
     let mut command = Command::new(path);
     command
@@ -101,7 +101,11 @@ fn command(path: &std::path::Path) -> Result<Command, String> {
             "-key",
             "-nofreeze",
             "-vs",
-            "d3d11videosink",
+            if cfg!(feature = "bundled-receiver") {
+                "nearside"
+            } else {
+                "d3d11videosink"
+            },
             "-vsync",
             "no",
         ]);
@@ -185,17 +189,50 @@ fn client(hwnd: HWND) -> Option<RECT> {
     (r.right > 1 && r.bottom > 1).then_some(r)
 }
 
+enum Source {
+    Video(std::sync::Arc<nearside::video::Video>),
+    External {
+        window: HWND,
+        pid: u32,
+        thumbnail: isize,
+    },
+}
+
 pub struct Mirror {
-    source: HWND,
+    source: Source,
     destination: HWND,
-    pid: u32,
-    thumbnail: isize,
     source_size: RECT,
     destination_size: RECT,
     pub preview: Rect,
 }
 
 impl Mirror {
+    pub fn video(
+        destination: HWND,
+        video: std::sync::Arc<nearside::video::Video>,
+        area: Rect,
+        width: i32,
+        height: i32,
+    ) -> Result<Self, String> {
+        if video.sender().is_none() || !(2..=8192).contains(&width) || !(2..=8192).contains(&height)
+        {
+            return Err("Invalid video stream.".into());
+        }
+        let mut mirror = Self {
+            source: Source::Video(video),
+            destination,
+            source_size: RECT {
+                right: width,
+                bottom: height,
+                ..Default::default()
+            },
+            destination_size: RECT::default(),
+            preview: Rect::default(),
+        };
+        mirror.layout(area)?;
+        Ok(mirror)
+    }
+
     pub fn attach(destination: HWND, area: Rect) -> Result<Self, String> {
         let pid = receiver_pid()?.ok_or("Start UxPlay first.")?;
         let mut search = Search {
@@ -217,10 +254,12 @@ impl Mirror {
         let thumbnail =
             unsafe { DwmRegisterThumbnail(destination, source) }.map_err(|e| e.to_string())?;
         let mut mirror = Self {
-            source,
+            source: Source::External {
+                window: source,
+                pid,
+                thumbnail,
+            },
             destination,
-            pid,
-            thumbnail,
             source_size,
             destination_size,
             preview: Rect::default(),
@@ -232,9 +271,12 @@ impl Mirror {
     pub fn layout(&mut self, area: Rect) -> Result<(), String> {
         self.destination_size = client(self.destination).ok_or("Restore Nearside.")?;
         if !area.valid_in(self.destination_size.right, self.destination_size.bottom) {
-            return Err("Preview size changed. Restore Nearside and attach again.".into());
+            return Err("Preview size changed. Restore Nearside and reconnect.".into());
         }
         self.preview = area.fit(self.source_size.right, self.source_size.bottom);
+        let Source::External { thumbnail, .. } = self.source else {
+            return Ok(());
+        };
         let p = self.preview;
         let props = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
@@ -248,17 +290,20 @@ impl Mirror {
             fSourceClientAreaOnly: true.into(),
             ..Default::default()
         };
-        unsafe { DwmUpdateThumbnailProperties(self.thumbnail, &props) }.map_err(|e| e.to_string())
+        unsafe { DwmUpdateThumbnailProperties(thumbnail, &props) }.map_err(|e| e.to_string())
     }
 
     pub fn current(&self) -> bool {
-        let mut pid = 0;
-        unsafe {
-            IsWindowVisible(self.source).as_bool()
-                && !IsIconic(self.source).as_bool()
-                && GetWindowThreadProcessId(self.source, Some(&mut pid)) != 0
-                && pid == self.pid
-                && client(self.source) == Some(self.source_size)
+        match &self.source {
+            Source::Video(video) => !video.ended(),
+            Source::External { window, pid, .. } => unsafe {
+                let mut owner = 0;
+                IsWindowVisible(*window).as_bool()
+                    && !IsIconic(*window).as_bool()
+                    && GetWindowThreadProcessId(*window, Some(&mut owner)) != 0
+                    && owner == *pid
+                    && client(*window) == Some(self.source_size)
+            },
         }
     }
 
@@ -274,8 +319,10 @@ impl Mirror {
 
 impl Drop for Mirror {
     fn drop(&mut self) {
-        unsafe {
-            let _ = DwmUnregisterThumbnail(self.thumbnail);
+        if let Source::External { thumbnail, .. } = self.source {
+            unsafe {
+                let _ = DwmUnregisterThumbnail(thumbnail);
+            }
         }
     }
 }

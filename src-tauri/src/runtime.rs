@@ -19,19 +19,23 @@ fn new_pin() -> Result<String, String> {
 pub struct ReceiverProcess {
     child: Child,
     pub pin: String,
+    pub video: std::sync::Arc<crate::video::Video>,
 }
 
 impl ReceiverProcess {
     pub fn start(command: &mut Command) -> Result<Self, String> {
         let pin = new_pin()?;
-        let child = command
+        let mut child = command
             .args(["-pin", "stdin"])
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Cannot start receiver: {e}"))?;
-        let mut process = Self { child, pin };
+        let video = std::sync::Arc::new(crate::video::Video::new(
+            child.stdout.take().ok_or("Missing video pipe.")?,
+        ));
+        let mut process = Self { child, pin, video };
         let pipe = process
             .child
             .stdin

@@ -3,11 +3,13 @@ use crate::{
     receiver::{self, Mirror},
 };
 use nearside::{
+    approval::{self, Approval, Restore},
     geometry::Rect,
     input::{Input, Output, SendError, Session, Settings},
     reports::Report,
     runtime::ReceiverProcess,
     safety::{Gate, Stamp},
+    video::Video,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,16 +30,35 @@ use windows::Win32::{
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Request {
-    Layout { area: Rect },
-    Attach { area: Rect },
+    Layout {
+        area: Rect,
+    },
+    Attach {
+        area: Rect,
+    },
     Detach,
     StartReceiver,
+    Picture {
+        stream: u64,
+        area: Rect,
+        width: i32,
+        height: i32,
+    },
+    Forget,
     StopReceiver,
-    Bluetooth { start: bool },
-    Enable { ticket: u64, settings: Settings },
+    Bluetooth {
+        start: bool,
+    },
+    Enable {
+        ticket: u64,
+        settings: Settings,
+    },
     Pause,
     Disable,
-    Input { token: u64, input: Input },
+    Input {
+        token: u64,
+        input: Input,
+    },
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -45,6 +66,9 @@ pub enum Request {
 pub struct Status {
     bundled: bool,
     receiver_pin: Option<String>,
+    stream: Option<u64>,
+    remembered: bool,
+    active_settings: Option<Settings>,
     attached: bool,
     bluetooth: bool,
     connection: String,
@@ -59,6 +83,7 @@ struct Shared {
     gate: Gate,
     closing: AtomicBool,
     status: Mutex<Status>,
+    video: Mutex<Option<(u64, Arc<Video>)>>,
 }
 
 pub struct Controller {
@@ -113,6 +138,16 @@ impl Controller {
             .recv_timeout(Duration::from_millis(500));
     }
 
+    pub fn stream(&self, id: u64) -> Option<Arc<Video>> {
+        self.shared
+            .video
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(current, _)| *current == id)
+            .map(|(_, video)| video.clone())
+    }
+
     pub fn status(&self) -> Status {
         self.shared.status.lock().unwrap().clone()
     }
@@ -140,6 +175,8 @@ impl Controller {
 
 #[derive(Default)]
 struct Worker {
+    approval: Option<Approval>,
+    restore: Restore,
     receiver: Option<ReceiverProcess>,
     session: Option<Session>,
     mirror: Option<Mirror>,
@@ -212,12 +249,55 @@ impl Worker {
         }
     }
 
-    fn refresh(&mut self, gate: &Gate) {
-        if let Some(receiver) = &mut self.receiver
-            && let Err(error) = receiver.check()
+    fn target(&self) -> Option<[u8; 32]> {
+        let sender = self.receiver.as_ref()?.video.sender()?;
+        Some(approval::target(sender, self.discovery.device.as_deref()?))
+    }
+
+    fn disconnect(&mut self, gate: &Gate) {
+        self.stop(gate);
+        self.restore.cancel();
+        self.mirror = None;
+        self.receiver = None;
+        self.status.stream = None;
+        self.bluetooth = None;
+        self.discovery = Discovery::default();
+        self.status.ticket += 1;
+    }
+
+    fn restore_control(&mut self, gate: &Gate) {
+        if self.session.is_some() {
+            return;
+        }
+        let (Some(mirror), Some(approval), Some(_)) =
+            (&self.mirror, &self.approval, self.discovery.revision)
+        else {
+            return;
+        };
+        if !approval.matches(self.target()) {
+            self.restore.cancel();
+            return;
+        }
+        let settings = approval.settings;
+        if mirror.focused()
+            && self.discovery.available[settings.report() as usize - 1]
+            && self.restore.take_if_ready(Instant::now())
         {
-            self.receiver = None;
-            self.status.error = Some(error);
+            self.session = Some(Session::new(gate.stamp(), settings, mirror.preview));
+        }
+    }
+
+    fn refresh(&mut self, gate: &Gate) {
+        if let Some(receiver) = &mut self.receiver {
+            if receiver.video.ended() {
+                self.disconnect(gate);
+                return;
+            }
+            if let Err(error) = receiver.check() {
+                self.disconnect(gate);
+                self.status.error = Some(error);
+                return;
+            }
         }
         if self.mirror.as_ref().is_some_and(|m| !m.current()) {
             self.stop(gate);
@@ -235,12 +315,20 @@ impl Worker {
                     || next.available != self.discovery.available
                     || next.message != self.discovery.message
                 {
+                    self.restore.changed(Instant::now());
                     self.stop(gate);
                     self.status.ticket += 1;
                 }
+                if next.ambiguous
+                    || (self.discovery.device.is_some() && self.discovery.device != next.device)
+                {
+                    self.restore.cancel();
+                }
                 self.discovery = next;
+                self.restore_control(gate);
             }
             Err(e) => {
+                self.restore.cancel();
                 self.stop(gate);
                 self.bluetooth = None;
                 self.discovery = Discovery::default();
@@ -265,6 +353,7 @@ impl Worker {
         }
         match request {
             Request::Layout { area } => {
+                self.restore.changed(Instant::now());
                 if let Some(m) = &mut self.mirror
                     && let Err(e) = m.layout(area)
                 {
@@ -277,12 +366,43 @@ impl Worker {
                     return Err("Receiver cannot start in this state.".into());
                 }
                 self.receiver = Some(receiver::start_bundled()?);
-            }
-            Request::StopReceiver => {
-                if self.mirror.is_some() {
-                    return Err("Detach the mirror before stopping the receiver.".into());
+                self.status.ticket += 1;
+                self.status.stream = Some(self.status.ticket);
+                if self.approval.is_some() {
+                    self.restore = Restore::begin(Instant::now());
                 }
-                self.receiver = None;
+                self.bluetooth = Some(Peripheral::start().map_err(|e| e.to_string())?);
+            }
+            Request::Picture {
+                stream,
+                area,
+                width,
+                height,
+            } => {
+                if self.status.stream != Some(stream) {
+                    return Ok(());
+                }
+                let video = self
+                    .receiver
+                    .as_ref()
+                    .ok_or("Receiver stopped.")?
+                    .video
+                    .clone();
+                self.stop(gate);
+                self.restore.changed(Instant::now());
+                self.mirror = None;
+                self.mirror = Some(Mirror::video(window, video, area, width, height)?);
+                self.status.ticket += 1;
+            }
+            Request::StopReceiver => self.disconnect(gate),
+            Request::Forget => {
+                self.restore.cancel();
+                self.stop(gate);
+                Approval::forget().map_err(|e| format!("Cannot forget phone: {e}"))?;
+                self.approval = None;
+            }
+            Request::Attach { .. } | Request::Detach if self.status.bundled => {
+                return Err("External windows are disabled.".into());
             }
             Request::Attach { area } => {
                 self.mirror = Some(Mirror::attach(window, area)?);
@@ -293,6 +413,7 @@ impl Worker {
                 self.status.ticket += 1;
             }
             Request::Bluetooth { start } => {
+                self.restore.cancel();
                 self.bluetooth = None;
                 self.discovery = Discovery::default();
                 self.status.ticket += 1;
@@ -302,6 +423,7 @@ impl Worker {
                 }
             }
             Request::Enable { ticket, settings } => {
+                self.restore.cancel();
                 self.refresh(gate);
                 let Some(mirror) = &self.mirror else {
                     return Err("Attach the video first.".into());
@@ -316,11 +438,23 @@ impl Worker {
                         "Check the focused mirror and paired phone, then enable again.".into(),
                     );
                 }
+                if self.status.bundled {
+                    let target = self
+                        .target()
+                        .ok_or("Check the mirrored phone and Bluetooth pairing.")?;
+                    self.approval = Some(
+                        Approval::save(target, settings)
+                            .map_err(|e| format!("Cannot save control settings: {e}"))?,
+                    );
+                }
                 self.session = Some(Session::new(stamp, settings, mirror.preview));
             }
             // The message wakes the worker. sync_focus already handled the latest blur.
             Request::Pause => {}
-            Request::Disable => self.stop(gate),
+            Request::Disable => {
+                self.restore.cancel();
+                self.stop(gate);
+            }
             Request::Input { token, input } => {
                 if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
                     &mut self.session,
@@ -351,6 +485,9 @@ impl Worker {
 
     fn run(mut self, window: HWND, shared: Arc<Shared>, receiver: Receiver<(Stamp, Request)>) {
         self.status.bundled = cfg!(feature = "bundled-receiver");
+        if self.status.bundled {
+            self.approval = Approval::load();
+        }
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
@@ -374,6 +511,12 @@ impl Worker {
                 last = Instant::now();
             }
             self.status.attached = self.mirror.is_some();
+            self.status.remembered = self.approval.is_some();
+            self.status.active_settings = self.session.as_ref().map(|s| s.settings);
+            *shared.video.lock().unwrap() = self
+                .status
+                .stream
+                .zip(self.receiver.as_ref().map(|r| r.video.clone()));
             self.status.receiver_pin = self
                 .receiver
                 .as_ref()

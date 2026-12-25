@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface Status {
   bundled: boolean;
+  stream: number | null;
+  remembered: boolean;
+  activeSettings: Settings | null;
   receiverPin: string | null;
   attached: boolean;
   bluetooth: boolean;
@@ -40,8 +43,15 @@ export type Input =
   | { type: "home"; twice: boolean };
 
 export type Request =
+  | {
+      type: "picture";
+      stream: number;
+      area: Area;
+      width: number;
+      height: number;
+    }
   | { type: "layout" | "attach"; area: Area }
-  | { type: "detach" | "pause" | "disable" | "stopReceiver" }
+  | { type: "detach" | "pause" | "disable" | "stopReceiver" | "forget" }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
   | { type: "input"; token: number; input: Input };
@@ -51,7 +61,7 @@ export const request = (request: Request) =>
   invoke<void>("request", { request });
 export const launch = () => invoke<void>("launch");
 
-// WebView coordinates are CSS pixels. DWM and the input mapper share physical client pixels.
+// WebView coordinates are CSS pixels. The picture and input mapper share physical client pixels.
 const px = (value: number) => Math.round(value * window.devicePixelRatio);
 export const point = (event: { clientX: number; clientY: number }): Point => ({
   x: px(event.clientX),
