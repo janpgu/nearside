@@ -123,7 +123,6 @@ export function MirrorSize({
     const size = inches(value, display);
     apply(true, size && size * ppi);
     dialog.current?.close();
-    stage.current?.focus({ preventScroll: true });
   }
   const mm = ppi / dpr > 400 ? 6 : ppi / dpr > 200 ? 10 : 20;
   const side = duoScreen(display);
@@ -152,7 +151,12 @@ export function MirrorSize({
           {!pixels && <span>Size</span>}
         </button>
       </div>
-      <dialog className="size-dialog" ref={dialog} aria-label="Screen size">
+      <dialog
+        className="size-dialog"
+        ref={dialog}
+        aria-label="Screen size"
+        onClose={() => stage.current?.focus({ preventScroll: true })}
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -164,7 +168,7 @@ export function MirrorSize({
             <button
               type="button"
               className="subtle"
-              aria-label="Close settings"
+              aria-label="Close screen size"
               onClick={() => dialog.current?.close()}
             >
               <X />

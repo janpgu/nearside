@@ -7,25 +7,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import {
-  Airplay,
-  AppWindow,
-  Bluetooth,
-  Check,
-  ChevronDown,
-  House,
-  Keyboard,
-  KeyboardOff,
-  Layers,
-  Link2,
-  Monitor,
-  MousePointer2,
-  Play,
-  RotateCw,
-  Smartphone,
-  Square,
-  Unlink,
-} from "lucide-react";
+import { CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import { Controls } from "./Controls";
+import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
   area,
@@ -44,12 +28,10 @@ import { play } from "./video";
 import { PreciseWheel } from "./wheel";
 import "./style.css";
 
-const modeNames = { touch: "Zoom tap", precise: "Precise", pointer: "Pointer" };
-const angles = {
-  portrait: "0°",
-  topLeft: "90°",
-  upsideDown: "180°",
-  topRight: "270°",
+const initial: Settings = {
+  mode: "precise",
+  orientation: "portrait",
+  ratio: "full",
 };
 
 const empty: Status = {
@@ -74,11 +56,9 @@ const empty: Status = {
 
 export function App() {
   const [status, setStatus] = useState(empty);
-  const [settings, setSettings] = useState<Settings>({
-    orientation: "portrait",
-    ratio: "full",
-    mode: "touch",
-  });
+  const [settings, setSettings] = useState<Settings>(initial);
+  const [starting, setStarting] = useState(false);
+  const help = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [focused, setFocused] = useState(true);
@@ -93,12 +73,8 @@ export function App() {
   const simple = status.bundled && !status.attached;
   const armed = status.token !== null;
   const paused = armed && (!focused || status.layoutPending);
-  const [mouse, touch, consumer, keyboard, absolute] = status.available;
+  const keyboard = status.available[3];
   const precise = settings.mode === "precise";
-  const ready = { touch, pointer: mouse, precise: absolute }[settings.mode];
-  const canEnable =
-    ready && status.attached && !status.layoutPending && !pending;
-
   const cancelHover = useCallback(() => {
     window.clearTimeout(hoverTimer.current);
     hoverTimer.current = undefined;
@@ -139,7 +115,12 @@ export function App() {
     [cancelHover],
   );
   function input(input: Input) {
-    if (status.token === null || status.layoutPending) return;
+    if (
+      status.token === null ||
+      status.layoutPending ||
+      document.querySelector("dialog[open]")
+    )
+      return;
     // Activation can deliver pointerdown before React renders the focus event.
     // Windows checks the actual foreground window on every request.
     if (!focused && input.type !== "down" && input.type !== "up") return;
@@ -160,17 +141,13 @@ export function App() {
         if (active) {
           setStatus(next);
           if (next.activeSettings) setSettings(next.activeSettings);
-          else if (next.display && next.ticket !== lastTicket.current)
+          else if (next.ticket !== lastTicket.current)
             setSettings(
-              next.savedSettings ?? {
-                orientation:
-                  next.display.width > next.display.height
-                    ? "topRight"
-                    : "portrait",
-                ratio: "full",
-                mode: "touch",
-              },
+              next.savedSettings ??
+                (next.bundled ? initial : { ...initial, mode: "touch" }),
             );
+          if (next.receiverPin || next.stream !== null || next.error)
+            setStarting(false);
           lastTicket.current = next.ticket;
           if (next.bluetooth !== status.bluetooth || next.error)
             setPending(false);
@@ -281,6 +258,7 @@ export function App() {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
         send({ type: "disable" });
       }
     };
@@ -289,9 +267,9 @@ export function App() {
   }, [send, status.token, status.stream]);
 
   const canReverse = status.bundled && armed && settings.mode !== "pointer";
-  const rotateLabel = precise ? "Rotate aim 90°" : "Reverse tap direction";
   function reverse() {
-    if (canReverse && !paused) send({ type: "reverse", ticket: status.ticket });
+    if (canReverse && !paused && !document.querySelector("dialog[open]"))
+      send({ type: "reverse", ticket: status.ticket });
   }
   function key(event: KeyboardEvent) {
     if (
@@ -360,79 +338,82 @@ export function App() {
         : { type: "attach", area: area(stage.current!) },
     );
   }
-  function guidance() {
-    if (status.layoutPending) return "Adjusting input to the window size…";
-    if (paused) return "Click the mirror to resume and tap.";
-    if (armed) {
-      if (precise)
-        return "Check the iPhone pointer before clicking. Ctrl+R rotates aim.";
-      return settings.mode === "pointer"
-        ? "Click at the iPhone pointer. Esc stops input."
-        : "Click, hold or drag in the mirror. Esc stops input.";
-    }
-    if (!status.attached) return "Attach a live video window to begin.";
-    if (!status.bluetooth) return "Start Bluetooth to pair your iPhone.";
-    if (!ready)
-      return settings.mode === "touch"
-        ? "Waiting for touch control."
-        : "Waiting for pointer control.";
-    if (precise)
-      return "Enable AssistiveTouch on iPhone, then check the pointer.";
-    if (status.savedSettings) return "Control is off for this phone.";
-    return status.bundled
-      ? "Allow future control of this phone?"
-      : "Confirm this is the mirrored phone before enabling input.";
+  const problem = error || status.error || "";
+  const waiting = status.receiverPin !== null || status.stream !== null;
+  const stateLabel = paused
+    ? "Input paused"
+    : armed
+      ? "Input active"
+      : "Mirroring";
+  const feedback =
+    armed && !paused && status.sentMode === settings.mode
+      ? settings.mode === "touch"
+        ? "Touch sequence sent"
+        : "Pointer release sent"
+      : "";
+  function connect() {
+    setError("");
+    setStarting(status.bundled);
+    void launch().catch((e: unknown) => {
+      setStarting(false);
+      setError(String(e));
+    });
   }
-  const problem =
-    error ||
-    status.error ||
-    (precise && mouse && !absolute
-      ? "Precise unavailable. Re-pair Bluetooth once."
-      : "");
-  const message = problem || guidance();
-
+  function focusMirror() {
+    if (armed) stage.current?.focus({ preventScroll: true });
+  }
   return (
     <main
-      className={simple ? "simple" : status.bundled ? "connected" : ""}
+      className={simple ? "simple" : "connected"}
       onContextMenu={(e) => e.preventDefault()}
     >
       <header>
-        <img src={logo} width={28} height={28} alt="" />
-        <strong>Nearside</strong>
-        <span
-          className={
-            "badge" + (paused ? " paused" : status.attached ? " live" : "")
-          }
-        >
-          <i />
-          {paused
-            ? "Input paused"
-            : armed
-              ? "Input active"
-              : status.attached
-                ? "Mirroring"
-                : status.receiverPin
-                  ? "Waiting for iPhone"
-                  : "Standby"}
-        </span>
-        {status.attached &&
-          status.display &&
-          status.monitor &&
-          status.stream !== null && (
-            <MirrorSize
-              key={status.display.key + status.monitor.id}
-              stream={status.stream}
-              display={status.display}
-              monitor={status.monitor}
-              stage={stage}
-              pause={() => send({ type: "pause" })}
-              onError={setError}
-            />
-          )}
+        {status.attached ? (
+          <>
+            <span
+              className={
+                "badge" + (paused ? " paused" : armed ? " active" : "")
+              }
+              role="status"
+              title={
+                paused ? "Click the mirror to resume" : feedback || stateLabel
+              }
+            >
+              <i />
+              {stateLabel}
+            </span>
+            {status.display && status.monitor && status.stream !== null && (
+              <MirrorSize
+                key={status.display.key + status.monitor.id}
+                stream={status.stream}
+                display={status.display}
+                monitor={status.monitor}
+                stage={stage}
+                pause={() => send({ type: "pause" })}
+                onError={setError}
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <img src={logo} width={26} height={26} alt="" />
+            <strong>Nearside</strong>
+            {status.bundled && !waiting && (
+              <button
+                className="icon end"
+                title="Connection help"
+                aria-label="Connection help"
+                onClick={() => help.current?.showModal()}
+              >
+                <CircleHelp />
+              </button>
+            )}
+          </>
+        )}
         {status.bundled ? (
-          status.stream !== null || status.receiverPin ? (
+          waiting && (
             <button
-              className="subtle disconnect"
+              className="disconnect icon"
               aria-label={status.attached ? "Disconnect" : "Stop receiver"}
               title={status.attached ? "Disconnect" : "Stop receiver"}
               onClick={() => send({ type: "stopReceiver" })}
@@ -440,13 +421,9 @@ export function App() {
               <Square />
               <span>{status.attached ? "Disconnect" : "Stop receiver"}</span>
             </button>
-          ) : status.remembered ? (
-            <button className="subtle" onClick={() => send({ type: "forget" })}>
-              Forget control
-            </button>
-          ) : null
+          )
         ) : (
-          <button className="subtle" disabled={armed} onClick={attach}>
+          <button className="end" disabled={armed} onClick={attach}>
             {status.attached ? <Unlink /> : <Link2 />}
             {status.attached ? "Detach" : "Attach UxPlay"}
           </button>
@@ -499,262 +476,82 @@ export function App() {
           />
         )}
         {!status.attached && (
-          <section className="setup">
-            {status.receiverPin ? (
-              <>
-                <Airplay className="broadcast" />
-                <h1>Choose Nearside on your iPhone</h1>
-                <p>Control Center → Screen Mirroring → Nearside</p>
-                <div className="code-card">
-                  <span>AirPlay code</span>
-                  <output className="pin" aria-label="AirPlay code">
-                    {status.receiverPin}
-                  </output>
-                </div>
-                <p className="retry">
-                  Enter the code if prompted. Your screen will appear here.
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="diagram" aria-hidden="true">
-                  <Monitor />
-                  <span>
-                    <Airplay />
-                  </span>
-                  <Smartphone />
-                </div>
-                <h1>Mirror your iPhone</h1>
-                {status.bundled ? (
-                  <p>Keep your iPhone nearby on the same network.</p>
-                ) : (
-                  <p>Start UxPlay, then attach the video window.</p>
-                )}
-                <button
-                  className="primary"
-                  onClick={() => {
-                    setError("");
-                    void launch().catch((e) => setError(String(e)));
-                  }}
-                >
-                  <Play />
-                  {status.bundled ? "Connect iPhone" : "Start UxPlay…"}
-                </button>
-                {status.bundled && (
-                  <p className="retry">
-                    {status.remembered
-                      ? "Starts AirPlay and restores control for your approved phone."
-                      : "Starts AirPlay and Bluetooth. You choose when to allow control."}
-                  </p>
-                )}
-              </>
-            )}
-            {simple && problem && (
-              <p role="alert" className="error">
-                {problem}
-              </p>
-            )}
-          </section>
+          <Welcome
+            bundled={status.bundled}
+            pin={status.receiverPin}
+            remembered={status.remembered}
+            starting={starting || waiting}
+            problem={problem}
+            connect={connect}
+          />
         )}
       </div>
       {!simple && (
-        <>
-          <div className="toolbar">
-            {armed ? (
+        <Controls
+          key={status.token}
+          status={status}
+          settings={settings}
+          pending={pending}
+          problem={problem}
+          paused={paused}
+          send={send}
+          input={input}
+          restoreFocus={focusMirror}
+        />
+      )}
+      {status.attached && problem && (
+        <div role="alert" className="notice">
+          {problem}
+        </div>
+      )}
+      {status.attached && feedback && (
+        <span className="sr-only">{feedback}</span>
+      )}
+      {simple && !waiting && (
+        <dialog ref={help} aria-label="Connection help">
+          <div className="help">
+            <div className="size-title">
+              <strong>Connection help</strong>
+              <button
+                className="icon"
+                aria-label="Close help"
+                onClick={() => help.current?.close()}
+              >
+                <X />
+              </button>
+            </div>
+            <h2>Mirror your screen</h2>
+            <p>
+              Connect both devices to the same trusted network. Ethernet works
+              too. Choose Connect iPhone, then open Control Center on your
+              iPhone and select Screen Mirroring → Nearside.
+            </p>
+            <h2>Use your mouse and keyboard</h2>
+            <p>
+              Keep Bluetooth on. On iPhone, enable Settings → Accessibility →
+              Touch → AssistiveTouch. Select Set up control after the picture
+              appears.
+            </p>
+            {status.remembered && (
               <>
+                <h2>Approved phone</h2>
+                <p>
+                  Forget control to ask for permission next time. Bluetooth
+                  pairing stays in place.
+                </p>
                 <button
-                  className="subtle"
-                  title="Home"
-                  aria-label="Home"
-                  disabled={!consumer}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => input({ type: "home", twice: false })}
+                  className="quiet"
+                  onClick={() => {
+                    send({ type: "forget" });
+                    help.current?.close();
+                  }}
                 >
-                  <House />
-                  <span>Home</span>
+                  Forget control
                 </button>
-                <button
-                  className="subtle"
-                  disabled={!consumer}
-                  onMouseDown={(e) => e.preventDefault()}
-                  title="App switcher"
-                  aria-label="App switcher"
-                  onClick={() => input({ type: "home", twice: true })}
-                >
-                  <Layers />
-                  <span>App switcher</span>
-                </button>
-                {canReverse && (
-                  <button
-                    className="subtle"
-                    title={rotateLabel + " (Ctrl+R)"}
-                    aria-label={rotateLabel}
-                    disabled={status.layoutPending}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={reverse}
-                  >
-                    <RotateCw />
-                  </button>
-                )}
-                <span className="keys">
-                  {keyboard ? (
-                    <Keyboard aria-label="Keyboard on" />
-                  ) : (
-                    <KeyboardOff aria-label="Keyboard off" />
-                  )}
-                  {modeNames[settings.mode]}
-                  {precise &&
-                    settings.orientation !== "portrait" &&
-                    " " + angles[settings.orientation]}
-                </span>
-              </>
-            ) : (
-              <>
-                <label>
-                  <Smartphone />
-                  <select
-                    aria-label={precise ? "Pointer rotation" : "Orientation"}
-                    value={settings.orientation}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        orientation: e.target.value as Settings["orientation"],
-                      })
-                    }
-                  >
-                    {precise ? (
-                      Object.entries(angles).map(([key, value]) => (
-                        <option key={key} value={key}>
-                          {value}
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="portrait">Portrait</option>
-                        <option value="topLeft">Top left</option>
-                        <option value="topRight">Top right</option>
-                        <option value="upsideDown">Upside down</option>
-                      </>
-                    )}
-                  </select>
-                  <ChevronDown />
-                </label>
-                <label>
-                  <AppWindow />
-                  <select
-                    aria-label="Picture ratio"
-                    value={settings.ratio}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        ratio: e.target.value as Settings["ratio"],
-                      })
-                    }
-                  >
-                    <option value="full">
-                      {status.bundled ? "Auto" : "Full frame"}
-                    </option>
-                    <option value="wide">11 × 16</option>
-                    <option value="tall">9 × 19.5</option>
-                    <option value="classic">9 × 16</option>
-                  </select>
-                  <ChevronDown />
-                </label>
-                <label>
-                  <MousePointer2 />
-                  <select
-                    aria-label="Input mode"
-                    value={settings.mode}
-                    onChange={(e) => {
-                      const mode = e.target.value as Settings["mode"];
-                      const wide =
-                        status.display &&
-                        status.display.width > status.display.height;
-                      setSettings({
-                        ...settings,
-                        mode,
-                        orientation:
-                          mode === "precise"
-                            ? "portrait"
-                            : precise
-                              ? wide
-                                ? "topRight"
-                                : "portrait"
-                              : settings.orientation,
-                      });
-                    }}
-                  >
-                    <option value="touch">Zoom tap</option>
-                    <option value="precise">Precise</option>
-                    <option value="pointer">Pointer</option>
-                  </select>
-                  <ChevronDown />
-                </label>
               </>
             )}
           </div>
-          <footer>
-            <div className="messages" role="status">
-              <div className={ready ? "paired" : ""}>
-                {ready ? <Check /> : <Bluetooth />}
-                <span>
-                  {pending
-                    ? "Updating Bluetooth…"
-                    : status.sentMode === settings.mode && armed && !paused
-                      ? settings.mode === "touch"
-                        ? "Touch sequence sent"
-                        : "Pointer release sent"
-                      : status.connection || "Bluetooth is off"}
-                </span>
-              </div>
-              <p className={problem ? "error" : ""} title={message}>
-                {message}
-              </p>
-            </div>
-            <div className="actions">
-              <button
-                className={
-                  status.bundled && status.bluetooth ? "stop-bluetooth" : ""
-                }
-                title={status.bluetooth ? "Stop Bluetooth" : "Start Bluetooth"}
-                disabled={pending}
-                onClick={() =>
-                  send({ type: "bluetooth", start: !status.bluetooth })
-                }
-              >
-                <Bluetooth />
-                <span>{status.bluetooth ? "Stop" : "Start"} Bluetooth</span>
-              </button>
-              <button
-                role="switch"
-                aria-label="iPhone input"
-                aria-checked={armed}
-                className={armed ? "input-toggle enabled" : "input-toggle"}
-                hidden={status.bundled && !status.bluetooth}
-                disabled={!armed && !canEnable}
-                onClick={() =>
-                  send(
-                    armed
-                      ? { type: "disable" }
-                      : { type: "enable", ticket: status.ticket, settings },
-                  )
-                }
-              >
-                {(!status.bundled || armed) && (
-                  <span className="track" aria-hidden="true" />
-                )}
-                {armed
-                  ? status.bundled
-                    ? "Control"
-                    : "Disable input"
-                  : status.bundled && !status.savedSettings
-                    ? "Allow & remember"
-                    : "Enable input"}
-                {armed && <kbd>Esc</kbd>}
-              </button>
-            </div>
-          </footer>
-        </>
+        </dialog>
       )}
     </main>
   );

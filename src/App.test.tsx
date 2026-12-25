@@ -15,6 +15,13 @@ const button = (text: string) =>
   Array.from(document.querySelectorAll("button")).find((el) =>
     el.textContent?.includes(text),
   )!;
+function clickLabel(name: string) {
+  act(() =>
+    document
+      .querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+      .click(),
+  );
+}
 const stage = () =>
   document.querySelector<HTMLElement>('[role="application"]')!;
 const render = async () =>
@@ -33,6 +40,21 @@ function press(key: string, code: string, ctrlKey = false) {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+        this.dispatchEvent(new Event("close"));
+      },
+    },
+  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "ResizeObserver",
@@ -266,7 +288,7 @@ it("uses physical pixels for the DWM destination and click", async () => {
 it("starts the packaged receiver without asking for an executable path", async () => {
   status.bundled = true;
   await render();
-  button("Connect iPhone").click();
+  act(() => button("Connect iPhone").click());
   expect(calls).toHaveBeenLastCalledWith("launch");
   expect(document.body.textContent).not.toContain("Start UxPlay…");
 });
@@ -304,7 +326,9 @@ it("offers one connection action and lets the user forget saved control", async 
   expect(button("Attach UxPlay")).toBeUndefined();
   expect(button("Start Bluetooth")).toBeUndefined();
   expect(button("Enable input")).toBeUndefined();
-  button("Forget control").click();
+  clickLabel("Connection help");
+  expect(document.querySelector("dialog[open]")).toBeTruthy();
+  act(() => button("Forget control").click());
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "forget" },
   });
@@ -381,16 +405,27 @@ it("shows the first decoded picture without attaching or sending input", async (
   status.attached = true;
   status.display = { width: 1100, height: 1600, key: "phone", revision: 12 };
   status.receiverPin = null;
-  status.available = [true, true, true, true, false];
+  status.available = [true, true, true, true, true];
   await tick();
   press("a", "KeyA");
   expect(calls).not.toHaveBeenCalledWith("request", {
     request: expect.objectContaining({ type: "input" }),
   });
-  button("Allow & remember").click();
+  act(() => button("Set up control").click());
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    "AssistiveTouch",
+  );
+  expect(document.querySelector("select")).toBeNull();
+  act(() => button("Allow & remember").click());
+  const initial = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  } as const;
   expect(calls).toHaveBeenLastCalledWith("request", {
-    request: expect.objectContaining({ type: "enable" }),
+    request: { type: "enable", ticket: status.ticket, settings: initial },
   });
+  status.activeSettings = initial;
   status.token = 9;
   await tick();
   expect(button("Allow & remember")).toBeUndefined();
@@ -485,6 +520,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   await tick();
   expect(button("Allow & remember")).toBeUndefined();
   expect(button("Enable input").disabled).toBe(false);
+  clickLabel("Control settings");
   expect(
     document.querySelector<HTMLSelectElement>('[aria-label="Orientation"]')
       ?.value,
@@ -492,6 +528,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(calls).not.toHaveBeenCalledWith("request", {
     request: expect.objectContaining({ type: "enable" }),
   });
+  clickLabel("Close settings");
   button("Disconnect").click();
   expect(closeDecoder).toHaveBeenCalledOnce();
   expect(calls).toHaveBeenLastCalledWith("request", {
@@ -546,7 +583,9 @@ it("coalesces resize events and measures the final bounds without restarting inp
       },
     ],
   ]);
-  expect(button("Allow & remember").getAttribute("aria-checked")).toBe("false");
+  expect(button("Pair iPhone")).toBeDefined();
+  expect(document.querySelector('[aria-checked="true"]')).toBeNull();
+  expect(button("Allow & remember").disabled).toBe(true);
 });
 
 it("requires the absolute mouse and aims in screen coordinates on a wide display", async () => {
@@ -554,13 +593,11 @@ it("requires the absolute mouse and aims in screen coordinates on a wide display
   status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
   status.available = [true, true, true, true, false];
   await render();
+  clickLabel("Control settings");
   const mode = document.querySelector<HTMLSelectElement>(
     '[aria-label="Input mode"]',
   )!;
-  act(() => {
-    mode.value = "precise";
-    mode.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  expect(mode.value).toBe("precise");
   expect(button("Allow & remember").disabled).toBe(true);
   expect(document.body.textContent).toContain("Re-pair Bluetooth");
   status.available = [false, false, false, false, true];
@@ -570,7 +607,7 @@ it("requires the absolute mouse and aims in screen coordinates on a wide display
     orientation: "portrait",
     ratio: "full",
   } as const;
-  button("Allow & remember").click();
+  act(() => button("Allow & remember").click());
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "enable", ticket: 1, settings },
   });
@@ -728,3 +765,54 @@ it.each(["blur", "Escape", "leave", "resize", "click"])(
     });
   },
 );
+
+it("pauses gestures while editing and applies settings to the active session only", async () => {
+  status.bundled = status.bluetooth = status.attached = true;
+  status.available = [true, true, true, true, true];
+  status.token = 9;
+  status.activeSettings = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  };
+  await render();
+  calls.mockClear();
+  clickLabel("Control settings");
+  press("a", "KeyA");
+  press("r", "KeyR", true);
+  expect(calls.mock.calls).toEqual([
+    ["request", { request: { type: "pause" } }],
+  ]);
+  const mode = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Input mode"]',
+  )!;
+  act(() => {
+    mode.value = "pointer";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  act(() => button("Apply changes").click());
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "configure",
+      ticket: 1,
+      token: 9,
+      settings: { mode: "pointer", orientation: "portrait", ratio: "full" },
+    },
+  });
+  expect(document.activeElement).toBe(stage());
+  clickLabel("Control settings");
+  press("Escape", "Escape");
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
+  clickLabel("Control settings");
+  status.token = null;
+  status.activeSettings = null;
+  status.ticket++;
+  await tick();
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+});
