@@ -57,7 +57,7 @@ beforeEach(() => {
     layoutPending: false,
     bluetooth: false,
     connection: "",
-    touchSent: false,
+    sentMode: null,
     available: [false, false, false, false, false],
     token: null,
     ticket: 1,
@@ -465,7 +465,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: expect.objectContaining({ type: "input", token: 9, revision: 13 }),
   });
-  status.touchSent = true;
+  status.sentMode = "touch";
   await tick();
   expect(document.body.textContent).toContain("Touch sequence sent");
   press("Escape", "Escape");
@@ -618,3 +618,24 @@ it("requires both mouse reports and aims in screen coordinates on a wide display
     request: { type: "pause" },
   });
 });
+
+it.each(["precise", "pointer"] as const)(
+  "shows a sent release only for the active %s mode",
+  async (mode) => {
+    status.bundled = status.bluetooth = status.attached = true;
+    status.available = [true, true, true, true, true];
+    status.token = 4;
+    status.activeSettings = { mode, orientation: "portrait", ratio: "full" };
+    status.sentMode = "touch";
+    await render();
+    expect(document.body.textContent).not.toContain("Touch sequence sent");
+    expect(document.body.textContent).not.toContain("Pointer release sent");
+    status.sentMode = mode;
+    await tick();
+    expect(document.body.textContent).toContain("Pointer release sent");
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(document.body.textContent).not.toContain("Pointer release sent");
+  },
+);

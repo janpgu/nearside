@@ -45,7 +45,7 @@ pub struct Status {
     layout_pending: bool,
     bluetooth: bool,
     connection: String,
-    touch_sent: bool,
+    sent_mode: Option<Mode>,
     available: Subscriptions,
     ticket: u64,
     token: Option<u64>,
@@ -159,13 +159,13 @@ struct Worker {
     bluetooth: Option<Peripheral>,
     discovery: Discovery,
     status: Status,
-    last_touch: Cell<Option<Instant>>,
+    last_gesture: Cell<Option<(Mode, Instant)>>,
 }
 
 struct Sender<'a> {
     gate: &'a Gate,
     mode: Mode,
-    last_touch: &'a Cell<Option<Instant>>,
+    last_gesture: &'a Cell<Option<(Mode, Instant)>>,
     mirror: &'a Mirror,
     bluetooth: &'a Peripheral,
     revision: u64,
@@ -193,8 +193,11 @@ impl Output for Sender<'_> {
                 self.gate.allows(self.stamp, self.mirror.focused(), release)
             }) {
             Ok(true) => {
-                if report == Report::Touch && release && bytes == Report::Touch.idle() {
-                    self.last_touch.set(Some(Instant::now()));
+                if release
+                    && (matches!(report, Report::Mouse | Report::Absolute)
+                        || (report == Report::Touch && bytes == Report::Touch.idle()))
+                {
+                    self.last_gesture.set(Some((self.mode, Instant::now())));
                 }
                 Ok(())
             }
@@ -214,7 +217,7 @@ impl Worker {
         ) {
             let sender = Sender {
                 mode: s.settings.mode,
-                last_touch: &self.last_touch,
+                last_gesture: &self.last_gesture,
                 gate,
                 mirror,
                 bluetooth,
@@ -531,7 +534,7 @@ impl Worker {
                 {
                     let sender = Sender {
                         mode: s.settings.mode,
-                        last_touch: &self.last_touch,
+                        last_gesture: &self.last_gesture,
                         gate,
                         mirror,
                         bluetooth,
@@ -582,12 +585,13 @@ impl Worker {
             self.status.remembered = self.approval.is_some();
             self.status.saved_settings = self.saved_settings();
             if self.session.is_none() || self.status.layout_pending {
-                self.last_touch.set(None);
+                self.last_gesture.set(None);
             }
-            self.status.touch_sent = self
-                .last_touch
+            self.status.sent_mode = self
+                .last_gesture
                 .get()
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(1000));
+                .filter(|(_, t)| t.elapsed() < Duration::from_secs(1))
+                .map(|(mode, _)| mode);
             self.status.active_settings = self.session.as_ref().map(|s| s.settings);
             *shared.video.lock().unwrap() = self
                 .status

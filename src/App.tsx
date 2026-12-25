@@ -64,7 +64,7 @@ const empty: Status = {
   layoutPending: false,
   bluetooth: false,
   connection: "",
-  touchSent: false,
+  sentMode: null,
   available: [false, false, false, false, false],
   ticket: 0,
   token: null,
@@ -679,11 +679,10 @@ export function App() {
                 <span>
                   {pending
                     ? "Updating Bluetooth…"
-                    : status.touchSent &&
-                        settings.mode === "touch" &&
-                        armed &&
-                        !paused
-                      ? "Touch sequence sent"
+                    : status.sentMode === settings.mode && armed && !paused
+                      ? settings.mode === "touch"
+                        ? "Touch sequence sent"
+                        : "Pointer release sent"
                       : status.connection || "Bluetooth is off"}
                 </span>
               </div>

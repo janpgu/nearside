@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, iPhone Duo accepted direct touches on the outer screen. On the inner screen, typing, Home and the AssistiveTouch pointer worked, but the pointer could drift. Direct taps and drawing in Notes still failed with 0.4.2. The new **Precise** pointer in 0.5.0 still needs a Duo hardware test. Physical sizing and latency remain unverified.
+**Hardware status** — On the Windows 11 test PC, iPhone Duo accepted direct touches on the outer screen. On the inner screen, typing, Home and the AssistiveTouch pointer worked, but the pointer could drift. Direct taps and drawing in Notes still failed with 0.4.2. On 0.5.0, **Precise** aimed accurately, but neither pointer mode registered clicks on either display. The revised 0.5.1 click sequence still needs a Duo hardware test. Physical sizing and latency remain unverified.
 
 ## Try it on Windows
 
@@ -21,13 +21,17 @@ AirPlay and Bluetooth are independent. Nearside remembers one association in `%L
 
 ### Try Precise on the unfolded Duo
 
-**Precise** sends the position in the picture as absolute Bluetooth coordinates, then clicks with the existing mouse buttons. This avoids accumulating relative motion errors. It requires the iOS pointer and works independently of the Zoom digitizer. No cable or developer services are involved.
+**Precise** sends the position, press, drag and release through one absolute Bluetooth mouse report. This avoids accumulating relative motion errors. It requires the iOS pointer and works independently of the Zoom digitizer. No cable or developer services are involved.
 
 1. On the iPhone, enable **Settings → Accessibility → Touch → AssistiveTouch**. Turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) to hide the floating menu while a pointer device is connected. The pointer itself stays visible during use.
 2. Unfold, connect and open Calculator. Press **Esc** in Nearside, change **Zoom tap** to **Precise**, leave rotation at **0°** and choose **Enable input** or **Allow & remember** after checking the phone name.
 3. If **Re-pair Bluetooth** persists, iOS may have cached the previous report map. Forget the PC in iPhone Bluetooth settings and pair it again while Nearside is connected. Verify the pairing prompts and select **Precise** again. Both mouse subscriptions must belong to the same paired phone.
 4. Hover over **7**, **9** and **0** before clicking. If the pointer moves in the wrong direction, **Ctrl+R** rotates the mapping by 90°. If it stays still or misses the digits, press **Esc**. Windows can confirm delivery to Bluetooth but cannot confirm where iOS placed the pointer.
-5. Check clicks, a drag, folding and unfolding. Nearside remembers Precise for both orientations of the detected inner display, with a separate rotation correction for each. Existing outer display settings are preserved.
+5. Click one digit once. **Pointer release sent** means Windows sent the button-up report. Check that the digit appeared exactly once. If it did, check a drag, folding and unfolding. Nearside remembers Precise for both orientations of the detected inner display, with a separate rotation correction for each. Existing outer display settings are preserved.
+
+If the pointer moves but clicks do nothing, check [the button assignment](https://support.apple.com/en-gb/111775) under **AssistiveTouch → Devices → your PC → Button 1**. If only **Customize Additional Buttons…** appears, confirm AssistiveTouch is on and Nearside shows **Precise** with input active. Tap that option on the phone and click once inside the mirror when prompted. If iOS recognizes the button, select **Single-Tap**.
+
+If you upgraded from before 0.5.0 without pairing again, a [cached Bluetooth report map](https://github.com/onehumanbeing/esp32-iphone-agent/issues/203) is another possibility. The 0.5.1 update itself keeps the 0.5.0 report map. If input gets stuck, disconnect Nearside to end the Bluetooth session.
 
 ### Match the device screen
 
@@ -120,7 +124,7 @@ The unsigned installer in `artifacts/` installs under `%LOCALAPPDATA%\Programs\N
 
 Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTouch](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/docs/ARCHITECTURE.md) by Shin-plaster ([notice](THIRD-PARTY-NOTICES.txt)). The touch sequence follows [TouchPlayer](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/src/IceScreenTouch.Core/TouchPlayer.cs) and [TouchGestureEngine](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/src/IceScreenTouch.Core/TouchGestureEngine.cs). It uses contact 0, lifts at the final position and clears all contacts. Normal taps have a 70 ms minimum hold and 25 ms minimum gap. Cancellation releases immediately. The [iOS 27 hardware report](https://github.com/onehumanbeing/esp32-iphone-agent/issues/277) used different hardware. Zoom acceptance can change with iOS.
 
-Precise adapts the [absolute mouse report](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/HIDReportMap.swift) and [split position and button sequence](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/Input.swift) from iPhone Use by NewWave AI ([MIT notice](THIRD-PARTY-NOTICES.txt)). A click waits 60 ms after positioning and holds for at least 80 ms unless interrupted.
+Precise adapts the [absolute mouse report](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/HIDReportMap.swift) and [click timing](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/Input.swift) from iPhone Use by NewWave AI ([MIT notice](THIRD-PARTY-NOTICES.txt)). Precise waits 60 ms after positioning. Both pointer modes hold a click for at least 80 ms unless interrupted. Each mode releases its own button and retries a failed release once.
 
 The installer includes [UxPlay](https://github.com/FDH2/UxPlay/blob/026f9ba0a59d41002958e32f594c50d4be12c687/LICENSE) as a separate GPLv3 process. The [Windows patch](packaging/windows/uxplay.patch) reads a random per-launch PIN from a private stdin pipe, limits failed attempts, checks for parent exit and supplies the sender key and framed H.264 to Nearside through a private output pipe. Receiver logs are discarded. The PIN stays out of command arguments and files. Its runtime libraries remain separate DLLs. See `receiver/licenses` in the installation for component notices.
 

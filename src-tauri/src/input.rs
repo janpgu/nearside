@@ -112,6 +112,7 @@ pub enum Input {
 
 enum Held {
     Mouse { started: Instant },
+    Absolute { at: (u16, u16), started: Instant },
     Touch { at: (u16, u16), started: Instant },
 }
 
@@ -181,7 +182,10 @@ impl Session {
     fn lift(&mut self, out: &impl Output) -> Result<(), SendError> {
         match self.held.take() {
             None => Ok(()),
-            Some(Held::Mouse { .. }) => out.send(Report::Mouse, Report::Mouse.idle(), true),
+            Some(Held::Mouse { .. }) => release_button(out, Report::Mouse, Report::Mouse.idle()),
+            Some(Held::Absolute { at, .. }) => {
+                release_button(out, Report::Absolute, &reports::absolute(at, false))
+            }
             Some(Held::Touch { at, .. }) => {
                 // A lifted contact retains its final position. A separate report
                 // closes the frame with zero contacts, even if the lift failed.
@@ -226,19 +230,28 @@ impl Session {
             Input::Down { point } if self.held.is_none() => {
                 let Some(at) = map(point) else { return Ok(()) };
                 self.last = Some(point);
-                if self.settings.mode != Mode::Touch {
-                    // iOS may ignore buttons on the absolute mouse. Position first,
-                    // then use the existing relative mouse for the physical press.
-                    if precise {
+                match self.settings.mode {
+                    Mode::Touch => self.contact(out, at)?,
+                    Mode::Precise => {
+                        // A button belongs to its own mouse report. Press and release
+                        // on the same device that moved the AssistiveTouch pointer.
                         aim(out, at)?;
+                        let sent = out.send(Report::Absolute, &reports::absolute(at, true), false);
+                        if sent != Err(SendError::Interrupted) {
+                            self.held = Some(Held::Absolute {
+                                at,
+                                started: out.now(),
+                            });
+                        }
+                        sent?;
                     }
-                    let sent = out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false);
-                    if sent != Err(SendError::Interrupted) {
-                        self.held = Some(Held::Mouse { started: out.now() });
+                    Mode::Pointer => {
+                        let sent = out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false);
+                        if sent != Err(SendError::Interrupted) {
+                            self.held = Some(Held::Mouse { started: out.now() });
+                        }
+                        sent?;
                     }
-                    sent?;
-                } else {
-                    self.contact(out, at)?;
                 }
             }
             Input::Move { point } => {
@@ -247,11 +260,11 @@ impl Session {
                     return self.lift(out);
                 };
                 if precise {
-                    out.send(
-                        Report::Absolute,
-                        &reports::absolute(at, self.held.is_some()),
-                        false,
-                    )?;
+                    let down = matches!(self.held, Some(Held::Absolute { .. }));
+                    out.send(Report::Absolute, &reports::absolute(at, down), false)?;
+                    if let Some(Held::Absolute { at: last, .. }) = &mut self.held {
+                        *last = at;
+                    }
                 } else if self.settings.mode == Mode::Pointer {
                     if let Some(prev) = self.last.replace(point) {
                         out.send(
@@ -273,7 +286,7 @@ impl Session {
             Input::Up => {
                 match self.held {
                     Some(Held::Touch { started, .. }) => out.wait_until(started + MIN_HOLD),
-                    Some(Held::Mouse { started }) if precise => {
+                    Some(Held::Mouse { started } | Held::Absolute { started, .. }) => {
                         out.wait_until(started + Duration::from_millis(80))
                     }
                     _ => {}
@@ -330,6 +343,15 @@ impl Session {
             _ => {}
         }
         Ok(())
+    }
+}
+
+// Retry only a failed button-up. The transport rechecks the paired target and
+// subscription revision on each attempt. A press must never be replayed.
+fn release_button(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendError> {
+    match out.send(report, bytes, true) {
+        Err(SendError::Transport(_)) => out.send(report, bytes, true),
+        result => result,
     }
 }
 
@@ -408,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn precise_click_positions_before_press_and_uses_relative_buttons() {
+    fn precise_click_aims_presses_and_releases_at_one_absolute_position() {
         use Event::{Delay, Frame};
         let out = PointerLog::default();
         let mut s = session();
@@ -441,9 +463,9 @@ mod tests {
                 Frame(Report::Absolute, vec![0, 255, 127, 0, 0], false),
                 Frame(Report::Absolute, vec![0, 0, 64, 0, 64], false),
                 Delay(60),
-                Frame(Report::Mouse, vec![1, 0, 0, 0], false),
+                Frame(Report::Absolute, vec![1, 0, 64, 0, 64], false),
                 Delay(80),
-                Frame(Report::Mouse, vec![0; 4], true),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 64], true),
             ]
         );
     }
@@ -478,8 +500,92 @@ mod tests {
                 Frame(Report::Absolute, vec![0, 0, 0, 255, 127], false),
                 Frame(Report::Absolute, vec![0; 5], false),
                 Delay(60),
-                Frame(Report::Mouse, vec![1, 0, 0, 0], false),
+                Frame(Report::Absolute, vec![1, 0, 0, 0, 0], false),
                 Frame(Report::Absolute, vec![1, 255, 127, 255, 127], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 255, 127], true),
+            ]
+        );
+    }
+
+    #[test]
+    fn precise_release_retries_once_at_the_last_position_without_repeating_the_press() {
+        struct FailRelease {
+            frames: Sink,
+            remaining: std::cell::Cell<u8>,
+        }
+        impl Output for FailRelease {
+            fn wait(&self, _: u64) {}
+            fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
+                assert_eq!(report, Report::Absolute);
+                self.frames.send(report, bytes, release)?;
+                if release && self.remaining.get() > 0 {
+                    self.remaining.set(self.remaining.get() - 1);
+                    return Err(SendError::Transport("release failed".into()));
+                }
+                Ok(())
+            }
+        }
+        for failures in [1, 2] {
+            let out = FailRelease {
+                frames: Sink::default(),
+                remaining: std::cell::Cell::new(failures),
+            };
+            let mut s = session();
+            s.settings.mode = Mode::Precise;
+            s.handle(
+                Input::Down {
+                    point: Point { x: 50, y: 0 },
+                },
+                &out,
+            )
+            .unwrap();
+            s.handle(
+                Input::Move {
+                    point: Point { x: 100, y: 100 },
+                },
+                &out,
+            )
+            .unwrap();
+            let result = s.handle(Input::Leave, &out);
+            if failures == 1 {
+                result.unwrap();
+            } else {
+                assert_eq!(result, Err(SendError::Transport("release failed".into())));
+            }
+            s.pause(&out).unwrap();
+            assert_eq!(
+                *out.frames.0.borrow(),
+                [
+                    [0, 0, 64, 0, 0],
+                    [1, 0, 64, 0, 0],
+                    [1, 255, 127, 0, 64],
+                    [0, 255, 127, 0, 64],
+                    [0, 255, 127, 0, 64],
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn pointer_quick_click_holds_the_button_and_releases_once() {
+        use Event::{Delay, Frame};
+        let out = PointerLog::default();
+        let mut s = session();
+        s.settings.mode = Mode::Pointer;
+        s.handle(
+            Input::Down {
+                point: Point { x: 50, y: 100 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                Frame(Report::Mouse, vec![1, 0, 0, 0], false),
+                Delay(80),
                 Frame(Report::Mouse, vec![0; 4], true),
             ]
         );

@@ -15,7 +15,7 @@ export interface Status {
   layoutPending: boolean;
   bluetooth: boolean;
   connection: string;
-  touchSent: boolean;
+  sentMode: Settings["mode"] | null;
   available: [
     mouse: boolean,
     touch: boolean,
