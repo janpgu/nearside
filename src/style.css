@@ -613,6 +613,9 @@ kbd {
     font-size: 11px;
     padding: 0 1px;
   }
+  .connected .toolbar button {
+    padding-inline: 6px;
+  }
   .connected .toolbar .keys {
     font-size: 11px;
   }

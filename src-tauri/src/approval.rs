@@ -1,16 +1,43 @@
-use crate::input::Settings;
+use crate::{geometry::Orientation, input::Settings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-#[derive(Serialize, Deserialize)]
+// View selection affects calibration only. It never establishes identity.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+    Portrait,
+    Landscape,
+    InnerPortrait,
+    InnerLandscape,
+}
+
+impl View {
+    pub fn new(inner: bool, landscape: bool) -> Self {
+        match (inner, landscape) {
+            (false, false) => Self::Portrait,
+            (false, true) => Self::Landscape,
+            (true, false) => Self::InnerPortrait,
+            (true, true) => Self::InnerLandscape,
+        }
+    }
+
+    pub fn defaults(self) -> Settings {
+        Settings::for_view(matches!(self, Self::Landscape | Self::InnerLandscape))
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Approval {
     target: [u8; 32],
-    pub settings: Settings,
+    pointer: bool,
+    views: BTreeMap<View, Settings>,
 }
 
 pub fn target(sender: &[u8; 32], bluetooth: &str) -> [u8; 32] {
@@ -28,13 +55,60 @@ fn path() -> io::Result<PathBuf> {
 
 impl Approval {
     pub fn load() -> Option<Self> {
-        serde_json::from_slice(&fs::read(path().ok()?).ok()?).ok()
+        Self::decode(&fs::read(path().ok()?).ok()?)
     }
-    pub fn save(target: [u8; 32], settings: Settings) -> io::Result<Self> {
-        let approval = Self { target, settings };
-        fs::write(path()?, serde_json::to_vec(&approval)?)?;
-        Ok(approval)
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Legacy {
+            target: [u8; 32],
+            settings: Settings,
+        }
+        if let Ok(approval) = serde_json::from_slice(bytes) {
+            return Some(approval);
+        }
+        let old: Legacy = serde_json::from_slice(bytes).ok()?;
+        let wide = matches!(
+            old.settings.orientation,
+            Orientation::TopLeft | Orientation::TopRight
+        );
+        Some(Self::updated(
+            None,
+            old.target,
+            View::new(false, wide),
+            old.settings,
+        ))
     }
+
+    pub fn settings(&self, view: View) -> Settings {
+        self.views.get(&view).copied().unwrap_or_else(|| Settings {
+            pointer: self.pointer,
+            ..view.defaults()
+        })
+    }
+
+    pub fn updated(
+        previous: Option<&Self>,
+        target: [u8; 32],
+        view: View,
+        settings: Settings,
+    ) -> Self {
+        let mut next = previous
+            .filter(|p| p.target == target)
+            .cloned()
+            .unwrap_or_else(|| Self {
+                target,
+                pointer: settings.pointer,
+                views: BTreeMap::new(),
+            });
+        next.views.insert(view, settings);
+        next
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        fs::write(path()?, serde_json::to_vec(self)?)
+    }
+
     pub fn forget() -> io::Result<()> {
         match fs::remove_file(path()?) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -104,15 +178,54 @@ mod tests {
     }
 
     #[test]
+    fn migrates_the_old_permission_and_keeps_each_mapping_separate() {
+        let old = serde_json::json!({"target":vec![1u8;32], "settings":{"orientation":"portrait","ratio":"wide","pointer":false}});
+        let saved = Approval::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(saved.matches(Some([1; 32])));
+        assert_eq!(saved.settings(View::Portrait).ratio, Ratio::Wide);
+        assert_eq!(saved.settings(View::Landscape), Settings::for_view(true));
+        let mut rotated = saved.settings(View::Landscape);
+        rotated.reverse();
+        let next = Approval::updated(Some(&saved), [1; 32], View::Landscape, rotated);
+        let next = Approval::decode(&serde_json::to_vec(&next).unwrap()).unwrap();
+        assert_eq!(
+            next.settings(View::Landscape).orientation,
+            Orientation::TopLeft
+        );
+        assert_eq!(
+            next.settings(View::Portrait),
+            saved.settings(View::Portrait)
+        );
+        let inner = Settings {
+            pointer: true,
+            ..Settings::for_view(false)
+        };
+        let next = Approval::updated(Some(&next), [1; 32], View::InnerPortrait, inner);
+        assert_eq!(next.settings(View::InnerPortrait), inner);
+        assert_eq!(
+            next.settings(View::Portrait),
+            saved.settings(View::Portrait)
+        );
+        assert_eq!(
+            next.settings(View::InnerLandscape),
+            Settings::for_view(true)
+        );
+        let other = Approval::updated(Some(&next), [2; 32], View::Landscape, rotated);
+        assert_eq!(other.settings(View::Portrait), Settings::for_view(false));
+    }
+
+    #[test]
     fn approval_requires_both_identities_and_never_stores_the_device_name() {
-        let approval = Approval {
-            target: target(&[1; 32], "paired-id"),
-            settings: Settings {
+        let approval = Approval::updated(
+            None,
+            target(&[1; 32], "paired-id"),
+            View::Portrait,
+            Settings {
                 orientation: Orientation::Portrait,
                 ratio: Ratio::Full,
                 pointer: false,
             },
-        };
+        );
         let json = serde_json::to_string(&approval).unwrap();
         assert!(!json.contains("paired-id"));
         let saved: Approval = serde_json::from_str(&json).unwrap();

@@ -6,7 +6,7 @@ use crate::{
 use serde::Deserialize;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub orientation: Orientation,
@@ -15,6 +15,28 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub fn for_view(landscape: bool) -> Self {
+        Self {
+            orientation: if landscape {
+                Orientation::TopRight
+            } else {
+                Orientation::Portrait
+            },
+            ratio: Ratio::Full,
+            pointer: false,
+        }
+    }
+
+    pub fn reverse(&mut self) {
+        use Orientation::*;
+        self.orientation = match self.orientation {
+            Portrait => UpsideDown,
+            UpsideDown => Portrait,
+            TopLeft => TopRight,
+            TopRight => TopLeft,
+        };
+    }
+
     pub fn report(self) -> Report {
         if self.pointer {
             Report::Mouse
@@ -68,6 +90,17 @@ impl Session {
         }
     }
 
+    pub fn change_view(&mut self, approved: Option<Settings>, available: [bool; 4]) -> bool {
+        // The worker has already lifted the old gesture before a view change.
+        self.picture = Rect::default();
+        self.last = None;
+        let Some(settings) = approved.filter(|s| available[s.report() as usize - 1]) else {
+            return false;
+        };
+        self.settings = settings;
+        true
+    }
+
     pub fn remap(&mut self, preview: Rect) {
         self.picture = preview.picture(self.settings.ratio, self.settings.orientation);
     }
@@ -93,6 +126,9 @@ impl Session {
     }
 
     pub fn handle(&mut self, input: Input, out: &impl Output) -> Result<(), SendError> {
+        if self.picture.width < 2 || self.picture.height < 2 {
+            return Err(SendError::Interrupted);
+        }
         let map = |p| self.picture.map(p, self.settings.orientation);
         match input {
             Input::Down { point } if self.held.is_none() => {
@@ -280,7 +316,7 @@ mod tests {
         s.handle(tap(50, 100), &out).unwrap();
         s.pause(&out).unwrap();
         s.remap(Rect::default());
-        s.handle(tap(50, 100), &out).unwrap();
+        assert_eq!(s.handle(tap(50, 100), &out), Err(SendError::Interrupted));
         s.remap(Rect {
             x: 100,
             y: 60,

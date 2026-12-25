@@ -16,7 +16,10 @@ export interface Monitor {
 const outer = 1398 / 2034;
 const inner = 1878 / 2670;
 
-export function duoScreen({ width, height }: Display) {
+export function duoScreen({
+  width,
+  height,
+}: Pick<Display, "width" | "height">) {
   const ratio = Math.min(width, height) / Math.max(width, height);
   if (Math.abs(ratio - outer) <= 0.006) return "outer";
   if (Math.abs(ratio - inner) <= 0.006) return "inner";

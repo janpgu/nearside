@@ -3,17 +3,18 @@ use crate::{
     receiver::{self, Mirror},
 };
 use nearside::{
-    approval::{self, Approval, Restore},
-    geometry::Rect,
-    input::{Input, Output, SendError, Session, Settings},
+    approval::{self, Approval, Restore, View},
+    control::{Display, Request},
+    input::{Output, SendError, Session, Settings},
     reports::Report,
     runtime::ReceiverProcess,
     safety::{Gate, Stamp},
     video::Video,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    cell::Cell,
     fmt::Write,
     sync::{
         Arc, Mutex,
@@ -29,47 +30,6 @@ use windows::Win32::{
     UI::WindowsAndMessaging::GetForegroundWindow,
 };
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum Request {
-    Layout {
-        area: Rect,
-        viewport: Rect,
-    },
-    Attach {
-        area: Rect,
-    },
-    Detach,
-    StartReceiver,
-    Picture {
-        stream: u64,
-        width: i32,
-        height: i32,
-    },
-    Forget,
-    StopReceiver,
-    Bluetooth {
-        start: bool,
-    },
-    Enable {
-        ticket: u64,
-        settings: Settings,
-    },
-    Pause,
-    Disable,
-    Input {
-        token: u64,
-        input: Input,
-    },
-}
-
-#[derive(Clone, Serialize)]
-struct Display {
-    key: String,
-    width: i32,
-    height: i32,
-}
-
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -80,10 +40,12 @@ pub struct Status {
     monitor: Option<crate::window_size::Monitor>,
     remembered: bool,
     active_settings: Option<Settings>,
+    saved_settings: Option<Settings>,
     attached: bool,
     layout_pending: bool,
     bluetooth: bool,
     connection: String,
+    touch_sent: bool,
     available: [bool; 4],
     ticket: u64,
     token: Option<u64>,
@@ -169,16 +131,13 @@ impl Controller {
     }
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
-        match request {
-            Request::Pause => self.pause(),
-            Request::Layout { .. } if cfg!(feature = "bundled-receiver") => self.pause(),
-            Request::Input { .. } | Request::Enable { .. } => {}
-            _ => self.revoke(),
-        }
+        request.interrupt(&self.shared.gate, cfg!(feature = "bundled-receiver"));
         let stamp = self.shared.gate.stamp();
         // Reject background events at arrival as well as immediately before transmission.
-        if matches!(request, Request::Input { .. } | Request::Enable { .. })
-            && unsafe { GetForegroundWindow().0 as isize } != self.handle
+        if matches!(
+            request,
+            Request::Input { .. } | Request::Enable { .. } | Request::Reverse { .. }
+        ) && unsafe { GetForegroundWindow().0 as isize } != self.handle
         {
             self.pause();
             return Ok(());
@@ -200,10 +159,12 @@ struct Worker {
     bluetooth: Option<Peripheral>,
     discovery: Discovery,
     status: Status,
+    last_touch: Cell<Option<Instant>>,
 }
 
 struct Sender<'a> {
     gate: &'a Gate,
+    last_touch: &'a Cell<Option<Instant>>,
     mirror: &'a Mirror,
     bluetooth: &'a Peripheral,
     revision: u64,
@@ -215,7 +176,12 @@ impl Output for Sender<'_> {
         match self.bluetooth.notify(self.revision, report, bytes, || {
             self.gate.allows(self.stamp, self.mirror.focused(), release)
         }) {
-            Ok(true) => Ok(()),
+            Ok(true) => {
+                if report == Report::Touch && !release {
+                    self.last_touch.set(Some(Instant::now()));
+                }
+                Ok(())
+            }
             Ok(false) => Err(SendError::Interrupted),
             Err(error) => Err(SendError::Transport(error.to_string())),
         }
@@ -231,6 +197,7 @@ impl Worker {
             self.discovery.revision,
         ) {
             let sender = Sender {
+                last_touch: &self.last_touch,
                 gate,
                 mirror,
                 bluetooth,
@@ -271,6 +238,27 @@ impl Worker {
         Some(approval::target(sender, self.discovery.device.as_deref()?))
     }
 
+    fn saved_settings(&self) -> Option<Settings> {
+        let display = self.status.display.as_ref()?;
+        let approval = self.approval.as_ref()?;
+        approval
+            .matches(self.target())
+            .then(|| approval.settings(display.view))
+    }
+
+    fn remember(&mut self, settings: Settings) -> Result<(), String> {
+        let target = self
+            .target()
+            .ok_or("Check the mirrored phone and Bluetooth pairing.")?;
+        let display = self.status.display.as_ref().ok_or("No live picture.")?;
+        let approval = Approval::updated(self.approval.as_ref(), target, display.view, settings);
+        approval
+            .save()
+            .map_err(|e| format!("Cannot save control settings: {e}"))?;
+        self.approval = Some(approval);
+        Ok(())
+    }
+
     fn disconnect(&mut self, gate: &Gate) {
         self.stop(gate);
         self.restore.cancel();
@@ -287,16 +275,13 @@ impl Worker {
         if self.session.is_some() {
             return;
         }
-        let (Some(mirror), Some(approval), Some(_)) =
-            (&self.mirror, &self.approval, self.discovery.revision)
-        else {
+        let (Some(mirror), Some(_)) = (&self.mirror, self.discovery.revision) else {
             return;
         };
-        if !approval.matches(self.target()) {
+        let Some(settings) = self.saved_settings() else {
             self.restore.cancel();
             return;
-        }
-        let settings = approval.settings;
+        };
         if mirror.focused()
             && self.discovery.available[settings.report() as usize - 1]
             && self.restore.take_if_ready(Instant::now())
@@ -331,7 +316,8 @@ impl Worker {
             Ok(next) => {
                 if next.revision != self.discovery.revision
                     || next.available != self.discovery.available
-                    || next.message != self.discovery.message
+                    || next.device != self.discovery.device
+                    || next.ambiguous != self.discovery.ambiguous
                 {
                     self.restore.changed(Instant::now());
                     self.stop(gate);
@@ -363,6 +349,9 @@ impl Worker {
         stamp: Stamp,
         request: Request,
     ) -> Result<(), String> {
+        if !request.current_for(self.status.display.as_ref()) {
+            return Ok(());
+        }
         if !matches!(
             request,
             Request::Input { .. } | Request::Layout { .. } | Request::Pause
@@ -370,7 +359,7 @@ impl Worker {
             self.status.error = None;
         }
         match request {
-            Request::Layout { area, viewport } => {
+            Request::Layout { area, viewport, .. } => {
                 self.restore.changed(Instant::now());
                 if let Some(m) = &mut self.mirror {
                     if let Err(e) = m.layout(area, viewport) {
@@ -397,6 +386,7 @@ impl Worker {
             }
             Request::Picture {
                 stream,
+                inner,
                 width,
                 height,
             } => {
@@ -409,16 +399,17 @@ impl Worker {
                     .ok_or("Receiver stopped.")?
                     .video
                     .clone();
-                self.stop(gate);
                 self.restore.changed(Instant::now());
-                self.mirror = None;
                 let sender = video.sender().ok_or("Video source unavailable.")?;
                 let key = Sha256::new()
                     .chain_update(b"Nearside display settings")
                     .chain_update(sender)
                     .finalize();
                 self.mirror = Some(Mirror::video(window, video, width, height)?);
+                self.status.ticket += 1;
                 self.status.display = Some(Display {
+                    revision: self.status.ticket,
+                    view: View::new(inner, width > height),
                     key: key.iter().fold(String::with_capacity(64), |mut out, b| {
                         write!(out, "{b:02x}").unwrap();
                         out
@@ -426,7 +417,13 @@ impl Worker {
                     width,
                     height,
                 });
-                self.status.ticket += 1;
+                self.refresh(gate);
+                let settings = self.saved_settings();
+                if let Some(session) = &mut self.session
+                    && !session.change_view(settings, self.discovery.available)
+                {
+                    self.stop(gate);
+                }
             }
             Request::StopReceiver => self.disconnect(gate),
             Request::Forget => {
@@ -472,16 +469,32 @@ impl Worker {
                         "Check the focused mirror and paired phone, then enable again.".into(),
                     );
                 }
+                let preview = mirror.preview;
                 if self.status.bundled {
-                    let target = self
-                        .target()
-                        .ok_or("Check the mirrored phone and Bluetooth pairing.")?;
-                    self.approval = Some(
-                        Approval::save(target, settings)
-                            .map_err(|e| format!("Cannot save control settings: {e}"))?,
-                    );
+                    self.remember(settings)?;
                 }
-                self.session = Some(Session::new(stamp, settings, mirror.preview));
+                self.session = Some(Session::new(stamp, settings, preview));
+            }
+            Request::Reverse { ticket } => {
+                let (Some(session), Some(mirror)) = (&self.session, &self.mirror) else {
+                    return Ok(());
+                };
+                if self.status.ticket != ticket
+                    || session.stamp != stamp
+                    || session.settings.pointer
+                    || !gate.allows(stamp, mirror.focused(), false)
+                    || self.saved_settings().is_none()
+                {
+                    return Ok(());
+                }
+                let mut settings = session.settings;
+                let preview = mirror.preview;
+                settings.reverse();
+                self.remember(settings)?;
+                if let Some(session) = &mut self.session {
+                    session.settings = settings;
+                    session.remap(preview);
+                }
             }
             // The message wakes the worker. sync_focus already handled the latest blur.
             Request::Pause => {}
@@ -489,7 +502,7 @@ impl Worker {
                 self.restore.cancel();
                 self.stop(gate);
             }
-            Request::Input { token, input } => {
+            Request::Input { token, input, .. } => {
                 if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
                     &mut self.session,
                     &self.mirror,
@@ -500,6 +513,7 @@ impl Worker {
                     && gate.allows(stamp, mirror.focused(), false)
                 {
                     let sender = Sender {
+                        last_touch: &self.last_touch,
                         gate,
                         mirror,
                         bluetooth,
@@ -548,6 +562,14 @@ impl Worker {
             self.status.layout_pending =
                 self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
             self.status.remembered = self.approval.is_some();
+            self.status.saved_settings = self.saved_settings();
+            if self.session.is_none() || self.status.layout_pending {
+                self.last_touch.set(None);
+            }
+            self.status.touch_sent = self
+                .last_touch
+                .get()
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(1000));
             self.status.active_settings = self.session.as_ref().map(|s| s.settings);
             *shared.video.lock().unwrap() = self
                 .status

@@ -10,7 +10,9 @@ mod receiver;
 mod window_size;
 
 #[cfg(windows)]
-use controller::{Controller, Request, Status};
+use controller::{Controller, Status};
+#[cfg(windows)]
+use nearside::control::Request;
 #[cfg(windows)]
 use tauri::{Manager, State, WebviewWindow, WindowEvent};
 

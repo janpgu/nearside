@@ -19,6 +19,7 @@ import {
   Monitor,
   MousePointer2,
   Play,
+  RotateCw,
   Smartphone,
   Square,
   Unlink,
@@ -36,7 +37,7 @@ import {
   type Status,
 } from "./bridge";
 import { MirrorSize } from "./MirrorSize";
-import { clearSize } from "./sizing";
+import { clearSize, duoScreen } from "./sizing";
 import { play } from "./video";
 import "./style.css";
 
@@ -47,11 +48,13 @@ const empty: Status = {
   monitor: null,
   remembered: false,
   activeSettings: null,
+  savedSettings: null,
   receiverPin: null,
   attached: false,
   layoutPending: false,
   bluetooth: false,
   connection: "",
+  touchSent: false,
   available: [false, false, false, false],
   ticket: 0,
   token: null,
@@ -71,6 +74,7 @@ export function App() {
   const stopVideo = useRef<(() => void) | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const lastTicket = useRef(-1);
   const lastMove = useRef(0);
   const lastScroll = useRef(-Infinity);
   const simple = status.bundled && !status.attached;
@@ -100,7 +104,12 @@ export function App() {
     // Activation can deliver pointerdown before React renders the focus event.
     // Windows checks the actual foreground window on every request.
     if (!focused && input.type !== "down" && input.type !== "up") return;
-    send({ type: "input", token: status.token, input });
+    send({
+      type: "input",
+      revision: status.display?.revision,
+      token: status.token,
+      input,
+    });
   }
 
   useEffect(() => {
@@ -112,6 +121,18 @@ export function App() {
         if (active) {
           setStatus(next);
           if (next.activeSettings) setSettings(next.activeSettings);
+          else if (next.display && next.ticket !== lastTicket.current)
+            setSettings(
+              next.savedSettings ?? {
+                orientation:
+                  next.display.width > next.display.height
+                    ? "topRight"
+                    : "portrait",
+                ratio: "full",
+                pointer: false,
+              },
+            );
+          lastTicket.current = next.ticket;
           if (next.bluetooth !== status.bluetooth || next.error)
             setPending(false);
         }
@@ -132,6 +153,7 @@ export function App() {
     if (el?.parentElement && document.visibilityState === "visible")
       send({
         type: "layout",
+        revision: status.display?.revision,
         area: area(el),
         viewport: area(el.parentElement),
       });
@@ -189,6 +211,7 @@ export function App() {
       (width, height) => {
         void request({
           type: "picture",
+          inner: duoScreen({ width, height }) === "inner",
           stream,
           width,
           height,
@@ -225,7 +248,22 @@ export function App() {
     return () => window.removeEventListener("keydown", escape);
   }, [status.token, status.stream]);
 
+  const canReverse = status.bundled && armed && !settings.pointer;
+  function reverse() {
+    if (canReverse && !paused) send({ type: "reverse", ticket: status.ticket });
+  }
   function key(event: KeyboardEvent) {
+    if (
+      canReverse &&
+      event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.code === "KeyR"
+    ) {
+      event.preventDefault();
+      if (!event.repeat) reverse();
+      return;
+    }
     if (
       !armed ||
       !keyboard ||
@@ -281,9 +319,11 @@ export function App() {
               ? "Waiting for " +
                 (settings.pointer ? "pointer" : "touch") +
                 " control."
-              : status.bundled
-                ? "Allow future control of this phone?"
-                : "Confirm this is the mirrored phone before enabling input.";
+              : status.savedSettings
+                ? "Control is off for this phone."
+                : status.bundled
+                  ? "Allow future control of this phone?"
+                  : "Confirm this is the mirrored phone before enabling input.";
   const problem = error || status.error;
 
   return (
@@ -468,6 +508,18 @@ export function App() {
                   <Layers />
                   <span>App switcher</span>
                 </button>
+                {canReverse && (
+                  <button
+                    className="subtle"
+                    title="Reverse tap direction (Ctrl+R)"
+                    aria-label="Reverse tap direction"
+                    disabled={status.layoutPending}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={reverse}
+                  >
+                    <RotateCw />
+                  </button>
+                )}
                 <span className="keys">
                   <Keyboard />
                   {paused
@@ -546,7 +598,9 @@ export function App() {
                 <span>
                   {pending
                     ? "Updating Bluetooth…"
-                    : status.connection || "Bluetooth is off"}
+                    : status.touchSent && armed && !paused
+                      ? "Touch sent over Bluetooth"
+                      : status.connection || "Bluetooth is off"}
                 </span>
               </div>
               <p className={problem ? "error" : ""} title={problem || guidance}>
@@ -589,7 +643,7 @@ export function App() {
                   ? status.bundled
                     ? "Control"
                     : "Disable input"
-                  : status.bundled
+                  : status.bundled && !status.savedSettings
                     ? "Allow & remember"
                     : "Enable input"}
                 {armed && <kbd>Esc</kbd>}

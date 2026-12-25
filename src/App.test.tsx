@@ -51,11 +51,13 @@ beforeEach(() => {
     monitor: null,
     remembered: false,
     activeSettings: null,
+    savedSettings: null,
     receiverPin: null,
     attached: false,
     layoutPending: false,
     bluetooth: false,
     connection: "",
+    touchSent: false,
     available: [false, false, false, false],
     token: null,
     ticket: 1,
@@ -293,6 +295,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   const closeFrame = vi.fn();
   const configure = vi.fn();
   const closeDecoder = vi.fn();
+  let decodeFrame: (width: number, height: number) => void;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     drawImage,
   } as unknown as CanvasRenderingContext2D);
@@ -303,16 +306,16 @@ it("shows the first decoded picture without attaching or sending input", async (
       configure = configure;
       close = closeDecoder;
       decodeQueueSize = 0;
-      init: VideoDecoderInit;
       constructor(init: VideoDecoderInit) {
-        this.init = init;
+        decodeFrame = (displayWidth, displayHeight) =>
+          init.output({
+            displayWidth,
+            displayHeight,
+            close: closeFrame,
+          } as unknown as VideoFrame);
       }
       decode() {
-        this.init.output({
-          displayWidth: 1100,
-          displayHeight: 1600,
-          close: closeFrame,
-        } as unknown as VideoFrame);
+        decodeFrame(1100, 1600);
       }
     },
   );
@@ -344,6 +347,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(calls).toHaveBeenCalledWith("request", {
     request: {
       type: "picture",
+      inner: false,
       stream: 11,
       width: 1100,
       height: 1600,
@@ -351,6 +355,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   });
   expect(button("Attach UxPlay")).toBeUndefined();
   status.attached = true;
+  status.display = { width: 1100, height: 1600, key: "phone", revision: 12 };
   status.receiverPin = null;
   status.available = [true, true, true, true];
   await tick();
@@ -371,7 +376,25 @@ it("shows the first decoded picture without attaching or sending input", async (
   stage().getBoundingClientRect = () => new DOMRect(0, 58, 580, 600);
   stage().parentElement!.getBoundingClientRect = () =>
     new DOMRect(0, 0, 580, 796);
+  decodeFrame!(1080, 760);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "picture",
+      stream: 11,
+      inner: true,
+      width: 1080,
+      height: 760,
+    },
+  });
   status.layoutPending = true;
+  status.ticket = 13;
+  status.display = { width: 1080, height: 760, key: "phone", revision: 13 };
+  status.activeSettings = {
+    orientation: "topRight",
+    ratio: "full",
+    pointer: false,
+  };
+  status.savedSettings = status.activeSettings;
   calls.mockClear();
   await tick();
   expect(stage().querySelector("canvas")).toBe(live);
@@ -380,6 +403,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(calls).toHaveBeenCalledWith("request", {
     request: {
       type: "layout",
+      revision: 13,
       area: { x: 0, y: 87, width: 870, height: 900 },
       viewport: { x: 0, y: 0, width: 870, height: 1194 },
     },
@@ -395,6 +419,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(calls).toHaveBeenCalledWith("request", {
     request: {
       type: "layout",
+      revision: 13,
       area: { x: 0, y: 87, width: 750, height: 750 },
       viewport: { x: 0, y: 0, width: 750, height: 1044 },
     },
@@ -404,9 +429,44 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(document.body.textContent).toContain("Input active");
   expect(stage().querySelector("canvas")).toBe(live);
   expect(closeDecoder).not.toHaveBeenCalled();
+  expect(button("Allow & remember")).toBeUndefined();
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+  press("r", "KeyR", true);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "reverse", ticket: 13 },
+  });
   press("a", "KeyA");
   expect(calls).toHaveBeenLastCalledWith("request", {
-    request: expect.objectContaining({ type: "input", token: 9 }),
+    request: expect.objectContaining({ type: "input", token: 9, revision: 13 }),
+  });
+  status.touchSent = true;
+  await tick();
+  expect(document.body.textContent).toContain("Touch sent over Bluetooth");
+  press("Escape", "Escape");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
+  decodeFrame!(1100, 1600);
+  status.token = null;
+  status.activeSettings = null;
+  status.ticket = 14;
+  status.display = { width: 1100, height: 1600, key: "phone", revision: 14 };
+  status.savedSettings = {
+    orientation: "portrait",
+    ratio: "full",
+    pointer: false,
+  };
+  await tick();
+  expect(button("Allow & remember")).toBeUndefined();
+  expect(button("Enable input").disabled).toBe(false);
+  expect(
+    document.querySelector<HTMLSelectElement>('[aria-label="Orientation"]')
+      ?.value,
+  ).toBe("portrait");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
   });
   button("Disconnect").click();
   expect(closeDecoder).toHaveBeenCalledOnce();

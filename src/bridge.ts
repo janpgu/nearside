@@ -3,17 +3,19 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Display, Monitor } from "./sizing";
 
 export interface Status {
-  display: Display | null;
+  display: (Display & { revision: number }) | null;
   monitor: Monitor | null;
   bundled: boolean;
   stream: number | null;
   remembered: boolean;
+  savedSettings: Settings | null;
   activeSettings: Settings | null;
   receiverPin: string | null;
   attached: boolean;
   layoutPending: boolean;
   bluetooth: boolean;
   connection: string;
+  touchSent: boolean;
   available: [
     mouse: boolean,
     touch: boolean,
@@ -51,15 +53,17 @@ export type Request =
   | {
       type: "picture";
       stream: number;
+      inner: boolean;
       width: number;
       height: number;
     }
-  | { type: "layout"; area: Area; viewport: Area }
+  | { type: "layout"; revision?: number; area: Area; viewport: Area }
   | { type: "attach"; area: Area }
   | { type: "detach" | "pause" | "disable" | "stopReceiver" | "forget" }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
-  | { type: "input"; token: number; input: Input };
+  | { type: "reverse"; ticket: number }
+  | { type: "input"; revision?: number; token: number; input: Input };
 
 export const getStatus = () => invoke<Status>("status");
 export const request = (request: Request) =>
