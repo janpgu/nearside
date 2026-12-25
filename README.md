@@ -4,7 +4,9 @@
 
 A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone. Start Screen Mirroring yourself. Nearside displays a running [UxPlay](https://github.com/FDH2/UxPlay) window through [Windows desktop composition](https://learn.microsoft.com/windows/win32/dwm/thumbnail-ovw) and presents the PC as a Bluetooth LE keyboard, touch digitizer and mouse.
 
-No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required by this design. It does not provide a private locked-phone session. One Windows 11 setup has demonstrated mirroring, pairing and mouse taps. Tap accuracy and latency still need hardware testing. Use a non-sensitive test screen.
+No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required by this design. It does not provide a private locked-phone session.
+
+Testing on one Windows 11 PC with UxPlay 1.74 confirmed mirroring, Bluetooth pairing, accurate portrait taps with **Full frame** and basic keyboard input. Landscape accuracy, other keyboard layouts and latency remain unverified. Use a non-sensitive test screen.
 
 ## Try it on Windows
 
@@ -26,7 +28,8 @@ No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phon
 
 ## Hardware checks
 
-- If the PC is missing from iPhone Bluetooth settings, keep one instance of Nearside open. Try **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**. Report the HID and Battery statuses from Nearside. **Started** means Windows accepted the broadcast. **Partial** means Windows omitted some data. Neither confirms the iPhone received it. **No subscribers** means there are no active input subscriptions.
+- If the PC is missing from iPhone Bluetooth settings, check that the desktop's external Wi-Fi/Bluetooth antenna is attached, even on Ethernet. Connecting the antenna resolved discovery on the test PC. Keep one instance of Nearside open and check **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.
+- **Started** means Windows accepted the broadcast. **Partial** means Windows omitted some data. Neither confirms the iPhone received it. If the iPhone says **Connected** but Nearside still shows **No subscribers**, check for a second entry with the PC's name in **Settings → Bluetooth**. Both entries may need pairing. Only accept requests you can verify on your own devices.
 - Nearside publishes the [Bluetooth HID profile’s Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hogp_v1-2_1777405843/HOGP_v1.2/out/en/index-en.html) where supported. Its fixed 100% represents the externally powered virtual accessory. Nearside reads neither device’s battery. If Windows blocks the Battery Service, Nearside still attempts HID alone.
 - **Full frame** maps the entire UxPlay video window. Nearside's own margins always ignore clicks. If UxPlay itself adds black bars, press **Esc** and choose the phone's portrait ratio to exclude those bars. Use **11 × 16** for a wider display, **9 × 19.5** for a tall display or **9 × 16** for a classic widescreen display. The presets assume a centered, uncropped picture.
 - Test center and corner targets again after resizing Nearside. After rotating the phone, disarm and choose **Top left** or **Top right** according to the physical top edge.

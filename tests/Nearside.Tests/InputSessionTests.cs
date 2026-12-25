@@ -41,6 +41,33 @@ public class InputSessionTests
     }
 
     [Fact]
+    public async Task FocusLossReleasesHeldKeyAndDiscardsQueuedTyping()
+    {
+        var wait = new TaskCompletionSource();
+        var sent = new List<byte[]>();
+        bool focused = true;
+        var session = new InputSession(() => focused, _ => true, (_, bytes) =>
+        {
+            sent.Add(bytes);
+            return wait.Task;
+        });
+
+        var key = HidAction.Key('A', true)!;
+        var first = session.SendAsync(key);
+        await session.SendAsync(HidAction.Key('B', false)!);
+        focused = false;
+        wait.SetResult();
+        await first;
+
+        focused = true;
+        await session.SendAsync(HidAction.Key('C', false)!);
+        Assert.False(session.Enabled);
+        Assert.Collection(sent,
+            press => Assert.Equal(key.Press, press),
+            release => Assert.Equal(new byte[8], release));
+    }
+
+    [Fact]
     public async Task SerializesStrokesAndDropsBusyMoves()
     {
         var wait = new TaskCompletionSource();
