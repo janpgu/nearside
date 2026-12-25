@@ -26,6 +26,8 @@ No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phon
 
 ## Hardware checks
 
+- If the PC is missing from iPhone Bluetooth settings, keep one instance of Nearside open. Try **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**. Report the HID and Battery statuses from Nearside. **Started** means Windows accepted the broadcast. **Partial** means Windows omitted some data. Neither confirms the iPhone received it. **No subscribers** means there are no active input subscriptions.
+- Nearside publishes the [Bluetooth HID profile’s Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hogp_v1-2_1777405843/HOGP_v1.2/out/en/index-en.html) where supported. Its fixed 100% represents the externally powered virtual accessory. Nearside reads neither device’s battery. If Windows blocks the Battery Service, Nearside still attempts HID alone.
 - Try center and corner targets, then resize Nearside. Click black margins and confirm nothing happens. After rotating the phone, disarm and choose **Top left** or **Top right** according to the physical top edge. Mapping assumes a centered, uncropped picture. Orientation and ratio are manual.
 - If Zoom taps fail, try **Pointer** with [AssistiveTouch](https://support.apple.com/en-us/111775) enabled. Move within the picture and click where the **iPhone pointer** lands. Relative movement and acceleration can separate the two cursors.
 - Test Esc, Alt+Tab, Bluetooth loss, a second subscriber and closing UxPlay. Confirm that typing stays local and control requires re-enabling. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.

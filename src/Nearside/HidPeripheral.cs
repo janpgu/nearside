@@ -17,6 +17,8 @@ internal sealed class HidPeripheral : IDisposable
     private readonly Stopwatch advertisingTime = new();
     private volatile BluetoothError advertisingError;
     private GattServiceProvider? provider;
+    private GattServiceProvider? battery;
+    private string? batteryError;
     private BluetoothLEDevice? phone;
     private int revision;
     private volatile byte protocolMode = 1;
@@ -62,13 +64,51 @@ internal sealed class HidPeripheral : IDisposable
             reports.Add(id, report);
         }
 
-        provider.AdvertisementStatusChanged += OnAdvertisementStatusChanged;
-        provider.StartAdvertising(new GattServiceProviderAdvertisingParameters
+        var parameters = new GattServiceProviderAdvertisingParameters
         {
             IsConnectable = true,
             IsDiscoverable = true
-        });
+        };
+        provider.AdvertisementStatusChanged += OnAdvertisementStatusChanged;
+        provider.StartAdvertising(parameters);
         advertisingTime.Start();
+        await StartBatteryAsync(parameters);
+    }
+
+    private async Task StartBatteryAsync(GattServiceProviderAdvertisingParameters parameters)
+    {
+        // HOGP includes a primary Battery Service. The virtual keyboard is always powered.
+        // Windows owns the Device Information Service and can also block other services.
+        try
+        {
+            var service = await GattServiceProvider.CreateAsync(Uuid(0x180F));
+            if (service.Error != BluetoothError.Success)
+            {
+                batteryError = service.Error.ToString();
+                return;
+            }
+
+            var level = await service.ServiceProvider.Service.CreateCharacteristicAsync(Uuid(0x2A19),
+                new GattLocalCharacteristicParameters
+                {
+                    CharacteristicProperties = Read,
+                    ReadProtectionLevel = EncryptionRequired,
+                    StaticValue = new byte[] { 100 }.AsBuffer()
+                });
+            if (level.Error != BluetoothError.Success)
+            {
+                batteryError = level.Error.ToString();
+                return;
+            }
+
+            service.ServiceProvider.StartAdvertising(parameters);
+            battery = service.ServiceProvider;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            // Keep the HID service available when the adapter cannot publish both.
+            batteryError = $"0x{ex.HResult:X8}";
+        }
     }
 
     private static Guid Uuid(ushort id) => BluetoothUuidHelper.FromShortId(id);
@@ -176,12 +216,26 @@ internal sealed class HidPeripheral : IDisposable
     private IEnumerable<string> Subscribers() => reports.Values.SelectMany(report => report.SubscribedClients)
         .Select(client => client.Session.DeviceId.Id);
 
+    private string DiscoveryStatus()
+    {
+        var hidStatus = startup.State == AdvertisingState.Partial ? "partial" : "started";
+        var batteryStatus = battery?.AdvertisementStatus switch
+        {
+            GattServiceProviderAdvertisementStatus.Started => "started",
+            GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData => "partial",
+            null => batteryError ?? "unavailable",
+            var status => status.ToString()
+        };
+        return $"{Environment.MachineName}  ·  HID {hidStatus}  ·  Battery {batteryStatus}  ·  No subscribers";
+    }
+
     public async Task<string> RefreshAsync()
     {
         if (requestFailed)
             throw new InvalidOperationException("Bluetooth request failed. Restart Bluetooth sharing.");
         var status = provider!.AdvertisementStatus;
-        switch (startup.Observe(IsAdvertising(status), advertisingTime.Elapsed))
+        switch (startup.Observe(IsAdvertising(status), advertisingTime.Elapsed,
+            partial: status == GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData))
         {
             case AdvertisingState.Starting:
                 return "Starting Bluetooth advertising…";
@@ -198,9 +252,9 @@ internal sealed class HidPeripheral : IDisposable
             {
                 suspended = false;
                 protocolMode = 1;
+                return DiscoveryStatus();
             }
-            return ids.Length == 0 ? $"Pair with {Environment.MachineName} in iPhone Bluetooth settings."
-                : "Multiple Bluetooth clients. Disconnect all but the mirrored phone.";
+            return "Multiple Bluetooth clients. Disconnect all but the mirrored phone.";
         }
 
         var device = await BluetoothLEDevice.FromIdAsync(ids[0]);
@@ -274,10 +328,19 @@ internal sealed class HidPeripheral : IDisposable
         ForgetTarget();
         var service = provider;
         provider = null;
+        var batteryService = battery;
+        battery = null;
         if (service == null)
             return;
-        service.AdvertisementStatusChanged -= OnAdvertisementStatusChanged;
-        if (advertisingTime.IsRunning)
-            service.StopAdvertising();
+        try
+        {
+            service.AdvertisementStatusChanged -= OnAdvertisementStatusChanged;
+            if (advertisingTime.IsRunning)
+                service.StopAdvertising();
+        }
+        finally
+        {
+            batteryService?.StopAdvertising();
+        }
     }
 }
