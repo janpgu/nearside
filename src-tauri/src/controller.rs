@@ -32,6 +32,7 @@ use windows::Win32::{
 pub enum Request {
     Layout {
         area: Rect,
+        viewport: Rect,
     },
     Attach {
         area: Rect,
@@ -40,7 +41,6 @@ pub enum Request {
     StartReceiver,
     Picture {
         stream: u64,
-        area: Rect,
         width: i32,
         height: i32,
     },
@@ -70,6 +70,7 @@ pub struct Status {
     remembered: bool,
     active_settings: Option<Settings>,
     attached: bool,
+    layout_pending: bool,
     bluetooth: bool,
     connection: String,
     available: [bool; 4],
@@ -155,6 +156,7 @@ impl Controller {
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
         match request {
             Request::Pause => self.pause(),
+            Request::Layout { .. } if cfg!(feature = "bundled-receiver") => self.pause(),
             Request::Input { .. } | Request::Enable { .. } => {}
             _ => self.revoke(),
         }
@@ -352,13 +354,17 @@ impl Worker {
             self.status.error = None;
         }
         match request {
-            Request::Layout { area } => {
+            Request::Layout { area, viewport } => {
                 self.restore.changed(Instant::now());
-                if let Some(m) = &mut self.mirror
-                    && let Err(e) = m.layout(area)
-                {
-                    self.mirror = None;
-                    return Err(e);
+                if let Some(m) = &mut self.mirror {
+                    if let Err(e) = m.layout(area, viewport) {
+                        self.mirror = None;
+                        return Err(e);
+                    }
+                    // dispatch paused the gesture before the mapping changed.
+                    if let Some(session) = &mut self.session {
+                        session.remap(m.preview);
+                    }
                 }
             }
             Request::StartReceiver => {
@@ -375,7 +381,6 @@ impl Worker {
             }
             Request::Picture {
                 stream,
-                area,
                 width,
                 height,
             } => {
@@ -391,7 +396,7 @@ impl Worker {
                 self.stop(gate);
                 self.restore.changed(Instant::now());
                 self.mirror = None;
-                self.mirror = Some(Mirror::video(window, video, area, width, height)?);
+                self.mirror = Some(Mirror::video(window, video, width, height)?);
                 self.status.ticket += 1;
             }
             Request::StopReceiver => self.disconnect(gate),
@@ -511,6 +516,8 @@ impl Worker {
                 last = Instant::now();
             }
             self.status.attached = self.mirror.is_some();
+            self.status.layout_pending =
+                self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
             self.status.remembered = self.approval.is_some();
             self.status.active_settings = self.session.as_ref().map(|s| s.settings);
             *shared.video.lock().unwrap() = self

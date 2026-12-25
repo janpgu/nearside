@@ -51,6 +51,7 @@ beforeEach(() => {
     activeSettings: null,
     receiverPin: null,
     attached: false,
+    layoutPending: false,
     bluetooth: false,
     connection: "",
     available: [false, false, false, false],
@@ -336,6 +337,7 @@ it("shows the first decoded picture without attaching or sending input", async (
     optimizeForLatency: true,
   });
   expect(drawImage).toHaveBeenCalledOnce();
+  expect(stage().querySelector("canvas")?.hidden).toBe(true);
   expect(closeFrame).toHaveBeenCalledOnce();
   expect(calls).toHaveBeenCalledWith("request", {
     request: {
@@ -343,7 +345,6 @@ it("shows the first decoded picture without attaching or sending input", async (
       stream: 11,
       width: 1100,
       height: 1600,
-      area: expect.anything(),
     },
   });
   expect(button("Attach UxPlay")).toBeUndefined();
@@ -363,6 +364,48 @@ it("shows the first decoded picture without attaching or sending input", async (
   await tick();
   expect(button("Allow & remember")).toBeUndefined();
   expect(document.activeElement).toBe(stage());
+  const live = stage().querySelector("canvas");
+  expect(live?.hidden).toBe(false);
+  stage().getBoundingClientRect = () => new DOMRect(0, 58, 580, 600);
+  stage().parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 0, 580, 796);
+  status.layoutPending = true;
+  calls.mockClear();
+  await tick();
+  expect(stage().querySelector("canvas")).toBe(live);
+  expect(stage().querySelector("output")).toBeNull();
+  expect(document.body.textContent).toContain("Input paused");
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "layout",
+      area: { x: 0, y: 87, width: 870, height: 900 },
+      viewport: { x: 0, y: 0, width: 870, height: 1194 },
+    },
+  });
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "input" }),
+  });
+  stage().getBoundingClientRect = () => new DOMRect(0, 58, 500, 500);
+  stage().parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 0, 500, 696);
+  await tick();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "layout",
+      area: { x: 0, y: 87, width: 750, height: 750 },
+      viewport: { x: 0, y: 0, width: 750, height: 1044 },
+    },
+  });
+  status.layoutPending = false;
+  await tick();
+  expect(document.body.textContent).toContain("Input active");
+  expect(stage().querySelector("canvas")).toBe(live);
+  expect(closeDecoder).not.toHaveBeenCalled();
+  press("a", "KeyA");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: expect.objectContaining({ type: "input", token: 9 }),
+  });
   button("Disconnect").click();
   expect(closeDecoder).toHaveBeenCalledOnce();
   expect(calls).toHaveBeenLastCalledWith("request", {
@@ -386,4 +429,36 @@ it("stops a bundled session if video decoding is unavailable", async () => {
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "disable" },
   });
+});
+
+it("coalesces resize events and measures the final bounds without restarting input", async () => {
+  status.bundled = true;
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true];
+  await render();
+  calls.mockClear();
+  const el = stage();
+  for (const width of [650, 625, 501]) {
+    el.getBoundingClientRect = () => new DOMRect(0, 58, width, 600);
+    el.parentElement!.getBoundingClientRect = () =>
+      new DOMRect(0, 0, width, 796);
+    window.dispatchEvent(new Event("resize"));
+  }
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(80);
+  });
+  expect(calls.mock.calls).toEqual([
+    [
+      "request",
+      {
+        request: {
+          type: "layout",
+          area: { x: 0, y: 87, width: 752, height: 900 },
+          viewport: { x: 0, y: 0, width: 752, height: 1194 },
+        },
+      },
+    ],
+  ]);
+  expect(button("Allow & remember").getAttribute("aria-checked")).toBe("false");
 });

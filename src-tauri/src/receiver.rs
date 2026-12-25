@@ -210,7 +210,6 @@ impl Mirror {
     pub fn video(
         destination: HWND,
         video: std::sync::Arc<nearside::video::Video>,
-        area: Rect,
         width: i32,
         height: i32,
     ) -> Result<Self, String> {
@@ -218,7 +217,9 @@ impl Mirror {
         {
             return Err("Invalid video stream.".into());
         }
-        let mut mirror = Self {
+        // The first frame replaces setup with the live toolbar, changing
+        // the stage bounds. Wait for that layout before accepting input.
+        Ok(Self {
             source: Source::Video(video),
             destination,
             source_size: RECT {
@@ -228,9 +229,7 @@ impl Mirror {
             },
             destination_size: RECT::default(),
             preview: Rect::default(),
-        };
-        mirror.layout(area)?;
-        Ok(mirror)
+        })
     }
 
     pub fn attach(destination: HWND, area: Rect) -> Result<Self, String> {
@@ -264,11 +263,24 @@ impl Mirror {
             destination_size,
             preview: Rect::default(),
         };
-        mirror.layout(area)?;
+        mirror.layout_thumbnail(area)?;
         Ok(mirror)
     }
 
-    pub fn layout(&mut self, area: Rect) -> Result<(), String> {
+    pub fn layout(&mut self, area: Rect, viewport: Rect) -> Result<(), String> {
+        if let Source::External { .. } = self.source {
+            return self.layout_thumbnail(area);
+        }
+        self.destination_size = client(self.destination).unwrap_or_default();
+        let size = self.destination_size;
+        self.preview = area
+            .in_viewport(viewport, size.right, size.bottom)
+            .map(|r| r.fit(self.source_size.right, self.source_size.bottom))
+            .unwrap_or_default();
+        Ok(())
+    }
+
+    fn layout_thumbnail(&mut self, area: Rect) -> Result<(), String> {
         self.destination_size = client(self.destination).ok_or("Restore Nearside.")?;
         if !area.valid_in(self.destination_size.right, self.destination_size.bottom) {
             return Err("Preview size changed. Restore Nearside and reconnect.".into());
@@ -307,11 +319,17 @@ impl Mirror {
         }
     }
 
+    pub fn layout_ready(&self) -> bool {
+        self.preview.width >= 2
+            && self.preview.height >= 2
+            && client(self.destination) == Some(self.destination_size)
+    }
+
     pub fn focused(&self) -> bool {
         unsafe {
             GetForegroundWindow() == self.destination
                 && !IsIconic(self.destination).as_bool()
-                && client(self.destination) == Some(self.destination_size)
+                && self.layout_ready()
                 && self.current()
         }
     }

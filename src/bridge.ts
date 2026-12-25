@@ -7,6 +7,7 @@ export interface Status {
   activeSettings: Settings | null;
   receiverPin: string | null;
   attached: boolean;
+  layoutPending: boolean;
   bluetooth: boolean;
   connection: string;
   available: [
@@ -46,11 +47,11 @@ export type Request =
   | {
       type: "picture";
       stream: number;
-      area: Area;
       width: number;
       height: number;
     }
-  | { type: "layout" | "attach"; area: Area }
+  | { type: "layout"; area: Area; viewport: Area }
+  | { type: "attach"; area: Area }
   | { type: "detach" | "pause" | "disable" | "stopReceiver" | "forget" }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }

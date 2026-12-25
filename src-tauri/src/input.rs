@@ -68,6 +68,10 @@ impl Session {
         }
     }
 
+    pub fn remap(&mut self, preview: Rect) {
+        self.picture = preview.picture(self.settings.ratio, self.settings.orientation);
+    }
+
     pub fn pause(&mut self, out: &impl Output) -> Result<(), SendError> {
         self.last = None;
         self.lift(out)
@@ -262,6 +266,37 @@ mod tests {
                 reports::touch((1000, 2000), false),
                 reports::touch((7000, 6000), true),
                 reports::touch((7000, 6000), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn resize_lifts_a_drag_and_remaps_the_next_tap_without_rearming() {
+        let mut s = session();
+        let out = Sink::default();
+        let tap = |x, y| Input::Down {
+            point: Point { x, y },
+        };
+        s.handle(tap(50, 100), &out).unwrap();
+        s.pause(&out).unwrap();
+        s.remap(Rect::default());
+        s.handle(tap(50, 100), &out).unwrap();
+        s.remap(Rect {
+            x: 100,
+            y: 60,
+            width: 201,
+            height: 401,
+        });
+        s.handle(tap(50, 100), &out).unwrap();
+        s.handle(tap(250, 160), &out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                reports::touch((5000, 5000), true),
+                reports::touch((5000, 5000), false),
+                reports::touch((7500, 2500), true),
+                reports::touch((7500, 2500), false),
             ]
         );
     }

@@ -42,6 +42,26 @@ impl Rect {
             && self.y <= height - self.height
     }
 
+    // WebView layout and WM_SIZE arrive independently. Check the entire
+    // viewport so a stale, smaller preview cannot pass during enlargement.
+    pub fn in_viewport(self, viewport: Rect, width: i32, height: i32) -> Option<Self> {
+        if viewport.x != 0
+            || viewport.y != 0
+            || viewport.width.abs_diff(width) > 1
+            || viewport.height.abs_diff(height) > 1
+            || !self.valid_in(viewport.width, viewport.height)
+        {
+            return None;
+        }
+        // Fractional display scaling can round a CSS edge one pixel outwards.
+        let clipped = Self {
+            width: self.width.min(width - self.x),
+            height: self.height.min(height - self.y),
+            ..self
+        };
+        clipped.valid_in(width, height).then_some(clipped)
+    }
+
     pub fn fit(self, width: i32, height: i32) -> Self {
         if width < 1 || height < 1 || self.width < 1 || self.height < 1 {
             return Self::default();
@@ -142,6 +162,43 @@ mod tests {
         ] {
             assert_eq!(AREA.map(p, rotation), Some(expected));
         }
+    }
+
+    #[test]
+    fn resize_rejects_stale_measurements_in_both_directions_then_recovers() {
+        let stage = Rect {
+            y: 58,
+            height: 604,
+            ..AREA
+        };
+        assert_eq!(stage.in_viewport(AREA, 800, 800), Some(stage));
+        assert_eq!(stage.in_viewport(AREA, 900, 800), None);
+        assert_eq!(stage.in_viewport(AREA, 700, 800), None);
+        assert_eq!(stage.in_viewport(AREA, 800, 760), None);
+        assert_eq!(stage.in_viewport(AREA, 0, 0), None);
+        let smaller = Rect {
+            width: 700,
+            ..stage
+        };
+        assert_eq!(
+            smaller.in_viewport(Rect { width: 700, ..AREA }, 700, 800),
+            Some(smaller)
+        );
+    }
+
+    #[test]
+    fn only_a_rounding_pixel_can_be_clipped_at_the_client_edge() {
+        assert_eq!(
+            AREA.in_viewport(AREA, 799, 799),
+            Some(Rect {
+                width: 799,
+                height: 799,
+                ..AREA
+            })
+        );
+        assert_eq!(AREA.in_viewport(AREA, 798, 800), None);
+        assert_eq!(Rect { x: 1, ..AREA }.in_viewport(AREA, 800, 800), None);
+        assert_eq!(Rect::default().in_viewport(AREA, 800, 800), None);
     }
 
     #[test]

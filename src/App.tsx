@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type KeyboardEvent,
@@ -44,6 +45,7 @@ const empty: Status = {
   activeSettings: null,
   receiverPin: null,
   attached: false,
+  layoutPending: false,
   bluetooth: false,
   connection: "",
   available: [false, false, false, false],
@@ -69,10 +71,11 @@ export function App() {
   const lastScroll = useRef(-Infinity);
   const simple = status.bundled && !status.attached;
   const armed = status.token !== null;
-  const paused = armed && !focused;
+  const paused = armed && (!focused || status.layoutPending);
   const [mouse, touch, consumer, keyboard] = status.available;
   const ready = settings.pointer ? mouse : touch;
-  const canEnable = ready && status.attached && !pending;
+  const canEnable =
+    ready && status.attached && !status.layoutPending && !pending;
 
   function send(command: Request) {
     if (
@@ -89,7 +92,7 @@ export function App() {
     });
   }
   function input(input: Input) {
-    if (status.token === null) return;
+    if (status.token === null || status.layoutPending) return;
     // Activation can deliver pointerdown before React renders the focus event.
     // Windows checks the actual foreground window on every request.
     if (!focused && input.type !== "down" && input.type !== "up") return;
@@ -120,14 +123,42 @@ export function App() {
     };
   }, [status.bluetooth]);
 
+  const measure = useEffectEvent(() => {
+    const el = stage.current;
+    if (el?.parentElement && document.visibilityState === "visible")
+      send({
+        type: "layout",
+        area: area(el),
+        viewport: area(el.parentElement),
+      });
+  });
+
+  // Re-measure after the live controls mount and retry on subsequent status
+  // polls if Windows was still resizing when it received the last bounds.
   useEffect(() => {
-    const el = stage.current!;
-    const update = () => {
-      if (document.visibilityState === "visible")
-        send({ type: "layout", area: area(el) });
+    if (status.layoutPending) measure();
+  }, [status]);
+
+  useEffect(() => {
+    if (!status.attached) return;
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 60);
     };
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
+    const observer = new ResizeObserver(schedule);
+    observer.observe(stage.current!);
+    window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [status.attached]);
+
+  useEffect(() => {
     const disable = () => send({ type: "disable" });
     const pause = () => {
       setFocused(false);
@@ -137,13 +168,10 @@ export function App() {
     window.addEventListener("blur", pause);
     window.addEventListener("focus", resume);
     window.addEventListener("pagehide", disable);
-    window.addEventListener("resize", update);
     return () => {
-      observer.disconnect();
       window.removeEventListener("blur", pause);
       window.removeEventListener("focus", resume);
       window.removeEventListener("pagehide", disable);
-      window.removeEventListener("resize", update);
     };
   }, []);
 
@@ -160,7 +188,6 @@ export function App() {
           stream,
           width,
           height,
-          area: area(stage.current!),
         }).catch(() => fail("Cannot display video. Please reconnect."));
       },
       fail,
@@ -233,23 +260,25 @@ export function App() {
         : { type: "attach", area: area(stage.current!) },
     );
   }
-  const guidance = paused
-    ? "Click the mirror to resume and tap."
-    : armed
-      ? (settings.pointer
-          ? "Click at the iPhone pointer."
-          : "Click, hold or drag in the mirror.") + " Esc stops input."
-      : !status.attached
-        ? "Attach a live video window to begin."
-        : !status.bluetooth
-          ? "Start Bluetooth to pair your iPhone."
-          : !ready
-            ? "Waiting for " +
-              (settings.pointer ? "pointer" : "touch") +
-              " control."
-            : status.bundled
-              ? "Allow future control of this phone?"
-              : "Confirm this is the mirrored phone before enabling input.";
+  const guidance = status.layoutPending
+    ? "Adjusting input to the window size…"
+    : paused
+      ? "Click the mirror to resume and tap."
+      : armed
+        ? (settings.pointer
+            ? "Click at the iPhone pointer."
+            : "Click, hold or drag in the mirror.") + " Esc stops input."
+        : !status.attached
+          ? "Attach a live video window to begin."
+          : !status.bluetooth
+            ? "Start Bluetooth to pair your iPhone."
+            : !ready
+              ? "Waiting for " +
+                (settings.pointer ? "pointer" : "touch") +
+                " control."
+              : status.bundled
+                ? "Allow future control of this phone?"
+                : "Confirm this is the mirrored phone before enabling input.";
   const problem = error || status.error;
 
   return (
@@ -298,7 +327,7 @@ export function App() {
         )}
       </header>
       <div
-        className={"stage" + (armed && focused ? " armed" : "")}
+        className={"stage" + (armed && !paused ? " armed" : "")}
         ref={stage}
         role="application"
         aria-label="iPhone mirror"
@@ -326,6 +355,7 @@ export function App() {
       >
         {status.stream !== null && (
           <canvas
+            hidden={!status.attached}
             key={status.stream}
             ref={canvas}
             aria-label="Live iPhone display"

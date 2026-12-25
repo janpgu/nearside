@@ -66,6 +66,9 @@ fn main() {
                 match event {
                     WindowEvent::CloseRequested { .. } => controller.shutdown(),
                     WindowEvent::Focused(false) => controller.pause(),
+                    WindowEvent::Resized(_) if cfg!(feature = "bundled-receiver") => {
+                        controller.pause()
+                    }
                     WindowEvent::Resized(_) => controller.revoke(),
                     _ => {}
                 }
