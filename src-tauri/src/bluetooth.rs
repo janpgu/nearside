@@ -1,4 +1,7 @@
-use nearside::{descriptor, reports::Report};
+use nearside::{
+    descriptor,
+    reports::{Report, Subscriptions},
+};
 use std::{
     sync::{
         Arc,
@@ -200,7 +203,7 @@ pub struct Discovery {
     pub ambiguous: bool,
     pub message: String,
     pub revision: Option<u64>,
-    pub available: [bool; 4],
+    pub available: Subscriptions,
 }
 
 impl Peripheral {
@@ -380,6 +383,7 @@ impl Peripheral {
         revision: u64,
         report: Report,
         data: &[u8],
+        precise: bool,
         permitted: impl FnOnce() -> bool,
     ) -> Result<bool> {
         let changed = || fail("Bluetooth subscription changed. Check the pairing.");
@@ -393,13 +397,24 @@ impl Peripheral {
         }
         let index = report as usize - 1;
         let mut target = None;
+        let mut active = [false; Report::ALL.len()];
         for (i, id, client) in self.clients()? {
             if id != phone.id {
                 return Err(changed());
             }
-            if i == index && client.Session()?.SessionStatus()? == GattSessionStatus::Active {
-                target = Some(client);
+            if (i == index || precise)
+                && client.Session()?.SessionStatus()? == GattSessionStatus::Active
+            {
+                active[i] = true;
+                if i == index {
+                    target = Some(client);
+                }
             }
+        }
+        // Never press at a stale position if the position report disappeared.
+        if precise && !(active[Report::Absolute as usize - 1] && active[Report::Mouse as usize - 1])
+        {
+            return Err(changed());
         }
         let target = target.ok_or_else(changed)?;
         let value = buffer(data)?;

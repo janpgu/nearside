@@ -21,6 +21,7 @@ export interface Status {
     touch: boolean,
     consumer: boolean,
     keyboard: boolean,
+    absolute: boolean,
   ];
   ticket: number;
   token: number | null;
@@ -30,7 +31,7 @@ export interface Status {
 export interface Settings {
   orientation: "portrait" | "topLeft" | "topRight" | "upsideDown";
   ratio: "full" | "tall" | "wide" | "classic";
-  pointer: boolean;
+  mode: "touch" | "pointer" | "precise";
 }
 
 interface Point {

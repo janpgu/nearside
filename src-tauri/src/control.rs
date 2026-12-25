@@ -160,7 +160,7 @@ mod tests {
                 height,
                 revision: index as u64 + 1,
             };
-            assert!(session.change_view(Some(approval.settings(display.view)), [true; 4]));
+            assert!(session.change_view(Some(approval.settings(display.view)), [true; 5]));
             assert_eq!(session.handle(tap(0, 0), &out), Err(SendError::Interrupted));
             let area = Rect {
                 x: 10,
@@ -213,8 +213,8 @@ mod tests {
     fn a_changed_target_or_missing_report_cannot_resume_input() {
         let settings = Settings::for_view(false);
         let mut session = Session::new(Gate::default().stamp(), settings, Rect::default());
-        assert!(!session.change_view(None, [true; 4]));
-        assert!(!session.change_view(Some(settings), [true, false, true, true]));
+        assert!(!session.change_view(None, [true; 5]));
+        assert!(!session.change_view(Some(settings), [true, false, true, true, true]));
         assert_eq!(
             session.handle(Input::Home { twice: false }, &Touches::default()),
             Err(SendError::Interrupted)

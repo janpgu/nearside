@@ -58,7 +58,7 @@ beforeEach(() => {
     bluetooth: false,
     connection: "",
     touchSent: false,
-    available: [false, false, false, false],
+    available: [false, false, false, false, false],
     token: null,
     ticket: 1,
     error: null,
@@ -92,7 +92,7 @@ it("requires a mirror and a matching report before offering control", async () =
     request: {
       type: "enable",
       ticket: 1,
-      settings: { ratio: "full", orientation: "portrait", pointer: false },
+      settings: { ratio: "full", orientation: "portrait", mode: "touch" },
     },
   });
 });
@@ -100,7 +100,7 @@ it("requires a mirror and a matching report before offering control", async () =
 it("keeps local shortcuts local and stops on Esc", async () => {
   status.attached = true;
   status.bluetooth = true;
-  status.available = [true, true, true, true];
+  status.available = [true, true, true, true, false];
   await render();
   press("a", "KeyA");
   expect(calls).not.toHaveBeenCalledWith("request", expect.anything());
@@ -135,7 +135,7 @@ it("keeps local shortcuts local and stops on Esc", async () => {
 it("pauses on blur and sends the activating click before the next status poll", async () => {
   status.attached = true;
   status.bluetooth = true;
-  status.available = [true, true, true, true];
+  status.available = [true, true, true, true, false];
   status.token = 4;
   await render();
   act(() => {
@@ -194,19 +194,19 @@ it("shows which input method the current display actually uses", async () => {
   status.bundled = true;
   status.attached = true;
   status.bluetooth = true;
-  status.available = [true, true, true, true];
+  status.available = [true, true, true, true, false];
   status.token = 4;
   status.activeSettings = {
     ratio: "full",
     orientation: "portrait",
-    pointer: false,
+    mode: "touch",
   };
   await render();
   expect(document.querySelector(".keys")?.textContent).toBe("Zoom tap");
   status.activeSettings = {
     ratio: "full",
     orientation: "topRight",
-    pointer: true,
+    mode: "pointer",
   };
   status.ticket++;
   await tick();
@@ -381,7 +381,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   status.attached = true;
   status.display = { width: 1100, height: 1600, key: "phone", revision: 12 };
   status.receiverPin = null;
-  status.available = [true, true, true, true];
+  status.available = [true, true, true, true, false];
   await tick();
   press("a", "KeyA");
   expect(calls).not.toHaveBeenCalledWith("request", {
@@ -416,7 +416,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   status.activeSettings = {
     orientation: "topRight",
     ratio: "full",
-    pointer: false,
+    mode: "touch",
   };
   status.savedSettings = status.activeSettings;
   calls.mockClear();
@@ -480,7 +480,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   status.savedSettings = {
     orientation: "portrait",
     ratio: "full",
-    pointer: false,
+    mode: "touch",
   };
   await tick();
   expect(button("Allow & remember")).toBeUndefined();
@@ -521,7 +521,7 @@ it("coalesces resize events and measures the final bounds without restarting inp
   status.bundled = true;
   status.attached = true;
   status.bluetooth = true;
-  status.available = [true, true, true, true];
+  status.available = [true, true, true, true, false];
   await render();
   calls.mockClear();
   const el = stage();
@@ -547,4 +547,74 @@ it("coalesces resize events and measures the final bounds without restarting inp
     ],
   ]);
   expect(button("Allow & remember").getAttribute("aria-checked")).toBe("false");
+});
+
+it("requires both mouse reports and aims in screen coordinates on a wide display", async () => {
+  status.bundled = status.bluetooth = status.attached = true;
+  status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
+  status.available = [true, true, true, true, false];
+  await render();
+  const mode = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Input mode"]',
+  )!;
+  act(() => {
+    mode.value = "precise";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(button("Allow & remember").disabled).toBe(true);
+  expect(document.body.textContent).toContain("Re-pair Bluetooth");
+  status.available[4] = true;
+  await tick();
+  const settings = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  } as const;
+  button("Allow & remember").click();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "enable", ticket: 1, settings },
+  });
+  status.activeSettings = settings;
+  status.token = 4;
+  await tick();
+  expect(document.querySelector(".keys")?.textContent).toBe("Precise");
+  press("r", "KeyR", true);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "reverse", ticket: 1 },
+  });
+
+  calls.mockClear();
+  function hover(x: number) {
+    stage().dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: x,
+        clientY: 10,
+        isPrimary: true,
+        bubbles: true,
+      }),
+    );
+  }
+  hover(20);
+  hover(22);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(35);
+  });
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "input",
+      token: 4,
+      revision: 8,
+      input: { type: "move", point: { x: 33, y: 15 } },
+    },
+  });
+  hover(23);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(35);
+  });
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "pause" },
+  });
 });

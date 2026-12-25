@@ -1,4 +1,7 @@
-use crate::{geometry::Orientation, input::Settings};
+use crate::{
+    geometry::Orientation,
+    input::{Mode, Settings},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -82,7 +85,11 @@ impl Approval {
 
     pub fn settings(&self, view: View) -> Settings {
         self.views.get(&view).copied().unwrap_or_else(|| Settings {
-            pointer: self.pointer,
+            mode: if self.pointer {
+                Mode::Pointer
+            } else {
+                Mode::Touch
+            },
             ..view.defaults()
         })
     }
@@ -98,9 +105,29 @@ impl Approval {
             .cloned()
             .unwrap_or_else(|| Self {
                 target,
-                pointer: settings.pointer,
+                pointer: settings.mode == Mode::Pointer,
                 views: BTreeMap::new(),
             });
+        // One opt-in covers both rotations of the Duo inner panel. Keep
+        // independent axis corrections and leave the outer panel untouched.
+        if settings.mode == Mode::Precise {
+            let other = match view {
+                View::InnerPortrait => Some(View::InnerLandscape),
+                View::InnerLandscape => Some(View::InnerPortrait),
+                _ => None,
+            };
+            if let Some(other) = other
+                && next.settings(other).mode != Mode::Precise
+            {
+                next.views.insert(
+                    other,
+                    Settings {
+                        mode: Mode::Precise,
+                        ..Settings::for_view(false)
+                    },
+                );
+            }
+        }
         next.views.insert(view, settings);
         next
     }
@@ -197,7 +224,7 @@ mod tests {
             saved.settings(View::Portrait)
         );
         let inner = Settings {
-            pointer: true,
+            mode: Mode::Pointer,
             ..Settings::for_view(false)
         };
         let next = Approval::updated(Some(&next), [1; 32], View::InnerPortrait, inner);
@@ -215,6 +242,37 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_to_precise_keeps_legacy_outer_settings_and_independent_inner_rotations() {
+        let old = serde_json::json!({
+            "target":vec![1u8;32], "pointer":false,
+            "views":{
+                "portrait":{"orientation":"portrait","ratio":"tall","pointer":false},
+                "innerLandscape":{"orientation":"topRight","ratio":"full","pointer":true}
+            }
+        });
+        let saved = Approval::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(saved.settings(View::InnerLandscape).mode, Mode::Pointer);
+        let mut precise = Settings {
+            mode: Mode::Precise,
+            ..Settings::for_view(false)
+        };
+        let next = Approval::updated(Some(&saved), [1; 32], View::InnerLandscape, precise);
+        assert_eq!(next.settings(View::InnerPortrait), precise);
+        precise.reverse();
+        let next = Approval::updated(Some(&next), [1; 32], View::InnerPortrait, precise);
+        let next = Approval::decode(&serde_json::to_vec(&next).unwrap()).unwrap();
+        assert_eq!(next.settings(View::InnerPortrait), precise);
+        assert_eq!(
+            next.settings(View::InnerLandscape).orientation,
+            Orientation::Portrait
+        );
+        assert_eq!(next.settings(View::InnerLandscape).mode, Mode::Precise);
+        assert_eq!(next.settings(View::Portrait).mode, Mode::Touch);
+        assert_eq!(next.settings(View::Portrait).ratio, Ratio::Tall);
+        assert_eq!(next.settings(View::Landscape), Settings::for_view(true));
+    }
+
+    #[test]
     fn approval_requires_both_identities_and_never_stores_the_device_name() {
         let approval = Approval::updated(
             None,
@@ -223,7 +281,7 @@ mod tests {
             Settings {
                 orientation: Orientation::Portrait,
                 ratio: Ratio::Full,
-                pointer: false,
+                mode: Mode::Touch,
             },
         );
         let json = serde_json::to_string(&approval).unwrap();

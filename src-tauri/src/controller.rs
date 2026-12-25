@@ -5,8 +5,8 @@ use crate::{
 use nearside::{
     approval::{self, Approval, Restore, View},
     control::{Display, Request},
-    input::{Output, SendError, Session, Settings},
-    reports::Report,
+    input::{Mode, Output, SendError, Session, Settings},
+    reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
     safety::{Gate, Stamp},
     video::Video,
@@ -46,7 +46,7 @@ pub struct Status {
     bluetooth: bool,
     connection: String,
     touch_sent: bool,
-    available: [bool; 4],
+    available: Subscriptions,
     ticket: u64,
     token: Option<u64>,
     error: Option<String>,
@@ -164,6 +164,7 @@ struct Worker {
 
 struct Sender<'a> {
     gate: &'a Gate,
+    mode: Mode,
     last_touch: &'a Cell<Option<Instant>>,
     mirror: &'a Mirror,
     bluetooth: &'a Peripheral,
@@ -183,9 +184,14 @@ impl Output for Sender<'_> {
     }
 
     fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
-        match self.bluetooth.notify(self.revision, report, bytes, || {
-            self.gate.allows(self.stamp, self.mirror.focused(), release)
-        }) {
+        let precise = self.mode == Mode::Precise
+            && !release
+            && matches!(report, Report::Absolute | Report::Mouse);
+        match self
+            .bluetooth
+            .notify(self.revision, report, bytes, precise, || {
+                self.gate.allows(self.stamp, self.mirror.focused(), release)
+            }) {
             Ok(true) => {
                 if report == Report::Touch && release && bytes == Report::Touch.idle() {
                     self.last_touch.set(Some(Instant::now()));
@@ -207,6 +213,7 @@ impl Worker {
             self.discovery.revision,
         ) {
             let sender = Sender {
+                mode: s.settings.mode,
                 last_touch: &self.last_touch,
                 gate,
                 mirror,
@@ -293,7 +300,7 @@ impl Worker {
             return;
         };
         if mirror.focused()
-            && self.discovery.available[settings.report() as usize - 1]
+            && settings.supported(self.discovery.available)
             && self.restore.take_if_ready(Instant::now())
         {
             self.session = Some(Session::new(gate.stamp(), settings, mirror.preview));
@@ -473,7 +480,7 @@ impl Worker {
                     || !gate.allows(stamp, mirror.focused(), false)
                     || self.status.ticket != ticket
                     || self.discovery.revision.is_none()
-                    || !self.discovery.available[settings.report() as usize - 1]
+                    || !settings.supported(self.discovery.available)
                 {
                     return Err(
                         "Check the focused mirror and paired phone, then enable again.".into(),
@@ -491,7 +498,7 @@ impl Worker {
                 };
                 if self.status.ticket != ticket
                     || session.stamp != stamp
-                    || session.settings.pointer
+                    || session.settings.mode == Mode::Pointer
                     || !gate.allows(stamp, mirror.focused(), false)
                     || self.saved_settings().is_none()
                 {
@@ -523,6 +530,7 @@ impl Worker {
                     && gate.allows(stamp, mirror.focused(), false)
                 {
                     let sender = Sender {
+                        mode: s.settings.mode,
                         last_touch: &self.last_touch,
                         gate,
                         mirror,
@@ -595,7 +603,7 @@ impl Worker {
             self.status.available = if self.discovery.revision.is_some() {
                 self.discovery.available
             } else {
-                [false; 4]
+                [false; Report::ALL.len()]
             };
             self.status.token = self.session.as_ref().map(|s| s.stamp.token);
             shared.status.lock().unwrap().clone_from(&self.status);

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
@@ -42,6 +43,14 @@ import { clearSize, duoScreen } from "./sizing";
 import { play } from "./video";
 import "./style.css";
 
+const modeNames = { touch: "Zoom tap", precise: "Precise", pointer: "Pointer" };
+const angles = {
+  portrait: "0°",
+  topLeft: "90°",
+  upsideDown: "180°",
+  topRight: "270°",
+};
+
 const empty: Status = {
   bundled: true,
   stream: null,
@@ -56,7 +65,7 @@ const empty: Status = {
   bluetooth: false,
   connection: "",
   touchSent: false,
-  available: [false, false, false, false],
+  available: [false, false, false, false, false],
   ticket: 0,
   token: null,
   error: null,
@@ -67,7 +76,7 @@ export function App() {
   const [settings, setSettings] = useState<Settings>({
     orientation: "portrait",
     ratio: "full",
-    pointer: false,
+    mode: "touch",
   });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -76,30 +85,47 @@ export function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const lastTicket = useRef(-1);
-  const lastMove = useRef(0);
+  const lastMove = useRef(-Infinity);
+  const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
   const simple = status.bundled && !status.attached;
   const armed = status.token !== null;
   const paused = armed && (!focused || status.layoutPending);
-  const [mouse, touch, consumer, keyboard] = status.available;
-  const ready = settings.pointer ? mouse : touch;
+  const [mouse, touch, consumer, keyboard, absolute] = status.available;
+  const precise = settings.mode === "precise";
+  const ready =
+    settings.mode === "touch" ? touch : mouse && (!precise || absolute);
   const canEnable =
     ready && status.attached && !status.layoutPending && !pending;
 
-  function send(command: Request) {
-    if (
-      command.type !== "input" &&
-      command.type !== "layout" &&
-      command.type !== "pause"
-    )
-      setError("");
-    if (command.type === "stopReceiver") stopVideo.current?.();
-    if (command.type === "bluetooth") setPending(true);
-    void request(command).catch((e: unknown) => {
-      setPending(false);
-      setError(String(e));
-    });
-  }
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+  }, []);
+  useEffect(
+    () => cancelHover,
+    [cancelHover, status.token, status.display?.revision, settings.mode],
+  );
+
+  const send = useCallback(
+    (command: Request) => {
+      if (command.type !== "input" || command.input.type !== "move")
+        cancelHover();
+      if (
+        command.type !== "input" &&
+        command.type !== "layout" &&
+        command.type !== "pause"
+      )
+        setError("");
+      if (command.type === "stopReceiver") stopVideo.current?.();
+      if (command.type === "bluetooth") setPending(true);
+      void request(command).catch((e: unknown) => {
+        setPending(false);
+        setError(String(e));
+      });
+    },
+    [cancelHover],
+  );
   function input(input: Input) {
     if (status.token === null || status.layoutPending) return;
     // Activation can deliver pointerdown before React renders the focus event.
@@ -130,7 +156,7 @@ export function App() {
                     ? "topRight"
                     : "portrait",
                 ratio: "full",
-                pointer: false,
+                mode: "touch",
               },
             );
           lastTicket.current = next.ticket;
@@ -200,7 +226,7 @@ export function App() {
       window.removeEventListener("focus", resume);
       window.removeEventListener("pagehide", disable);
     };
-  }, []);
+  }, [send]);
 
   useEffect(() => {
     const stream = status.stream;
@@ -247,9 +273,10 @@ export function App() {
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [status.token, status.stream]);
+  }, [send, status.token, status.stream]);
 
-  const canReverse = status.bundled && armed && !settings.pointer;
+  const canReverse = status.bundled && armed && settings.mode !== "pointer";
+  const rotateLabel = precise ? "Rotate aim 90°" : "Reverse tap direction";
   function reverse() {
     if (canReverse && !paused) send({ type: "reverse", ticket: status.ticket });
   }
@@ -289,12 +316,27 @@ export function App() {
     if (
       !armed ||
       !event.isPrimary ||
-      (!settings.pointer && !(event.buttons & 1))
+      (settings.mode === "touch" && !(event.buttons & 1))
     )
       return;
-    if (event.timeStamp - lastMove.current < 16) return;
+    const elapsed = event.timeStamp - lastMove.current;
+    const position = point(event);
+    if (precise) {
+      // Send the final hover even when the mouse stops between BLE updates.
+      cancelHover();
+      if (paused) return;
+      if (elapsed < 30) {
+        const timestamp = event.timeStamp;
+        hoverTimer.current = window.setTimeout(() => {
+          hoverTimer.current = undefined;
+          lastMove.current = timestamp;
+          input({ type: "move", point: position });
+        }, 30 - elapsed);
+        return;
+      }
+    } else if (elapsed < 16) return;
     lastMove.current = event.timeStamp;
-    input({ type: "move", point: point(event) });
+    input({ type: "move", point: position });
   }
 
   function attach() {
@@ -304,28 +346,36 @@ export function App() {
         : { type: "attach", area: area(stage.current!) },
     );
   }
-  const guidance = status.layoutPending
-    ? "Adjusting input to the window size…"
-    : paused
-      ? "Click the mirror to resume and tap."
-      : armed
-        ? (settings.pointer
-            ? "Click at the iPhone pointer."
-            : "Click, hold or drag in the mirror.") + " Esc stops input."
-        : !status.attached
-          ? "Attach a live video window to begin."
-          : !status.bluetooth
-            ? "Start Bluetooth to pair your iPhone."
-            : !ready
-              ? "Waiting for " +
-                (settings.pointer ? "pointer" : "touch") +
-                " control."
-              : status.savedSettings
-                ? "Control is off for this phone."
-                : status.bundled
-                  ? "Allow future control of this phone?"
-                  : "Confirm this is the mirrored phone before enabling input.";
-  const problem = error || status.error;
+  function guidance() {
+    if (status.layoutPending) return "Adjusting input to the window size…";
+    if (paused) return "Click the mirror to resume and tap.";
+    if (armed) {
+      if (precise)
+        return "Check the iPhone pointer before clicking. Ctrl+R rotates aim.";
+      return settings.mode === "pointer"
+        ? "Click at the iPhone pointer. Esc stops input."
+        : "Click, hold or drag in the mirror. Esc stops input.";
+    }
+    if (!status.attached) return "Attach a live video window to begin.";
+    if (!status.bluetooth) return "Start Bluetooth to pair your iPhone.";
+    if (!ready)
+      return settings.mode === "touch"
+        ? "Waiting for touch control."
+        : "Waiting for pointer control.";
+    if (precise)
+      return "Enable AssistiveTouch on iPhone, then check the pointer.";
+    if (status.savedSettings) return "Control is off for this phone.";
+    return status.bundled
+      ? "Allow future control of this phone?"
+      : "Confirm this is the mirrored phone before enabling input.";
+  }
+  const problem =
+    error ||
+    status.error ||
+    (precise && mouse && !absolute
+      ? "Precise unavailable. Re-pair Bluetooth once."
+      : "");
+  const message = problem || guidance();
 
   return (
     <main
@@ -398,7 +448,10 @@ export function App() {
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={(e) => {
-          if (e.isPrimary && e.button === 0) input({ type: "up" });
+          if (!e.isPrimary || e.button !== 0) return;
+          if (precise && hoverTimer.current !== undefined)
+            input({ type: "move", point: point(e) });
+          input({ type: "up" });
         }}
         onPointerCancel={() => input({ type: "leave" })}
         onLostPointerCapture={() => input({ type: "up" })}
@@ -408,7 +461,8 @@ export function App() {
             !armed ||
             e.ctrlKey ||
             !e.deltaY ||
-            e.timeStamp - lastScroll.current < (settings.pointer ? 40 : 170)
+            e.timeStamp - lastScroll.current <
+              (settings.mode === "touch" ? 170 : precise ? 90 : 40)
           )
             return;
           lastScroll.current = e.timeStamp;
@@ -512,8 +566,8 @@ export function App() {
                 {canReverse && (
                   <button
                     className="subtle"
-                    title="Reverse tap direction (Ctrl+R)"
-                    aria-label="Reverse tap direction"
+                    title={rotateLabel + " (Ctrl+R)"}
+                    aria-label={rotateLabel}
                     disabled={status.layoutPending}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={reverse}
@@ -527,7 +581,10 @@ export function App() {
                   ) : (
                     <KeyboardOff aria-label="Keyboard off" />
                   )}
-                  {settings.pointer ? "Pointer" : "Zoom tap"}
+                  {modeNames[settings.mode]}
+                  {precise &&
+                    settings.orientation !== "portrait" &&
+                    " " + angles[settings.orientation]}
                 </span>
               </>
             ) : (
@@ -535,7 +592,7 @@ export function App() {
                 <label>
                   <Smartphone />
                   <select
-                    aria-label="Orientation"
+                    aria-label={precise ? "Pointer rotation" : "Orientation"}
                     value={settings.orientation}
                     onChange={(e) =>
                       setSettings({
@@ -544,10 +601,20 @@ export function App() {
                       })
                     }
                   >
-                    <option value="portrait">Portrait</option>
-                    <option value="topLeft">Top left</option>
-                    <option value="topRight">Top right</option>
-                    <option value="upsideDown">Upside down</option>
+                    {precise ? (
+                      Object.entries(angles).map(([key, value]) => (
+                        <option key={key} value={key}>
+                          {value}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="portrait">Portrait</option>
+                        <option value="topLeft">Top left</option>
+                        <option value="topRight">Top right</option>
+                        <option value="upsideDown">Upside down</option>
+                      </>
+                    )}
                   </select>
                   <ChevronDown />
                 </label>
@@ -576,15 +643,28 @@ export function App() {
                   <MousePointer2 />
                   <select
                     aria-label="Input mode"
-                    value={settings.pointer ? "pointer" : "touch"}
-                    onChange={(e) =>
+                    value={settings.mode}
+                    onChange={(e) => {
+                      const mode = e.target.value as Settings["mode"];
+                      const wide =
+                        status.display &&
+                        status.display.width > status.display.height;
                       setSettings({
                         ...settings,
-                        pointer: e.target.value === "pointer",
-                      })
-                    }
+                        mode,
+                        orientation:
+                          mode === "precise"
+                            ? "portrait"
+                            : precise
+                              ? wide
+                                ? "topRight"
+                                : "portrait"
+                              : settings.orientation,
+                      });
+                    }}
                   >
                     <option value="touch">Zoom tap</option>
+                    <option value="precise">Precise</option>
                     <option value="pointer">Pointer</option>
                   </select>
                   <ChevronDown />
@@ -599,13 +679,16 @@ export function App() {
                 <span>
                   {pending
                     ? "Updating Bluetooth…"
-                    : status.touchSent && armed && !paused
+                    : status.touchSent &&
+                        settings.mode === "touch" &&
+                        armed &&
+                        !paused
                       ? "Touch sequence sent"
                       : status.connection || "Bluetooth is off"}
                 </span>
               </div>
-              <p className={problem ? "error" : ""} title={problem || guidance}>
-                {problem || guidance}
+              <p className={problem ? "error" : ""} title={message}>
+                {message}
               </p>
             </div>
             <div className="actions">

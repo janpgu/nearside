@@ -91,6 +91,10 @@ impl Rect {
     }
 
     pub fn map(self, p: Point, orientation: Orientation) -> Option<(u16, u16)> {
+        self.map_range(p, orientation, 10000)
+    }
+
+    pub fn map_range(self, p: Point, orientation: Orientation, max: u16) -> Option<(u16, u16)> {
         let x = p.x.checked_sub(self.x)?;
         let y = p.y.checked_sub(self.y)?;
         if self.width < 2
@@ -108,7 +112,8 @@ impl Rect {
             Orientation::TopRight => (v, 1. - u),
             Orientation::UpsideDown => (1. - u, 1. - v),
         };
-        Some(((x * 10000.).round() as u16, (y * 10000.).round() as u16))
+        let max = f64::from(max);
+        Some(((x * max).round() as u16, (y * max).round() as u16))
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::{
     geometry::{Orientation, Point, Ratio, Rect},
-    reports::{self, Report},
+    reports::{self, Report, Subscriptions},
     safety::Stamp,
 };
 use serde::Deserialize;
@@ -10,12 +10,36 @@ use std::time::{Duration, Instant};
 const MIN_HOLD: Duration = Duration::from_millis(70);
 const MIN_GAP: Duration = Duration::from_millis(25);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Touch,
+    Pointer,
+    Precise,
+}
+
+// Read saved 0.4.x pointer booleans. New approvals always use a named mode.
+fn read_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Mode, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Named(Mode),
+        Pointer(bool),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Named(mode) => mode,
+        Stored::Pointer(true) => Mode::Pointer,
+        Stored::Pointer(false) => Mode::Touch,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub orientation: Orientation,
     pub ratio: Ratio,
-    pub pointer: bool,
+    #[serde(alias = "pointer", deserialize_with = "read_mode")]
+    pub mode: Mode,
 }
 
 impl Settings {
@@ -27,12 +51,21 @@ impl Settings {
                 Orientation::Portrait
             },
             ratio: Ratio::Full,
-            pointer: false,
+            mode: Mode::Touch,
         }
     }
 
     pub fn reverse(&mut self) {
         use Orientation::*;
+        if self.mode == Mode::Precise {
+            self.orientation = match self.orientation {
+                Portrait => TopLeft,
+                TopLeft => UpsideDown,
+                UpsideDown => TopRight,
+                TopRight => Portrait,
+            };
+            return;
+        }
         self.orientation = match self.orientation {
             Portrait => UpsideDown,
             UpsideDown => Portrait,
@@ -41,12 +74,27 @@ impl Settings {
         };
     }
 
-    pub fn report(self) -> Report {
-        if self.pointer {
-            Report::Mouse
-        } else {
-            Report::Touch
+    pub fn supported(self, available: Subscriptions) -> bool {
+        let has = |report: Report| available[report as usize - 1];
+        match self.mode {
+            Mode::Touch => has(Report::Touch),
+            Mode::Pointer => has(Report::Mouse),
+            Mode::Precise => has(Report::Absolute) && has(Report::Mouse),
         }
+    }
+
+    fn picture(self, preview: Rect) -> Rect {
+        // Pointer rotation corrects the device axes, independently of the visible frame.
+        let orientation = if self.mode == Mode::Precise {
+            if preview.width > preview.height {
+                Orientation::TopLeft
+            } else {
+                Orientation::Portrait
+            }
+        } else {
+            self.orientation
+        };
+        preview.picture(self.ratio, orientation)
     }
 }
 
@@ -63,7 +111,7 @@ pub enum Input {
 }
 
 enum Held {
-    Mouse,
+    Mouse { started: Instant },
     Touch { at: (u16, u16), started: Instant },
 }
 
@@ -103,18 +151,18 @@ impl Session {
         Self {
             stamp,
             settings,
-            picture: preview.picture(settings.ratio, settings.orientation),
+            picture: settings.picture(preview),
             last: None,
             held: None,
             last_lift: None,
         }
     }
 
-    pub fn change_view(&mut self, approved: Option<Settings>, available: [bool; 4]) -> bool {
+    pub fn change_view(&mut self, approved: Option<Settings>, available: Subscriptions) -> bool {
         // The worker has already lifted the old gesture before a view change.
         self.picture = Rect::default();
         self.last = None;
-        let Some(settings) = approved.filter(|s| available[s.report() as usize - 1]) else {
+        let Some(settings) = approved.filter(|s| s.supported(available)) else {
             return false;
         };
         self.settings = settings;
@@ -122,7 +170,7 @@ impl Session {
     }
 
     pub fn remap(&mut self, preview: Rect) {
-        self.picture = preview.picture(self.settings.ratio, self.settings.orientation);
+        self.picture = self.settings.picture(preview);
     }
 
     pub fn pause(&mut self, out: &impl Output) -> Result<(), SendError> {
@@ -133,7 +181,7 @@ impl Session {
     fn lift(&mut self, out: &impl Output) -> Result<(), SendError> {
         match self.held.take() {
             None => Ok(()),
-            Some(Held::Mouse) => out.send(Report::Mouse, Report::Mouse.idle(), true),
+            Some(Held::Mouse { .. }) => out.send(Report::Mouse, Report::Mouse.idle(), true),
             Some(Held::Touch { at, .. }) => {
                 // A lifted contact retains its final position. A separate report
                 // closes the frame with zero contacts, even if the lift failed.
@@ -166,15 +214,27 @@ impl Session {
         if self.picture.width < 2 || self.picture.height < 2 {
             return Err(SendError::Interrupted);
         }
-        let map = |p| self.picture.map(p, self.settings.orientation);
+        let precise = self.settings.mode == Mode::Precise;
+        let map = |p| {
+            if precise {
+                self.picture.map_range(p, self.settings.orientation, 32767)
+            } else {
+                self.picture.map(p, self.settings.orientation)
+            }
+        };
         match input {
             Input::Down { point } if self.held.is_none() => {
                 let Some(at) = map(point) else { return Ok(()) };
                 self.last = Some(point);
-                if self.settings.pointer {
+                if self.settings.mode != Mode::Touch {
+                    // iOS may ignore buttons on the absolute mouse. Position first,
+                    // then use the existing relative mouse for the physical press.
+                    if precise {
+                        aim(out, at)?;
+                    }
                     let sent = out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false);
                     if sent != Err(SendError::Interrupted) {
-                        self.held = Some(Held::Mouse);
+                        self.held = Some(Held::Mouse { started: out.now() });
                     }
                     sent?;
                 } else {
@@ -186,7 +246,13 @@ impl Session {
                     self.last = None;
                     return self.lift(out);
                 };
-                if self.settings.pointer {
+                if precise {
+                    out.send(
+                        Report::Absolute,
+                        &reports::absolute(at, self.held.is_some()),
+                        false,
+                    )?;
+                } else if self.settings.mode == Mode::Pointer {
                     if let Some(prev) = self.last.replace(point) {
                         out.send(
                             Report::Mouse,
@@ -205,8 +271,12 @@ impl Session {
             }
             Input::Leave => self.pause(out)?,
             Input::Up => {
-                if let Some(Held::Touch { started, .. }) = self.held {
-                    out.wait_until(started + MIN_HOLD);
+                match self.held {
+                    Some(Held::Touch { started, .. }) => out.wait_until(started + MIN_HOLD),
+                    Some(Held::Mouse { started }) if precise => {
+                        out.wait_until(started + Duration::from_millis(80))
+                    }
+                    _ => {}
                 }
                 self.lift(out)?;
             }
@@ -222,9 +292,13 @@ impl Session {
                     pulse(out, Report::Consumer, &[0x40, 0])?;
                 }
             }
-            Input::Wheel { point, down } if self.held.is_none() && map(point).is_some() => {
+            Input::Wheel { point, down } if self.held.is_none() => {
+                let Some(at) = map(point) else { return Ok(()) };
                 let direction = if down { -1 } else { 1 };
-                if self.settings.pointer {
+                if self.settings.mode != Mode::Touch {
+                    if precise {
+                        aim(out, at)?;
+                    }
                     out.send(
                         Report::Mouse,
                         &reports::mouse(0, 0, direction, false),
@@ -259,6 +333,12 @@ impl Session {
     }
 }
 
+fn aim(out: &impl Output, at: (u16, u16)) -> Result<(), SendError> {
+    out.send(Report::Absolute, &reports::absolute(at, false), false)?;
+    out.wait_until(out.now() + Duration::from_millis(60));
+    Ok(())
+}
+
 fn pulse(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendError> {
     let press = out.send(report, bytes, false);
     if press == Err(SendError::Interrupted) {
@@ -289,7 +369,7 @@ mod tests {
         Session::new(
             Stamp::default(),
             Settings {
-                pointer: false,
+                mode: Mode::Touch,
                 orientation: Orientation::Portrait,
                 ratio: Ratio::Full,
             },
@@ -301,6 +381,167 @@ mod tests {
             },
         )
     }
+    #[derive(Debug, PartialEq)]
+    enum Event {
+        Frame(Report, Vec<u8>, bool),
+        Delay(u64),
+    }
+
+    #[derive(Default)]
+    struct PointerLog(RefCell<Vec<Event>>, std::cell::OnceCell<Instant>);
+
+    impl Output for PointerLog {
+        fn now(&self) -> Instant {
+            *self.1.get_or_init(Instant::now)
+        }
+        fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+            self.0
+                .borrow_mut()
+                .push(Event::Frame(report, data.to_vec(), release));
+            Ok(())
+        }
+        fn wait_until(&self, deadline: Instant) {
+            self.0
+                .borrow_mut()
+                .push(Event::Delay((deadline - self.now()).as_millis() as u64));
+        }
+    }
+
+    #[test]
+    fn precise_click_positions_before_press_and_uses_relative_buttons() {
+        use Event::{Delay, Frame};
+        let out = PointerLog::default();
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        s.handle(
+            Input::Down {
+                point: Point { x: -1, y: 1 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(
+            Input::Move {
+                point: Point { x: 100, y: 0 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(
+            Input::Down {
+                point: Point { x: 50, y: 100 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                Frame(Report::Absolute, vec![0, 255, 127, 0, 0], false),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 64], false),
+                Delay(60),
+                Frame(Report::Mouse, vec![1, 0, 0, 0], false),
+                Delay(80),
+                Frame(Report::Mouse, vec![0; 4], true),
+            ]
+        );
+    }
+
+    #[test]
+    fn precise_rotation_covers_all_corners_and_pause_releases_a_drag_immediately() {
+        use Event::{Delay, Frame};
+        let out = PointerLog::default();
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        let point = Point { x: 0, y: 0 };
+        for _ in 0..4 {
+            s.handle(Input::Move { point }, &out).unwrap();
+            s.settings.reverse();
+        }
+        s.handle(Input::Down { point }, &out).unwrap();
+        s.handle(
+            Input::Move {
+                point: Point { x: 100, y: 200 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.pause(&out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                Frame(Report::Absolute, vec![0; 5], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 0, 0], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 255, 127], false),
+                Frame(Report::Absolute, vec![0, 0, 0, 255, 127], false),
+                Frame(Report::Absolute, vec![0; 5], false),
+                Delay(60),
+                Frame(Report::Mouse, vec![1, 0, 0, 0], false),
+                Frame(Report::Absolute, vec![1, 255, 127, 255, 127], false),
+                Frame(Report::Mouse, vec![0; 4], true),
+            ]
+        );
+    }
+
+    #[test]
+    fn focus_change_after_aim_cancels_the_pending_button_press() {
+        use crate::safety::Gate;
+        #[derive(Default)]
+        struct SwitchWindow {
+            gate: Gate,
+            delivered: Sink,
+        }
+        impl Output for SwitchWindow {
+            fn wait_until(&self, _: Instant) {
+                self.gate.pause();
+            }
+            fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+                // Focus returned, but the original click belongs to the old focus period.
+                if !self.gate.allows(Stamp::default(), true, release) {
+                    return Err(SendError::Interrupted);
+                }
+                self.delivered.send(report, data, release)
+            }
+        }
+        let out = SwitchWindow::default();
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        let down = Input::Down {
+            point: Point { x: 50, y: 100 },
+        };
+        assert_eq!(s.handle(down, &out), Err(SendError::Interrupted));
+        s.pause(&out).unwrap();
+        assert_eq!(*out.delivered.0.borrow(), [vec![0, 0, 64, 0, 64]]);
+    }
+
+    #[test]
+    fn precise_needs_both_reports_and_never_clicks_if_positioning_fails() {
+        struct Interrupted;
+        impl Output for Interrupted {
+            fn send(&self, report: Report, _: &[u8], _: bool) -> Result<(), SendError> {
+                assert_eq!(report, Report::Absolute);
+                Err(SendError::Interrupted)
+            }
+        }
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        assert!(!s.settings.supported([true, true, true, true, false]));
+        assert!(!s.settings.supported([false, true, true, true, true]));
+        assert!(s.settings.supported([true, false, false, false, true]));
+        assert_eq!(
+            s.handle(
+                Input::Down {
+                    point: Point { x: 1, y: 1 }
+                },
+                &Interrupted
+            ),
+            Err(SendError::Interrupted)
+        );
+        s.pause(&Interrupted).unwrap();
+    }
+
     struct TimedSink {
         now: std::cell::Cell<Instant>,
         frames: Sink,
@@ -542,7 +783,7 @@ mod tests {
     #[test]
     fn pointer_drag_tracks_relative_motion_and_releases_on_exit() {
         let mut s = session();
-        s.settings.pointer = true;
+        s.settings.mode = Mode::Pointer;
         let out = Sink::default();
         for input in [
             Input::Down {
