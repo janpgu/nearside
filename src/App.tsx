@@ -93,8 +93,7 @@ export function App() {
   const paused = armed && (!focused || status.layoutPending);
   const [mouse, touch, consumer, keyboard, absolute] = status.available;
   const precise = settings.mode === "precise";
-  const ready =
-    settings.mode === "touch" ? touch : mouse && (!precise || absolute);
+  const ready = { touch, pointer: mouse, precise: absolute }[settings.mode];
   const canEnable =
     ready && status.attached && !status.layoutPending && !pending;
 
@@ -459,10 +458,12 @@ export function App() {
         onWheel={(e) => {
           if (
             !armed ||
+            paused ||
             e.ctrlKey ||
+            e.buttons & 1 ||
             !e.deltaY ||
             e.timeStamp - lastScroll.current <
-              (settings.mode === "touch" ? 170 : precise ? 90 : 40)
+              (settings.mode === "touch" ? 170 : precise ? 30 : 40)
           )
             return;
           lastScroll.current = e.timeStamp;

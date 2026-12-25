@@ -25,7 +25,7 @@ impl Report {
             Self::Touch => &[0; 13],
             Self::Consumer => &[0; 2],
             Self::Keyboard => &[0; 8],
-            Self::Absolute => &[0; 5],
+            Self::Absolute => &[0; 6],
         }
     }
 }
@@ -38,10 +38,10 @@ pub fn touch((x, y): (u16, u16), down: bool) -> [u8; 13] {
     [down as u8, 0, xl, xh, yl, yh, 0, 0, 0, 0, 0, 0, 1]
 }
 
-pub fn absolute((x, y): (u16, u16), down: bool) -> [u8; 5] {
+pub fn absolute((x, y): (u16, u16), down: bool, wheel: i8) -> [u8; 6] {
     let [xl, xh] = x.to_le_bytes();
     let [yl, yh] = y.to_le_bytes();
-    [down as u8, xl, xh, yl, yh]
+    [down as u8, xl, xh, yl, yh, wheel as u8]
 }
 
 pub fn mouse(dx: i32, dy: i32, wheel: i8, down: bool) -> [u8; 4] {
@@ -114,7 +114,7 @@ mod tests {
     }
     #[test]
     fn report_reads_are_neutral() {
-        for (report, size) in Report::ALL.into_iter().zip([4, 13, 2, 8, 5]) {
+        for (report, size) in Report::ALL.into_iter().zip([4, 13, 2, 8, 6]) {
             assert_eq!(report.idle(), vec![0; size]);
         }
     }

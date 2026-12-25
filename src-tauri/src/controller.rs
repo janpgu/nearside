@@ -184,14 +184,9 @@ impl Output for Sender<'_> {
     }
 
     fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
-        let precise = self.mode == Mode::Precise
-            && !release
-            && matches!(report, Report::Absolute | Report::Mouse);
-        match self
-            .bluetooth
-            .notify(self.revision, report, bytes, precise, || {
-                self.gate.allows(self.stamp, self.mirror.focused(), release)
-            }) {
+        match self.bluetooth.notify(self.revision, report, bytes, || {
+            self.gate.allows(self.stamp, self.mirror.focused(), release)
+        }) {
             Ok(true) => {
                 if release
                     && (matches!(report, Report::Mouse | Report::Absolute)

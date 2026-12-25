@@ -79,7 +79,7 @@ impl Settings {
         match self.mode {
             Mode::Touch => has(Report::Touch),
             Mode::Pointer => has(Report::Mouse),
-            Mode::Precise => has(Report::Absolute) && has(Report::Mouse),
+            Mode::Precise => has(Report::Absolute),
         }
     }
 
@@ -184,7 +184,7 @@ impl Session {
             None => Ok(()),
             Some(Held::Mouse { .. }) => release_button(out, Report::Mouse, Report::Mouse.idle()),
             Some(Held::Absolute { at, .. }) => {
-                release_button(out, Report::Absolute, &reports::absolute(at, false))
+                release_button(out, Report::Absolute, &reports::absolute(at, false, 0))
             }
             Some(Held::Touch { at, .. }) => {
                 // A lifted contact retains its final position. A separate report
@@ -236,7 +236,8 @@ impl Session {
                         // A button belongs to its own mouse report. Press and release
                         // on the same device that moved the AssistiveTouch pointer.
                         aim(out, at)?;
-                        let sent = out.send(Report::Absolute, &reports::absolute(at, true), false);
+                        let sent =
+                            out.send(Report::Absolute, &reports::absolute(at, true, 0), false);
                         if sent != Err(SendError::Interrupted) {
                             self.held = Some(Held::Absolute {
                                 at,
@@ -261,7 +262,7 @@ impl Session {
                 };
                 if precise {
                     let down = matches!(self.held, Some(Held::Absolute { .. }));
-                    out.send(Report::Absolute, &reports::absolute(at, down), false)?;
+                    out.send(Report::Absolute, &reports::absolute(at, down, 0), false)?;
                     if let Some(Held::Absolute { at: last, .. }) = &mut self.held {
                         *last = at;
                     }
@@ -308,10 +309,14 @@ impl Session {
             Input::Wheel { point, down } if self.held.is_none() => {
                 let Some(at) = map(point) else { return Ok(()) };
                 let direction = if down { -1 } else { 1 };
-                if self.settings.mode != Mode::Touch {
-                    if precise {
-                        aim(out, at)?;
-                    }
+                if precise {
+                    // The wheel and its target belong to the same HID mouse.
+                    out.send(
+                        Report::Absolute,
+                        &reports::absolute(at, false, direction),
+                        false,
+                    )?;
+                } else if self.settings.mode == Mode::Pointer {
                     out.send(
                         Report::Mouse,
                         &reports::mouse(0, 0, direction, false),
@@ -356,7 +361,7 @@ fn release_button(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(),
 }
 
 fn aim(out: &impl Output, at: (u16, u16)) -> Result<(), SendError> {
-    out.send(Report::Absolute, &reports::absolute(at, false), false)?;
+    out.send(Report::Absolute, &reports::absolute(at, false, 0), false)?;
     out.wait_until(out.now() + Duration::from_millis(60));
     Ok(())
 }
@@ -460,12 +465,12 @@ mod tests {
         assert_eq!(
             *out.0.borrow(),
             [
-                Frame(Report::Absolute, vec![0, 255, 127, 0, 0], false),
-                Frame(Report::Absolute, vec![0, 0, 64, 0, 64], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 0, 0, 0], false),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 64, 0], false),
                 Delay(60),
-                Frame(Report::Absolute, vec![1, 0, 64, 0, 64], false),
+                Frame(Report::Absolute, vec![1, 0, 64, 0, 64, 0], false),
                 Delay(80),
-                Frame(Report::Absolute, vec![0, 0, 64, 0, 64], true),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 64, 0], true),
             ]
         );
     }
@@ -494,15 +499,15 @@ mod tests {
         assert_eq!(
             *out.0.borrow(),
             [
-                Frame(Report::Absolute, vec![0; 5], false),
-                Frame(Report::Absolute, vec![0, 255, 127, 0, 0], false),
-                Frame(Report::Absolute, vec![0, 255, 127, 255, 127], false),
-                Frame(Report::Absolute, vec![0, 0, 0, 255, 127], false),
-                Frame(Report::Absolute, vec![0; 5], false),
+                Frame(Report::Absolute, vec![0; 6], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 0, 0, 0], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 255, 127, 0], false),
+                Frame(Report::Absolute, vec![0, 0, 0, 255, 127, 0], false),
+                Frame(Report::Absolute, vec![0; 6], false),
                 Delay(60),
-                Frame(Report::Absolute, vec![1, 0, 0, 0, 0], false),
-                Frame(Report::Absolute, vec![1, 255, 127, 255, 127], false),
-                Frame(Report::Absolute, vec![0, 255, 127, 255, 127], true),
+                Frame(Report::Absolute, vec![1, 0, 0, 0, 0, 0], false),
+                Frame(Report::Absolute, vec![1, 255, 127, 255, 127, 0], false),
+                Frame(Report::Absolute, vec![0, 255, 127, 255, 127, 0], true),
             ]
         );
     }
@@ -556,11 +561,11 @@ mod tests {
             assert_eq!(
                 *out.frames.0.borrow(),
                 [
-                    [0, 0, 64, 0, 0],
-                    [1, 0, 64, 0, 0],
-                    [1, 255, 127, 0, 64],
-                    [0, 255, 127, 0, 64],
-                    [0, 255, 127, 0, 64],
+                    [0, 0, 64, 0, 0, 0],
+                    [1, 0, 64, 0, 0, 0],
+                    [1, 255, 127, 0, 64, 0],
+                    [0, 255, 127, 0, 64, 0],
+                    [0, 255, 127, 0, 64, 0],
                 ]
             );
         }
@@ -619,11 +624,11 @@ mod tests {
         };
         assert_eq!(s.handle(down, &out), Err(SendError::Interrupted));
         s.pause(&out).unwrap();
-        assert_eq!(*out.delivered.0.borrow(), [vec![0, 0, 64, 0, 64]]);
+        assert_eq!(*out.delivered.0.borrow(), [vec![0, 0, 64, 0, 64, 0]]);
     }
 
     #[test]
-    fn precise_needs_both_reports_and_never_clicks_if_positioning_fails() {
+    fn precise_needs_only_the_absolute_mouse_and_never_clicks_if_positioning_fails() {
         struct Interrupted;
         impl Output for Interrupted {
             fn send(&self, report: Report, _: &[u8], _: bool) -> Result<(), SendError> {
@@ -634,7 +639,7 @@ mod tests {
         let mut s = session();
         s.settings.mode = Mode::Precise;
         assert!(!s.settings.supported([true, true, true, true, false]));
-        assert!(!s.settings.supported([false, true, true, true, true]));
+        assert!(s.settings.supported([false, false, false, false, true]));
         assert!(s.settings.supported([true, false, false, false, true]));
         assert_eq!(
             s.handle(
@@ -812,6 +817,71 @@ mod tests {
                 reports::touch((7500, 2500), false),
                 [0; 13],
             ]
+        );
+    }
+
+    #[test]
+    fn precise_wheel_uses_the_rotated_target_without_clicking_or_repeating() {
+        use Event::Frame;
+        let out = PointerLog::default();
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        let point = Point { x: 0, y: 100 };
+        s.handle(Input::Wheel { point, down: true }, &out).unwrap();
+        s.settings.reverse();
+        s.handle(Input::Wheel { point, down: false }, &out).unwrap();
+        s.handle(Input::Move { point }, &out).unwrap();
+        s.pause(&out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                Frame(Report::Absolute, vec![0, 0, 0, 0, 64, 255], false),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 0, 1], false),
+                Frame(Report::Absolute, vec![0, 0, 64, 0, 0, 0], false),
+            ]
+        );
+    }
+
+    #[test]
+    fn precise_wheel_ignores_margins_and_never_releases_an_active_drag() {
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        let out = Sink::default();
+        let wheel = |x| Input::Wheel {
+            point: Point { x, y: 100 },
+            down: true,
+        };
+        s.handle(wheel(101), &out).unwrap();
+        assert!(out.0.borrow().is_empty());
+        s.handle(
+            Input::Down {
+                point: Point { x: 50, y: 100 },
+            },
+            &out,
+        )
+        .unwrap();
+        out.0.borrow_mut().clear();
+        s.handle(wheel(80), &out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(*out.0.borrow(), [[0, 0, 64, 0, 64, 0]]);
+    }
+
+    #[test]
+    fn pointer_mode_retains_relative_wheel_events() {
+        let mut s = session();
+        s.settings.mode = Mode::Pointer;
+        let out = PointerLog::default();
+        s.handle(
+            Input::Wheel {
+                point: Point { x: 50, y: 100 },
+                down: true,
+            },
+            &out,
+        )
+        .unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [Event::Frame(Report::Mouse, vec![0, 0, 0, 255], false)]
         );
     }
 

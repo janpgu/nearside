@@ -549,7 +549,7 @@ it("coalesces resize events and measures the final bounds without restarting inp
   expect(button("Allow & remember").getAttribute("aria-checked")).toBe("false");
 });
 
-it("requires both mouse reports and aims in screen coordinates on a wide display", async () => {
+it("requires the absolute mouse and aims in screen coordinates on a wide display", async () => {
   status.bundled = status.bluetooth = status.attached = true;
   status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
   status.available = [true, true, true, true, false];
@@ -563,7 +563,7 @@ it("requires both mouse reports and aims in screen coordinates on a wide display
   });
   expect(button("Allow & remember").disabled).toBe(true);
   expect(document.body.textContent).toContain("Re-pair Bluetooth");
-  status.available[4] = true;
+  status.available = [false, false, false, false, true];
   await tick();
   const settings = {
     mode: "precise",
@@ -639,3 +639,47 @@ it.each(["precise", "pointer"] as const)(
     expect(document.body.textContent).not.toContain("Pointer release sent");
   },
 );
+
+it("sends a precise wheel turn at the scaled cursor position only while active", async () => {
+  status.bundled = status.bluetooth = status.attached = true;
+  status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
+  status.available = [false, false, false, false, true];
+  status.activeSettings = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  };
+  status.token = 4;
+  await render();
+  calls.mockClear();
+  const wheel = (options: WheelEventInit = {}) =>
+    stage().dispatchEvent(
+      new WheelEvent("wheel", {
+        bubbles: true,
+        clientX: 20,
+        clientY: 40,
+        deltaY: 100,
+        ...options,
+      }),
+    );
+  wheel({ ctrlKey: true });
+  wheel({ buttons: 1 });
+  wheel({ deltaX: 90, deltaY: 0 });
+  expect(calls).not.toHaveBeenCalled();
+  wheel();
+  expect(calls).toHaveBeenCalledExactlyOnceWith("request", {
+    request: {
+      type: "input",
+      revision: 8,
+      token: 4,
+      input: { type: "wheel", point: { x: 30, y: 60 }, down: true },
+    },
+  });
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  await tick();
+  calls.mockClear();
+  wheel({ deltaY: -100 });
+  expect(calls).not.toHaveBeenCalled();
+});

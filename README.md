@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. Physical sizing and latency remain unverified.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. Precise wheel scrolling in 0.5.2, physical sizing and latency still need hardware verification.
 
 ## Try it on Windows
 
@@ -26,7 +26,8 @@ Nearside saves the outer and inner display settings separately. If a display sti
 - To hide the floating menu, turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) while leaving **AssistiveTouch** on. The pointer remains visible during use.
 - In Calculator, hover over **7**, **9** and **0**. Start at **0°** and use **Ctrl+R** to rotate the mapping by 90° if needed. Click one digit and check that it appears exactly once. Repeat on the other display.
 - If the pointer moves but clicks do nothing, check the main **AssistiveTouch** switch first. **Pointer release sent** confirms Windows sent the release. Only the phone can show whether the click took effect.
-- If **Re-pair Bluetooth** persists after upgrading from before 0.5.0, iOS may have [cached the old report map](https://github.com/onehumanbeing/esp32-iphone-agent/issues/203). Forget the PC in iPhone Bluetooth settings and pair again while Nearside is connected. Verify the pairing prompts. The 0.5.1 update keeps the 0.5.0 report map.
+- In a long Settings list, hover over the middle and turn the wheel one notch each way. Check that the list moves without opening a row. Repeat folded and unfolded. Precise sends a native wheel event at the pointer position. iOS offers [Scrolling Speed](https://support.apple.com/en-gb/guide/iphone/iphec6e1e60b/27/ios/27) under **Settings → Accessibility → Pointer Control**.
+- **Upgrading to 0.5.2** adds a wheel to the Precise Bluetooth mouse. Try the existing pairing first. If scrolling still fails, the pointer stops working or **Re-pair Bluetooth** persists, iOS may have [cached the old report map](https://github.com/onehumanbeing/esp32-iphone-agent/issues/203). Forget the PC in iPhone Bluetooth settings and pair it again with Nearside running. Verify the pairing prompts and reselect **Precise** if prompted.
 
 ### Match the device screen
 
@@ -47,7 +48,7 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 
 - **Duo inner display.** Precise sends position, press, drag and release through one absolute Bluetooth mouse report. The separate Zoom tap digitizer has no display selector. A [physical Duo report](https://github.com/RayrenSX/iPhoneMirror/issues/97#issuecomment-7066222567) describes selecting a touch surface through Apple's developer services. Nearside uses Bluetooth and requires no developer services.
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Try another sender or another Bluetooth subscriber, then repeat after **Forget control**. Each should require explicit approval. Confirm that disconnecting stops the receiver.
-- Click **7**, **9** and **÷** in Calculator, then test basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note. Try a long press, drag and wheel swipe. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
+- Click **7**, **9** and **÷** in Calculator, then test basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note. Try a long press, a drag and scrolling in both directions. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
 - If the PC is missing from iPhone Bluetooth settings, check that the desktop's external Wi-Fi/Bluetooth antenna is attached, even on Ethernet. Connecting the antenna resolved discovery on the test PC. Keep one instance of Nearside open and check **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.
 - If the iPhone says **Connected** but Nearside still asks you to select the PC, check for a second entry with the PC's name in **Settings → Bluetooth**. Both entries may need pairing. Only accept requests you can verify on your own devices.
 - Nearside publishes the [Bluetooth HID profile’s Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hogp_v1-2_1777405843/HOGP_v1.2/out/en/index-en.html) where supported. Its fixed 100% represents the externally powered virtual accessory. Nearside reads neither device’s battery. If Windows blocks the Battery Service, Nearside still attempts HID alone.

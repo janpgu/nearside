@@ -133,6 +133,9 @@ const ABSOLUTE_MOUSE: &[u8] = &[
     0x05, 0x01, 0x09, 0x30, 0x09, 0x31, // X and Y
     0x16, 0x00, 0x00, 0x26, 0xff, 0x7f, // logical range 0..32767
     0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // two 16-bit absolute values
+    0x09, 0x38, // Wheel
+    0x15, 0x81, 0x25, 0x7f, // logical range -127..127
+    0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // signed 8-bit relative movement
     0xc0, 0xc0,
 ];
 
@@ -151,7 +154,7 @@ pub fn descriptor() -> Vec<u8> {
 }
 
 #[test]
-fn preserves_the_existing_report_map_and_appends_absolute_position() {
+fn preserves_the_existing_reports_and_adds_a_relative_wheel_to_the_absolute_mouse() {
     use sha2::{Digest, Sha256};
     let expected = [
         0x9d, 0x24, 0x47, 0xf4, 0x4d, 0xf1, 0xdc, 0x36, 0x3e, 0xba, 0xf4, 0xf9, 0xdc, 0x62, 0x0d,
@@ -160,9 +163,20 @@ fn preserves_the_existing_report_map_and_appends_absolute_position() {
     ];
     let map = descriptor();
     assert_eq!(Sha256::digest(&map[..263]).as_slice(), expected);
-    // iPhone Use absolutePointer with the report ID set to 5.
+    // Check the previous absolute pointer definition independently of the wheel.
+    let (pointer, wheel) = map[263..].split_at(52);
     assert_eq!(
-        Sha256::digest(&map[263..]).as_slice(),
+        wheel,
+        [
+            0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 8, 0x95, 1, 0x81, 6, 0xc0, 0xc0
+        ]
+    );
+    assert_eq!(
+        Sha256::new()
+            .chain_update(pointer)
+            .chain_update([0xc0, 0xc0])
+            .finalize()
+            .as_slice(),
         [
             0x80, 0xd1, 0x6e, 0x57, 0x57, 0xb0, 0xf2, 0xd0, 0xe5, 0xd8, 0xe1, 0x16, 0x46, 0x4f,
             0x97, 0xc1, 0x2d, 0xe7, 0x94, 0x40, 0x41, 0xe7, 0x26, 0x54, 0x5e, 0x83, 0xae, 0x4b,
