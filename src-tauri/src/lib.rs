@@ -2,6 +2,7 @@ pub mod approval;
 pub mod capture;
 pub mod control;
 pub mod descriptor;
+pub mod edge;
 pub mod geometry;
 pub mod input;
 pub mod reports;

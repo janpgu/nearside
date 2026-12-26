@@ -957,3 +957,50 @@ it("uses the typed QWERTZ character while leaving Ctrl shortcuts alone", async (
   ]);
   localStorage.removeItem("keyboard");
 });
+
+it("samples the chosen edge only with focused Precise control outside dialogs", async () => {
+  status.display = { key: "phone", revision: 4, width: 600, height: 900 };
+  status.activeSettings = {
+    mode: "precise",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  await liveMirror();
+  const samples = () =>
+    calls.mock.calls.filter(
+      ([name, args]) =>
+        name === "request" &&
+        (args as { request: { type: string } }).request.type === "edge",
+    );
+  await tick();
+  expect(samples()).toHaveLength(0);
+  clickLabel("Mirror tools");
+  act(() =>
+    document
+      .querySelectorAll<HTMLButtonElement>(".edge-control button")[2]
+      .click(),
+  );
+  await tick();
+  expect(samples()).toHaveLength(0);
+  clickLabel("Close mirror tools");
+  await tick();
+  expect(samples()[0]).toEqual([
+    "request",
+    { request: { type: "edge", token: 8, revision: 4, side: "right" } },
+  ]);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  await tick();
+  expect(samples()).toHaveLength(0);
+  status.token = null;
+  await tick();
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  status.token = 10;
+  await tick();
+  await tick();
+  expect(samples()).toHaveLength(0);
+});

@@ -172,6 +172,10 @@ impl Session {
         true
     }
 
+    pub fn idle_pointer(&self) -> Option<Rect> {
+        (self.settings.mode == Mode::Precise && self.held.is_none()).then_some(self.picture)
+    }
+
     pub fn remap(&mut self, preview: Rect) {
         self.picture = self.settings.picture(preview);
     }

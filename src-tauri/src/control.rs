@@ -19,6 +19,11 @@ pub enum Request {
     },
     Detach,
     StartReceiver,
+    Edge {
+        side: crate::edge::Edge,
+        token: u64,
+        revision: u64,
+    },
     Volume {
         stream: u64,
         percent: u8,
@@ -74,7 +79,7 @@ impl Request {
                 gate.pause()
             }
             Self::Layout { .. } if bundled => gate.pause(),
-            Self::Input { .. } | Self::Enable { .. } | Self::Volume { .. } => {}
+            Self::Input { .. } | Self::Edge { .. } | Self::Enable { .. } | Self::Volume { .. } => {}
             Self::Layout { .. }
             | Self::Attach { .. }
             | Self::Detach
@@ -88,6 +93,7 @@ impl Request {
 
     pub fn current_for(&self, display: Option<&Display>) -> bool {
         match self {
+            Self::Edge { revision, .. } => Some(*revision) == display.map(|d| d.revision),
             Self::Input { revision, .. } | Self::Layout { revision, .. } => {
                 *revision == display.map(|d| d.revision)
             }

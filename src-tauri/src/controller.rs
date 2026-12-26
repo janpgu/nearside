@@ -141,7 +141,8 @@ impl Controller {
         // Reject background events at arrival as well as immediately before transmission.
         if matches!(
             request,
-            Request::Input { .. }
+            Request::Edge { .. }
+                | Request::Input { .. }
                 | Request::Enable { .. }
                 | Request::Reverse { .. }
                 | Request::Configure { .. }
@@ -159,6 +160,7 @@ impl Controller {
 
 #[derive(Default)]
 struct Worker {
+    crossing: nearside::edge::Crossing,
     approval: Option<Approval>,
     restore: Restore,
     receiver: Option<ReceiverProcess>,
@@ -212,6 +214,7 @@ impl Output for Sender<'_> {
 
 impl Worker {
     fn pause(&mut self, gate: &Gate, stamp: Stamp) {
+        self.crossing = Default::default();
         if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
             &mut self.session,
             &self.mirror,
@@ -377,7 +380,7 @@ impl Worker {
         }
         if !matches!(
             request,
-            Request::Input { .. } | Request::Layout { .. } | Request::Pause
+            Request::Edge { .. } | Request::Input { .. } | Request::Layout { .. } | Request::Pause
         ) {
             self.status.error = None;
         }
@@ -549,6 +552,26 @@ impl Worker {
             Request::Disable => {
                 self.restore.cancel();
                 self.stop(gate);
+            }
+            Request::Edge { token, side, .. } => {
+                if let (Some(s), Some(mirror)) = (&self.session, &self.mirror)
+                    && self.status.bundled
+                    && token == stamp.token
+                    && stamp == s.stamp
+                    && let Some(picture) = s.idle_pointer()
+                    && gate.allows(stamp, mirror.focused(), false)
+                {
+                    crate::window_size::cross_edge(
+                        window,
+                        &mut self.crossing,
+                        side,
+                        picture,
+                        || gate.allows(stamp, mirror.focused(), false),
+                    )
+                    .map_err(|_| "Cannot move the pointer. Enable control again to retry.")?;
+                } else {
+                    self.crossing = Default::default();
+                }
             }
             Request::Input { token, input, .. } => {
                 if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (

@@ -8,6 +8,7 @@ import {
   type PointerEvent,
 } from "react";
 import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import { EdgeControl } from "./EdgeControl";
 import { AudioControls } from "./AudioControls";
 import { RecordButton } from "./RecordButton";
 import { screenshot } from "./capture";
@@ -570,6 +571,15 @@ export function App() {
                     Set the iPhone hardware keyboard to U.S. Nearside translates
                     Windows characters for that layout.
                   </p>
+                )}
+                {precise && status.token !== null && status.display && (
+                  <EdgeControl
+                    key={"edge-" + status.token}
+                    token={status.token}
+                    revision={status.display.revision}
+                    paused={paused}
+                    onError={setError}
+                  />
                 )}
               </MirrorTools>
             )}

@@ -280,3 +280,60 @@ pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), Strin
     }
     Ok(())
 }
+
+pub fn cross_edge(
+    hwnd: HWND,
+    tracker: &mut nearside::edge::Crossing,
+    side: nearside::edge::Edge,
+    mut picture: Rect,
+    still_active: impl FnOnce() -> bool,
+) -> windows::core::Result<()> {
+    use windows::Win32::{Foundation::POINT, Graphics::Gdi::ClientToScreen};
+    let mut origin = POINT::default();
+    let mut cursor = POINT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetGUIThreadInfo(0, &mut gui)?;
+        if gui.hwndActive != hwnd
+            || !gui.hwndCapture.is_invalid()
+            || !gui.hwndMenuOwner.is_invalid()
+            || !gui.hwndMoveSize.is_invalid()
+        {
+            *tracker = Default::default();
+            return Ok(());
+        }
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).ok()?;
+        ClientToScreen(hwnd, &mut origin).ok()?;
+        picture.x += origin.x;
+        picture.y += origin.y;
+        GetCursorPos(&mut cursor)?;
+        let Some(target) = tracker.sample(
+            side,
+            rect(info.rcMonitor),
+            picture,
+            nearside::geometry::Point {
+                x: cursor.x,
+                y: cursor.y,
+            },
+            std::time::Instant::now(),
+        ) else {
+            return Ok(());
+        };
+        // Never warp into a different window, even if it covers our client area.
+        let hit = WindowFromPoint(POINT {
+            x: target.x,
+            y: target.y,
+        });
+        if GetAncestor(hit, GA_ROOT) == hwnd && still_active() {
+            SetCursorPos(target.x, target.y)?;
+        }
+    }
+    Ok(())
+}

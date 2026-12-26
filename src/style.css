@@ -882,3 +882,47 @@ main.compact {
 .recording:hover:enabled {
   background: #af1e2b;
 }
+.edge-control {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.edge-control small {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 4px;
+}
+.edge-control [role="group"] {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 3px;
+  border-radius: 10px;
+  background: #101115;
+}
+.edge-control button {
+  border: none;
+  background: none;
+  padding: 0;
+  height: 29px;
+  font-size: 12px;
+}
+.edge-control [aria-pressed="true"] {
+  background: #32363e;
+  color: var(--accent);
+  box-shadow: 0 2px 6px #0004;
+}
+@media (max-width: 280px) {
+  .tool-group button {
+    padding: 0 7px;
+    gap: 5px;
+    font-size: 12px;
+    white-space: normal;
+    text-align: left;
+  }
+  .tool-group kbd {
+    font-size: 10px;
+  }
+  .tools .size-title strong {
+    font-size: 15px;
+  }
+}

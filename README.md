@@ -35,6 +35,8 @@ Nearside sends physical keys by default. If your Windows keyboard uses Swiss Ger
 
 **Record screen** captures just the mirror as video-only WebM in **Videos → Nearside**. The first frame sets the recording size. Rotating or folding fits the new picture inside it. Click the red **Stop** button and wait for the save confirmation before closing Nearside. Disconnecting ends the recording. Minimized windows may drop frames and abrupt exits can leave partial files. Verify a short recording on your WebView2 version before relying on it.
 
+**Pointer entry** (experimental) appears in Precise mode with Control on. Choose **Left** or **Right**, close the tools and keep Nearside focused. Hold the cursor at the selected monitor edge for about a quarter second, away from the corners. The cursor moves into the corresponding side of the picture at the same relative height. Move out normally. It never clicks or brings Nearside forward. Use an outside edge on multi-monitor setups. Switching apps pauses detection. Turning off control resets the choice.
+
 ## Use Precise on both Duo displays
 
 The bottom bar has **Home**, **App switcher**, a **Control** switch and **Control settings** (sliders). You can change modes while connected. Select **Precise** and **Apply changes** to update the current view. With input off, use **Enable input**. Nearside keeps your saved choices for each display and orientation. Once you choose Precise, new views use it automatically. Set **Picture ratio** to **Auto** for an uncropped frame.
