@@ -842,3 +842,10 @@ main.compact {
     transition: none;
   }
 }
+.notice.capture-feedback {
+  pointer-events: none;
+  color: #f5f7fb;
+  border-color: #70ebd53d;
+  background: #101a1afa;
+  z-index: 3;
+}

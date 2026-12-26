@@ -124,6 +124,37 @@ async fn drag_mirror(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+#[tauri::command]
+async fn screenshot(
+    app: tauri::AppHandle,
+    controller: State<'_, Controller>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, &'static str> {
+    let stream = request
+        .headers()
+        .get("x-nearside-stream")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or("Missing video source.")?;
+    if !controller.live()
+        || !controller
+            .stream(stream)
+            .is_some_and(|v| v.sender().is_some())
+    {
+        return Err("The mirror disconnected.");
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Missing frame.");
+    };
+    let dir = app
+        .path()
+        .picture_dir()
+        .map_err(|_| "Cannot find Pictures.")?
+        .join("Nearside");
+    nearside::capture::screenshot(&dir, bytes)
+}
+
+#[cfg(windows)]
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -156,7 +187,8 @@ fn main() {
             frame,
             size_window,
             mirror_window,
-            drag_mirror
+            drag_mirror,
+            screenshot
         ])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");

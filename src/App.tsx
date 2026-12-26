@@ -7,7 +7,8 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
@@ -76,6 +77,13 @@ export function App() {
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
   const preciseWheel = useRef(new PreciseWheel());
+  const [notice, setNotice] = useState("");
+  const shooting = useRef(false);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [mode, setMode] = useState(standardWindow);
   const changing = useRef(false);
   const live = status.bundled && status.attached && status.stream !== null;
@@ -173,6 +181,19 @@ export function App() {
     };
   }, [status.bluetooth]);
 
+  const takeShot = useCallback(async () => {
+    if (shooting.current || !live || status.stream === null || !canvas.current)
+      return;
+    shooting.current = true;
+    try {
+      const file = await screenshot(canvas.current, status.stream);
+      setNotice("Saved to Pictures → Nearside → " + file);
+    } catch (e) {
+      setNotice(String(e));
+    } finally {
+      shooting.current = false;
+    }
+  }, [live, status.stream]);
   const changeMode = useCallback(
     async (next: WindowMode) => {
       if (!live || changing.current) return;
@@ -198,6 +219,18 @@ export function App() {
   useEffect(() => {
     if (!live) return;
     function toggle(e: globalThis.KeyboardEvent) {
+      if (
+        e.key === "F8" &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault();
+        if (!e.repeat && !document.querySelector("dialog[open]"))
+          void takeShot();
+        return;
+      }
       if (e.key !== "F11") return;
       e.preventDefault();
       if (!e.repeat && !document.querySelector("dialog[open]"))
@@ -205,7 +238,7 @@ export function App() {
     }
     window.addEventListener("keydown", toggle);
     return () => window.removeEventListener("keydown", toggle);
-  }, [live, mode, changeMode]);
+  }, [live, mode, changeMode, takeShot]);
 
   const measure = useEffectEvent(() => {
     const el = stage.current;
@@ -348,7 +381,7 @@ export function App() {
       event.metaKey ||
       event.altKey ||
       event.nativeEvent.isComposing ||
-      ["Escape", "Tab", "Shift", "F11"].includes(event.key)
+      ["Escape", "Tab", "Shift", "F11", "F8"].includes(event.key)
     )
       return;
     event.preventDefault();
@@ -464,7 +497,19 @@ export function App() {
                 pause={() => send({ type: "pause" })}
                 restoreFocus={focusMirror}
                 onError={setError}
-              />
+              >
+                <div className="tool-group">
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.closest("dialog")?.close();
+                      void takeShot();
+                    }}
+                  >
+                    <Camera />
+                    Screenshot<kbd>F8</kbd>
+                  </button>
+                </div>
+              </MirrorTools>
             )}
           </>
         ) : (
@@ -571,6 +616,11 @@ export function App() {
           input={input}
           restoreFocus={focusMirror}
         />
+      )}
+      {status.attached && notice && !problem && (
+        <div role="status" className="notice capture-feedback">
+          {notice}
+        </div>
       )}
       {status.attached && problem && (
         <div role="alert" className="notice">

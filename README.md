@@ -17,7 +17,7 @@ The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](http
 5. **Switch windows freely.** Losing focus pauses control, releases a held press and discards queued input. The first click back in the picture goes to the phone. Use Alt+Tab or the title bar to return without tapping.
 6. **Press Esc** to turn off input for this session. While control is enabled, resizing, folding or rotating releases held touches and pauses input until the new picture is mapped. Esc keeps input off through these changes. A lost or changed Bluetooth subscription stops control. Select **Enable input** to resume with the same approved phone. **Disconnect** ends video and Bluetooth. To remove future approval, open **Connection help** (?) on the welcome screen and choose **Forget control**.
 
-AirPlay and Bluetooth are independent. Nearside remembers one association in `%LOCALAPPDATA%\Nearside\control.json` as a digest of the AirPlay sender public key and Windows Bluetooth device ID, plus touch settings for portrait and landscape, tracked separately for a detected Duo inner display. A changed identity needs approval again. Forgetting control leaves system pairing intact. Each connection accepts one video stream. Nearside cannot detect every frozen picture. Stop input if the image stalls. There are no global keyboard hooks, network control API, recordings or content logs.
+AirPlay and Bluetooth are independent. Nearside remembers one association in `%LOCALAPPDATA%\Nearside\control.json` as a digest of the AirPlay sender public key and Windows Bluetooth device ID, plus touch settings for portrait and landscape, tracked separately for a detected Duo inner display. A changed identity needs approval again. Forgetting control leaves system pairing intact. Each connection accepts one video stream. Nearside cannot detect every frozen picture. Stop input if the image stalls. There are no global keyboard hooks, network control API, automatic captures or content logs.
 
 With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. They operate entirely on the phone. Nearside does not read or change the Windows clipboard.
 
@@ -26,6 +26,8 @@ With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** se
 ## Mirror tools
 
 Open **…** in the live mirror header. **Always on top** pins the window. **Borderless** (F11) hides the title bar and slides the controls away. Hover at the top or bottom to reveal them and use the top grip to drag the mirror. Both settings reset on disconnect.
+
+**Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside**, without window controls or desktop content. Windows may redirect Pictures to a synced folder.
 
 ## Use Precise on both Duo displays
 

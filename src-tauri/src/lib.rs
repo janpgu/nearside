@@ -1,4 +1,5 @@
 pub mod approval;
+pub mod capture;
 pub mod control;
 pub mod descriptor;
 pub mod geometry;

@@ -890,3 +890,23 @@ it("toggles borderless independently of pinning and restores the normal window o
     pinned: false,
   });
 });
+
+it("saves only the mirror canvas as a PNG without requiring Bluetooth control", async () => {
+  await liveMirror();
+  status.token = null;
+  await tick();
+  const data = new ArrayBuffer(16);
+  const encode = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementation((callback) =>
+      callback({ arrayBuffer: async () => data } as Blob),
+    );
+  calls.mockClear();
+  calls.mockResolvedValue("shot.png");
+  await act(async () => press("F8", "F8"));
+  expect(encode).toHaveBeenCalledWith(expect.any(Function), "image/png");
+  expect(calls.mock.calls).toEqual([
+    ["screenshot", data, { headers: { "x-nearside-stream": "12" } }],
+  ]);
+  expect(document.body.textContent).toContain("shot.png");
+});
