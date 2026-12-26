@@ -8,6 +8,7 @@ import {
   type PointerEvent,
 } from "react";
 import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import { AudioControls } from "./AudioControls";
 import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { Welcome } from "./Welcome";
@@ -490,7 +491,7 @@ export function App() {
                 onError={setError}
               />
             )}
-            {live && (
+            {live && status.stream !== null && (
               <MirrorTools
                 mode={mode}
                 change={changeMode}
@@ -498,6 +499,11 @@ export function App() {
                 restoreFocus={focusMirror}
                 onError={setError}
               >
+                <AudioControls
+                  key={status.stream}
+                  stream={status.stream}
+                  send={send}
+                />
                 <div className="tool-group">
                   <button
                     onClick={(e) => {

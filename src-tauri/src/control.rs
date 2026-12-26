@@ -19,6 +19,10 @@ pub enum Request {
     },
     Detach,
     StartReceiver,
+    Volume {
+        stream: u64,
+        percent: u8,
+    },
     Picture {
         stream: u64,
         inner: bool,
@@ -70,7 +74,7 @@ impl Request {
                 gate.pause()
             }
             Self::Layout { .. } if bundled => gate.pause(),
-            Self::Input { .. } | Self::Enable { .. } => {}
+            Self::Input { .. } | Self::Enable { .. } | Self::Volume { .. } => {}
             Self::Layout { .. }
             | Self::Attach { .. }
             | Self::Detach

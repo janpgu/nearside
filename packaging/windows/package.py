@@ -206,7 +206,7 @@ def stage_notices():
     with (notices / "COMPONENTS.txt").open("w") as file:
         print("UxPlay 1.74 — GPL-3.0 — https://github.com/FDH2/UxPlay", file=file)
         print(
-            "Modified by Nearside on 2026-12-25 for private PIN input, retry limits, receiver shutdown, inline video and sender identification.",
+            "Modified by Nearside on 2026-12-25 and 2026-12-26 for private PIN input, retry limits, receiver shutdown, inline video, sender identification and local audio gain.",
             file=file,
         )
         print("FFmpeg 9.1 — LGPL-2.1-or-later — https://ffmpeg.org", file=file)

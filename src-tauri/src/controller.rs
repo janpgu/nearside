@@ -395,6 +395,15 @@ impl Worker {
                     }
                 }
             }
+            Request::Volume { stream, percent } => {
+                if self.status.stream == Some(stream)
+                    && self.mirror.is_some()
+                    && let Some(receiver) = &mut self.receiver
+                    && let Err(error) = receiver.volume(percent)
+                {
+                    self.status.error = Some(error);
+                }
+            }
             Request::StartReceiver => {
                 if !self.status.bundled || self.mirror.is_some() || self.receiver.is_some() {
                     return Err("Receiver cannot start in this state.".into());

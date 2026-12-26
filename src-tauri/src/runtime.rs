@@ -45,6 +45,19 @@ impl ReceiverProcess {
         Ok(process)
     }
 
+    pub fn volume(&mut self, percent: u8) -> Result<(), String> {
+        if percent > 100 {
+            return Err("Invalid playback volume.".into());
+        }
+        // The GLib loop drains raw gain bytes after the one-time launch PIN.
+        self.child
+            .stdin
+            .as_mut()
+            .ok_or("Receiver stopped.")?
+            .write_all(&[percent])
+            .map_err(|_| "Cannot adjust mirror audio.".into())
+    }
+
     pub fn check(&mut self) -> Result<(), String> {
         match self.child.try_wait() {
             Ok(None) => Ok(()),
@@ -149,6 +162,26 @@ mod tests {
         drop(process);
         assert_eq!(fs::read_to_string(&marker).unwrap(), "stopped");
         fs::remove_file(marker).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn receiver_gets_only_valid_volume_bytes_after_pin() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r#"
+          read -r pin && test "${#pin}" = 4 || exit 1
+          test "$(od -An -tu1 -N3 | xargs)" = "100 0 42"
+        "#,
+        ]);
+        let mut process = ReceiverProcess::start(&mut command).unwrap();
+        assert!(process.volume(101).is_err());
+        for level in [100, 0, 42] {
+            process.volume(level).unwrap();
+        }
+        drop(process.child.stdin.take());
+        assert!(process.child.wait().unwrap().success());
     }
 
     #[cfg(unix)]

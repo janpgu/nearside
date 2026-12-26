@@ -27,6 +27,8 @@ With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** se
 
 Open **…** in the live mirror header. **Always on top** pins the window. **Borderless** (F11) hides the title bar and slides the controls away. Hover at the top or bottom to reveal them and use the top grip to drag the mirror. Both settings reset on disconnect.
 
+**Mirror volume** and **Mute** adjust only the bundled receiver’s playback, independently of Windows master volume and the phone’s volume. New sessions start at 100%.
+
 **Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside**, without window controls or desktop content. Windows may redirect Pictures to a synced folder.
 
 ## Use Precise on both Duo displays
@@ -132,6 +134,6 @@ Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTo
 
 Precise adapts the [absolute mouse report](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/HIDReportMap.swift) and [click timing](https://github.com/xhoantran/iphone-use/blob/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd/Sources/iPhoneUse/Input.swift) from iPhone Use by NewWave AI ([MIT notice](THIRD-PARTY-NOTICES.txt)). Precise waits 60 ms after positioning. Both pointer modes hold a click for at least 80 ms unless interrupted. Each mode releases its own button and retries a failed release once.
 
-The installer includes [UxPlay](https://github.com/FDH2/UxPlay/blob/026f9ba0a59d41002958e32f594c50d4be12c687/LICENSE) as a separate GPLv3 process. The [Windows patch](packaging/windows/uxplay.patch) reads a random per-launch PIN from a private stdin pipe, limits failed attempts, checks for parent exit and supplies the sender key and framed H.264 to Nearside through a private output pipe. Receiver logs are discarded. The PIN stays out of command arguments and files. Its runtime libraries remain separate DLLs. See `receiver/licenses` in the installation for component notices.
+The installer includes [UxPlay](https://github.com/FDH2/UxPlay/blob/026f9ba0a59d41002958e32f594c50d4be12c687/LICENSE) as a separate GPLv3 process. The [Windows patch](packaging/windows/uxplay.patch) reads a random per-launch PIN from a private stdin pipe, limits failed attempts, accepts playback gain on that pipe, checks for parent exit and supplies the sender key and framed H.264 to Nearside through a private output pipe. Receiver logs are discarded. The PIN stays out of command arguments and files. Its runtime libraries remain separate DLLs. See `receiver/licenses` in the installation for component notices.
 
 

@@ -60,6 +60,7 @@ export type Request =
       height: number;
     }
   | { type: "layout"; revision?: number; area: Area; viewport: Area }
+  | { type: "volume"; stream: number; percent: number }
   | { type: "attach"; area: Area }
   | { type: "detach" | "pause" | "disable" | "stopReceiver" | "forget" }
   | { type: "bluetooth"; start: boolean }

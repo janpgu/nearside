@@ -1,10 +1,11 @@
 --- a/uxplay.cpp
 +++ b/uxplay.cpp
-@@ -116,2 +116,3 @@
+@@ -116,2 +116,4 @@
  static bool use_video = true;
 +extern "C" void nearside_open_video_pipe(void);
++extern "C" void nearside_output_level(unsigned int level);
  static unsigned char compression_type = 0;
-@@ -2085,3 +2086,23 @@
+@@ -2085,3 +2087,30 @@
                  unsigned int n = 9999;
 -                if (!get_value(argv[++i], &n)) {
 +                const char *value = argv[++i];
@@ -20,16 +21,23 @@
 +                    // Check for parent exit on the GLib loop without blocking stdio on shutdown.
 +                    g_timeout_add(100, [](gpointer) -> gboolean {
 +                        DWORD available = 0;
-+                        if (!gmainloop || PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0,
-+                                                       NULL, &available, NULL)) {
-+                            return G_SOURCE_CONTINUE;
++                        if (!gmainloop) return G_SOURCE_CONTINUE;
++                        // Nearside, 2026-12-26: after the PIN each byte is a local volume percentage.
++                        HANDLE pipe = GetStdHandle(STD_INPUT_HANDLE);
++                        if (!PeekNamedPipe(pipe, NULL, 0, NULL, &available, NULL)) return handle_signal(NULL);
++                        if (available) {
++                            unsigned char levels[128];
++                            DWORD count = 0;
++                            DWORD size = available < sizeof(levels) ? available : sizeof(levels);
++                            if (!ReadFile(pipe, levels, size, &count, NULL) || !count) return handle_signal(NULL);
++                            if (use_audio && levels[count-1] <= 100) nearside_output_level(levels[count-1]);
 +                        }
-+                        return handle_signal(NULL);
++                        return G_SOURCE_CONTINUE;
 +                    }, NULL);
 +                }
 +                if (!get_value(value, &n)) {
                      fprintf(stderr, "invalid \"-pin %s\"; -pin nnnn : nnnn range [0001:9999], (4 digits)\n", argv[i]);
-@@ -3427,2 +3448,11 @@
+@@ -3427,2 +3456,11 @@
  #endif
 +    // Nearside, 2026-12-25: reserve stdout for framed video before any logging.
 +    bool inline_video = false;
@@ -41,12 +49,12 @@
 +        }
 +    }
      std::vector<char> server_hw_addr;
-@@ -3436,3 +3466,3 @@
+@@ -3436,3 +3474,3 @@
  #ifdef _WIN32
 -    if (!SetConsoleCtrlHandler(CtrlHandler, TRUE)) {
 +    if (GetConsoleWindow() && !SetConsoleCtrlHandler(CtrlHandler, TRUE)) {
          LOGE("Could not set control handler");
-@@ -3612,3 +3642,7 @@
+@@ -3612,3 +3650,7 @@
 
 -    if (videosink == "0") {
 +    if (inline_video) {
@@ -164,3 +172,26 @@
 -void raop_rtp_mirror_start(raop_rtp_mirror_t *raop_rtp_mirror, unsigned short *mirror_data_lport, uint8_t show_client_FPS_data);
 +void raop_rtp_mirror_start(raop_rtp_mirror_t *raop_rtp_mirror, unsigned short *mirror_data_lport, uint8_t show_client_FPS_data, const unsigned char *sender_key);
  void raop_rtp_mirror_stop(raop_rtp_mirror_t *raop_rtp_mirror);
+--- a/renderers/audio_renderer.c
++++ b/renderers/audio_renderer.c
+@@ -164,3 +164,3 @@
+         g_string_append (launch, "audioresample quality=10 ! ");    /* maximum resampling quality for 44.1kHz -> 48kHz audio */
+-        g_string_append (launch, "volume name=volume ! ");
++        g_string_append (launch, "volume name=volume ! volume name=nearside ! ");
+
+@@ -385,2 +385,15 @@
+         }
++    }
++}
++
++/* Nearside, 2026-12-26: keep local output independent of AirPlay volume.
++ * The GLib loop owns the lifetime of the pipelines. */
++void nearside_output_level(unsigned int level) {
++    for (int i = 0; i < NFORMATS; ++i) {
++        if (!renderer_type[i] || !renderer_type[i]->pipeline) continue;
++        GstElement *gain = gst_bin_get_by_name(GST_BIN(renderer_type[i]->pipeline), "nearside");
++        if (gain) {
++            g_object_set(gain, "volume", level / 100.0, NULL);
++            gst_object_unref(gain);
++        }
+     }

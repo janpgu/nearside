@@ -910,3 +910,28 @@ it("saves only the mirror canvas as a PNG without requiring Bluetooth control", 
   ]);
   expect(document.body.textContent).toContain("shot.png");
 });
+
+it("mutes just the current stream and restores the last slider level", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  const slider = document.querySelector<HTMLInputElement>(
+    '[aria-label="Mirror volume"]',
+  )!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(slider, "37");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  calls.mockClear();
+  clickLabel("Mute mirror");
+  clickLabel("Unmute mirror");
+  await act(async () => vi.advanceTimersByTimeAsync(80));
+  expect(calls.mock.calls).toEqual(
+    [0, 37].map((percent) => [
+      "request",
+      { request: { type: "volume", stream: 12, percent } },
+    ]),
+  );
+});
