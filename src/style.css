@@ -795,7 +795,7 @@ main.compact {
   transform: translateY(calc(100% - 6px));
   border-top: 1px solid var(--border);
 }
-.compact :is(header, footer):is(:hover, :focus-within, :has(dialog[open])) {
+.compact :is(header, footer):is(:hover, :has(:focus-visible, dialog[open])) {
   transform: none;
 }
 .compact .grab {

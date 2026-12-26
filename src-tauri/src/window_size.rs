@@ -216,6 +216,24 @@ unsafe extern "system" fn sizing_proc(
 }
 
 pub fn install(hwnd: HWND) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    // Ask Windows to retain rounded corners even without the title bar.
+    // The compositor can decline this hint, e.g. on a remote desktop.
+    let corners = DWMWCP_ROUND;
+    if unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            std::ptr::from_ref(&corners).cast(),
+            size_of_val(&corners) as u32,
+        )
+    }
+    .is_err()
+    {
+        eprintln!("Windows could not apply the mirror corner preference.");
+    }
     if let Some(data) = preferences_path().and_then(|p| fs::read(p).ok()) {
         let saved = Placement::decode(&data);
         PLACEMENT.set(saved);
