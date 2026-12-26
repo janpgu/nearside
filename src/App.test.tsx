@@ -942,6 +942,9 @@ it("assigns spare buttons without transferring and keeps triggers opt-in and exc
   expect(buttons.checked).toBe(true);
   status.available[0] = false;
   await tick();
+  expect(button("From PC · Button 2").disabled).toBe(false);
+  status.available[4] = false;
+  await tick();
   expect(button("From PC · Button 2").disabled).toBe(true);
   await act(async () => buttons.click());
   expect(calls).toHaveBeenLastCalledWith("clipboard", {
@@ -950,6 +953,43 @@ it("assigns spare buttons without transferring and keeps triggers opt-in and exc
   });
   expect(buttons.disabled).toBe(true);
   expect(keys.checked).toBe(false);
+});
+
+it("reports Bluetooth confirmation only after assignment completes and shows failures inline", async () => {
+  await activeMirror();
+  const paired = { ...clipInfo, paired: clipInfo.addresses[0] };
+  calls.mockImplementation(async (command) => {
+    if (command === "status") return structuredClone(status);
+    if (command === "clipboard") return paired;
+  });
+  await act(async () => clickLabel("Universal Clipboard"));
+  const assign = button("From PC · Button 2");
+  const section = assign.closest("details")!;
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(assign.disabled).toBe(true);
+  expect(section.textContent).toContain("Input paused");
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  let confirm!: (value: typeof paired) => void;
+  calls.mockReturnValueOnce(
+    new Promise<typeof paired>((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  act(() => assign.click());
+  expect(section.textContent).toContain("Sending over Bluetooth");
+  expect(section.textContent).not.toContain("sent over Bluetooth");
+  await act(async () => confirm(paired));
+  expect(section.textContent).toContain("Button 2 sent over Bluetooth");
+  calls.mockRejectedValueOnce("Trigger interrupted");
+  await act(async () => assign.click());
+  expect(section.textContent).not.toContain("sent over Bluetooth");
+  expect(section.querySelector('[role="alert"]')?.textContent).toBe(
+    "Trigger interrupted",
+  );
 });
 
 it("uses separate transfer hotkeys only on the active mirror and never auto-pastes", async () => {

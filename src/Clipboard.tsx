@@ -28,6 +28,8 @@ export function ClipboardPanel({
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState<ClipboardAction["type"]>();
   const [problem, setProblem] = useState("");
+  const [assignment, setAssignment] =
+    useState<Extract<ClipboardAction, { type: "assign" }>>();
   const [notice, setNotice] = useState("");
   const address = selected || info?.paired || info?.addresses[0] || "";
   const pending = busy === "send" || busy === "receive";
@@ -50,6 +52,7 @@ export function ClipboardPanel({
     if (busy || paused) return;
     const { type } = action;
     setBusy(type);
+    setAssignment(type === "assign" ? action : undefined);
     setProblem("");
     setNotice("");
     if (type === "inspect") setInfo(undefined);
@@ -102,6 +105,7 @@ export function ClipboardPanel({
   const close = () => {
     if (busy === "pair") pause();
     setProblem("");
+    setAssignment(undefined);
     panel.current?.close();
   };
   return (
@@ -124,6 +128,7 @@ export function ClipboardPanel({
         ref={panel}
         onClose={() => {
           setVisible(false);
+          setAssignment(undefined);
           restoreFocus();
         }}
       >
@@ -178,6 +183,9 @@ export function ClipboardPanel({
                 const buttons = trigger === "buttons";
                 const available = buttons ? pointer : keyboard;
                 const enabled = info.trigger === trigger;
+                const labels = buttons
+                  ? ["Button 2", "Button 3"]
+                  : ["Ctrl+Shift+8", "Ctrl+Shift+9"];
                 return (
                   <details key={trigger}>
                     <summary>
@@ -214,16 +222,25 @@ export function ClipboardPanel({
                           }
                         >
                           {receive ? "To PC" : "From PC"} ·{" "}
-                          {buttons
-                            ? receive
-                              ? "Button 3"
-                              : "Button 2"
-                            : receive
-                              ? "Ctrl+Shift+9"
-                              : "Ctrl+Shift+8"}
+                          {labels[receive ? 1 : 0]}
                         </button>
                       ))}
                     </div>
+                    {paused ? (
+                      <p role="status">Input paused. Keep Nearside in focus.</p>
+                    ) : (
+                      assignment?.trigger === trigger && (
+                        <p
+                          role={problem ? "alert" : "status"}
+                          className={problem ? "error" : undefined}
+                        >
+                          {problem ||
+                            (busy === "assign"
+                              ? "Sending over Bluetooth…"
+                              : `${labels[assignment.receive ? 1 : 0]} sent over Bluetooth. Check the iPhone for a list of actions.`)}
+                        </p>
+                      )
+                    )}
                     {!available && (
                       <p>
                         {buttons ? "Mouse" : "Keyboard"} unavailable over
@@ -336,7 +353,7 @@ export function ClipboardPanel({
             </>
           ))
         )}
-        {problem && (
+        {problem && !assignment && (
           <p role="alert" className="error">
             {problem}
           </p>

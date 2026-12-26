@@ -240,7 +240,7 @@ async fn transfer(
     }
     if let Some(trigger) = trigger {
         let receive = matches!(request, Transfer::Receive { .. });
-        controller.trigger_shortcut(token, trigger, receive)?;
+        controller.trigger_shortcut(token, trigger, receive).await?;
     }
     let (stream, peer) = listener.accept().await.map_err(|_| NETWORK)?;
     drop(listener);
@@ -314,7 +314,7 @@ pub async fn clipboard(
         }
         Action::Assign { trigger, receive } => {
             saved.as_ref().ok_or(UNPAIRED)?;
-            controller.trigger_shortcut(token, trigger, receive)?;
+            controller.trigger_shortcut(token, trigger, receive).await?;
         }
         Action::Automate { trigger } => {
             let pair = saved.as_mut().ok_or(UNPAIRED)?;

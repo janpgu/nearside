@@ -145,22 +145,32 @@ impl Controller {
         Ok(access)
     }
 
-    pub fn trigger_shortcut(
+    pub async fn trigger_shortcut(
         &self,
         token: u64,
         trigger: ShortcutTrigger,
         receive: bool,
     ) -> Result<(), &'static str> {
         let status = self.status();
-        if status.token != Some(token) || !status.available[trigger.report() as usize - 1] {
+        let mode = status.active_settings.ok_or("Enable control first.")?.mode;
+        if status.token != Some(token) || !status.available[trigger.report(mode) as usize - 1] {
             return Err("Shortcut trigger unavailable. Switch to manual mode and retry.");
         }
+        let (sent, result) = tokio::sync::oneshot::channel();
         self.dispatch(Request::Input {
             revision: status.display.map(|display| display.revision),
             token,
-            input: nearside::input::Input::Shortcut { trigger, receive },
+            input: nearside::input::Input::Shortcut {
+                trigger,
+                receive,
+                sent,
+            },
         })
-        .map_err(|_| "Cannot trigger the iPhone Shortcut.")
+        .map_err(|_| "Cannot trigger the iPhone Shortcut.")?;
+        tokio::time::timeout(Duration::from_secs(3), result)
+            .await
+            .map_err(|_| "Bluetooth did not confirm the trigger in time.")?
+            .map_err(|_| "Trigger interrupted. Check focus and Bluetooth, then retry.")
     }
 
     pub fn pause(&self) {

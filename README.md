@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. Manual text transfers worked in both directions. Full Keyboard Access intercepted Space and the From PC hotkey did not start a transfer in Notes. AssistiveTouch Shortcut triggers, image transfers, window restoration, physical sizing and latency still need device tests.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. Manual text transfers worked in both directions. Full Keyboard Access intercepted Space and the From PC hotkey did not start a transfer in Notes. On 0.7.1, the Duo stayed on the button prompt for both AssistiveTouch Shortcut triggers. The 0.7.2 Precise fix, image transfers, window restoration, physical sizing and latency still need device tests.
 
 ## Try it on Windows
 
@@ -53,6 +53,8 @@ Transfers default to manual. Enabling one trigger replaces the other. Turn off t
 1. Leave Full Keyboard Access off. In Nearside open **Universal Clipboard → AssistiveTouch buttons**. On the iPhone, go to [Settings → Accessibility → Touch → AssistiveTouch → Devices](https://support.apple.com/en-us/111775) and select the PC. Keep Button 1 for normal taps.
 2. Tap **Customize Additional Buttons** on the phone. Only while iPhone waits for a button, click **From PC · Button 2** in Nearside. Select **From PC** under Shortcuts on the phone. Repeat for **To PC · Button 3**. If the buttons already appear, edit their assignments directly. Skip this setup if you use either button for another action.
 3. Check **Use assigned buttons** only after mapping both. Nearside now sends a virtual mouse button when you start a transfer. In Notes, check Space, arrows and both transfer hotkeys. If the Shortcut doesn't run, launch it manually within 45 seconds. If iOS doesn't offer Shortcuts, leave automation off.
+
+**Sent over Bluetooth** confirms that Windows accepted the press and release. Wait for the action list on the iPhone before continuing. If the prompt stays open, check whether Buttons 2 and 3 are already listed under the PC. Leave automation off if iOS ignores the buttons. In Precise mode the buttons use the same Bluetooth mouse as normal clicks, at the last pointer position or the center before the first movement.
 
 **Keyboard automation** remains available for existing setups. In [Full Keyboard Access](https://support.apple.com/guide/iphone/control-iphone-with-an-external-keyboard-ipha4375873f/ios) → Commands, select From PC and use Nearside's Ctrl+Shift+8 assignment button while iPhone waits for keys. Repeat for To PC with Ctrl+Shift+9. Select **Use assigned keys**. If Space or arrow keys stop working, uncheck it and turn off Full Keyboard Access.
 
