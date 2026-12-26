@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks and scrolling worked on the iPhone Duo with AssistiveTouch on. Clicks worked folded and unfolded. **Zoom tap** worked only on the outer display. Window restoration, physical sizing and latency still need device tests.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks and scrolling worked on the iPhone Duo with AssistiveTouch on. Clicks worked folded and unfolded. **Zoom tap** worked only on the outer display. The 0.9 mirror tools, window restoration, physical sizing and latency still need device tests.
 
 ## Try it on Windows
 
@@ -29,13 +29,13 @@ Open **…** in the live mirror header. **Always on top** pins the window. **Bor
 
 **Mirror volume** and **Mute** adjust only the bundled receiver’s playback, independently of Windows master volume and the phone’s volume. New sessions start at 100%.
 
-**Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside**, without window controls or desktop content. Windows may redirect Pictures to a synced folder.
+**Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside**, without window controls or desktop content. Windows may redirect Pictures or Videos to a synced folder.
 
 Nearside sends physical keys by default. If your Windows keyboard uses Swiss German or German, select **Swiss German / German** and set the iPhone hardware keyboard to **U.S.** This maps Windows characters to US keys and [Option accents](https://support.apple.com/en-ie/guide/ipad/ipadb05adc28/27/ipados/27). Test Y/Z, äöü, ÄÖÜ, ß, éèà, @ and € in Notes. AltGr depends on WebView2 reporting AltGraph. IME composition and arbitrary Unicode are unsupported. Leave physical mode on if the hardware layouts already match.
 
 **Record screen** captures just the mirror as video-only WebM in **Videos → Nearside**. The first frame sets the recording size. Rotating or folding fits the new picture inside it. Click the red **Stop** button and wait for the save confirmation before closing Nearside. Disconnecting ends the recording. Minimized windows may drop frames and abrupt exits can leave partial files. Verify a short recording on your WebView2 version before relying on it.
 
-**Pointer entry** (experimental) appears in Precise mode with Control on. Choose **Left** or **Right**, close the tools and keep Nearside focused. Hold the cursor at the selected monitor edge for about a quarter second, away from the corners. The cursor moves into the corresponding side of the picture at the same relative height. Move out normally. It never clicks or brings Nearside forward. Use an outside edge on multi-monitor setups. Switching apps pauses detection. Turning off control resets the choice.
+**Pointer entry** (experimental) appears in Precise mode with Control on. Choose **Left** or **Right**, close the tools and keep Nearside focused. Hold the cursor at the selected monitor edge for about a quarter second, away from the corners. The right edge enters the left side of the picture and vice versa, at the same relative height. Move out normally. It never clicks or brings Nearside forward. Use an outside edge on multi-monitor setups. Switching apps pauses detection. Turning off control resets the choice.
 
 ## Use Precise on both Duo displays
 
@@ -66,6 +66,8 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 
 - **Duo inner display.** Precise sends position, press, drag and release through one absolute Bluetooth mouse report. The separate Zoom tap digitizer has no display selector. A [physical Duo report](https://github.com/RayrenSX/iPhoneMirror/issues/97#issuecomment-7066222567) describes selecting a touch surface through Apple's developer services. Nearside uses Bluetooth and requires no developer services.
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Try another sender or another Bluetooth subscriber, then repeat after **Forget control**. Each should require explicit approval. Confirm that disconnecting stops the receiver.
+- Press **F11**, reveal both toolbars and drag the grip. Pin the mirror, switch apps and verify that typing and pointer entry pause. Press **Esc** with the picture focused and verify that pointer entry resets. Disconnect and check that the title bar returns and the window unpins.
+- Mute and restore mirror volume while another Windows app plays sound. Capture a PNG with **F8** and record a short rotation or fold. Play the WebM and check that it is silent, keeps the picture in proportion and excludes the desktop and toolbars.
 - Click **7**, **9** and **÷** in Calculator, then test basic US-layout typing with Shift, arrows, space, Enter and Backspace in a blank note. Try a long press, a drag and scrolling in both directions. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
 - If the PC is missing from iPhone Bluetooth settings, check that the desktop's external Wi-Fi/Bluetooth antenna is attached, even on Ethernet. Connecting the antenna resolved discovery on the test PC. Keep one instance of Nearside open and check **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.
 - If the iPhone says **Connected** but Nearside still asks you to select the PC, check for a second entry with the PC's name in **Settings → Bluetooth**. Both entries may need pairing. Only accept requests you can verify on your own devices.
