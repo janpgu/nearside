@@ -48,6 +48,7 @@ export type Input =
   | { type: "up" | "leave" }
   | { type: "wheel"; point: Point; down: boolean }
   | { type: "key"; code: string; shift: boolean }
+  | { type: "character"; value: string }
   | { type: "edit"; paste: boolean }
   | { type: "home"; twice: boolean };
 

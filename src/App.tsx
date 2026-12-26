@@ -78,6 +78,13 @@ export function App() {
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
   const preciseWheel = useRef(new PreciseWheel());
+  const [translateKeys, setTranslateKeys] = useState(() => {
+    try {
+      return localStorage.getItem("keyboard") === "qwertz";
+    } catch {
+      return false;
+    }
+  });
   const [notice, setNotice] = useState("");
   const shooting = useRef(false);
   useEffect(() => {
@@ -376,6 +383,22 @@ export function App() {
       return;
     }
     if (
+      translateKeys &&
+      status.bundled &&
+      keyboard &&
+      armed &&
+      !event.nativeEvent.isComposing &&
+      !event.metaKey &&
+      ((!event.ctrlKey && !event.altKey) || event.getModifierState("AltGraph"))
+    ) {
+      if (event.key === "Dead") return;
+      if (event.key.length === 1) {
+        event.preventDefault();
+        input({ type: "character", value: event.key });
+        return;
+      }
+    }
+    if (
       !armed ||
       !keyboard ||
       event.ctrlKey ||
@@ -515,6 +538,32 @@ export function App() {
                     Screenshot<kbd>F8</kbd>
                   </button>
                 </div>
+                <div className="tool-group">
+                  <button
+                    role="switch"
+                    aria-checked={translateKeys}
+                    onClick={() => {
+                      setTranslateKeys(!translateKeys);
+                      try {
+                        localStorage.setItem(
+                          "keyboard",
+                          translateKeys ? "physical" : "qwertz",
+                        );
+                      } catch {
+                        setError("Could not save your keyboard preference.");
+                      }
+                    }}
+                  >
+                    Swiss German / German
+                    <i />
+                  </button>
+                </div>
+                {translateKeys && (
+                  <p>
+                    Set the iPhone hardware keyboard to U.S. Nearside translates
+                    Windows characters for that layout.
+                  </p>
+                )}
               </MirrorTools>
             )}
           </>

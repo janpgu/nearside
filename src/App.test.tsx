@@ -935,3 +935,25 @@ it("mutes just the current stream and restores the last slider level", async () 
     ]),
   );
 });
+
+it("uses the typed QWERTZ character while leaving Ctrl shortcuts alone", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  act(() => button("Swiss German").click());
+  clickLabel("Close mirror tools");
+  calls.mockClear();
+  press("z", "KeyY");
+  press("ü", "BracketLeft");
+  press("k", "KeyK", true);
+  press("ArrowUp", "ArrowUp");
+  expect(
+    calls.mock.calls.map(
+      ([, args]) => (args as { request: { input: unknown } }).request.input,
+    ),
+  ).toEqual([
+    { type: "character", value: "z" },
+    { type: "character", value: "ü" },
+    { type: "key", code: "ArrowUp", shift: false },
+  ]);
+  localStorage.removeItem("keyboard");
+});

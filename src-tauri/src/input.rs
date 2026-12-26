@@ -107,6 +107,7 @@ pub enum Input {
     Leave,
     Wheel { point: Point, down: bool },
     Key { code: String, shift: bool },
+    Character { value: char },
     Home { twice: bool },
     Edit { paste: bool },
 }
@@ -294,6 +295,14 @@ impl Session {
                     _ => {}
                 }
                 self.lift(out)?;
+            }
+            Input::Character { value } => {
+                if let Some((first, second)) = reports::character(value) {
+                    pulse(out, Report::Keyboard, &first)?;
+                    if let Some(keys) = second {
+                        pulse(out, Report::Keyboard, &keys)?;
+                    }
+                }
             }
             Input::Key { code, shift } => {
                 if let Some(bytes) = reports::key(&code, shift) {
@@ -1072,6 +1081,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn umlaut_releases_option_before_typing_the_letter() {
+        let out = Sink::default();
+        session()
+            .handle(Input::Character { value: 'ö' }, &out)
+            .unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                [4, 0, 24, 0, 0, 0, 0, 0],
+                [0; 8],
+                [0, 0, 18, 0, 0, 0, 0, 0],
+                [0; 8]
+            ]
+        );
+    }
     #[test]
     fn copy_releases_command() {
         let out = Sink::default();
