@@ -227,9 +227,9 @@ impl Session {
     fn lift(&mut self, out: &impl Output) -> Result<(), SendError> {
         match self.held.take() {
             None => Ok(()),
-            Some(Held::Mouse { .. }) => release_button(out, Report::Mouse, Report::Mouse.idle()),
+            Some(Held::Mouse { .. }) => release_report(out, Report::Mouse, Report::Mouse.idle()),
             Some(Held::Absolute { at, .. }) => {
-                release_button(out, Report::Absolute, &reports::absolute(at, false, 0))
+                release_report(out, Report::Absolute, &reports::absolute(at, false, 0))
             }
             Some(Held::Touch { at, .. }) => {
                 // A lifted contact retains its final position. A separate report
@@ -346,13 +346,9 @@ impl Session {
                     pulse(out, Report::Keyboard, &bytes)?;
                 }
             }
-            Input::Edit { paste } if self.held.is_none() => {
-                // Command + V / C. A paste is always a separate user action.
-                pulse(
-                    out,
-                    Report::Keyboard,
-                    &[8, 0, if paste { 25 } else { 6 }, 0, 0, 0, 0, 0],
-                )?;
+            Input::Edit { paste: true } if self.held.is_none() => paste(out)?,
+            Input::Edit { paste: false } if self.held.is_none() => {
+                pulse(out, Report::Keyboard, &[8, 0, 6, 0, 0, 0, 0, 0])?;
             }
             Input::Shortcut {
                 trigger,
@@ -444,9 +440,9 @@ impl Session {
     }
 }
 
-// Retry only a failed button-up. The transport rechecks the paired target and
+// Retry only a failed release. The transport rechecks the paired target and
 // subscription revision on each attempt. A press must never be replayed.
-fn release_button(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendError> {
+fn release_report(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendError> {
     match out.send(report, bytes, true) {
         Err(SendError::Transport(_)) => out.send(report, bytes, true),
         result => result,
@@ -468,7 +464,7 @@ fn shortcut_button<const N: usize>(
     if press.is_ok() {
         out.wait_until(out.now() + Duration::from_millis(80));
     }
-    let release = release_button(out, report, &up);
+    let release = release_report(out, report, &up);
     press.and(release)
 }
 
@@ -476,6 +472,30 @@ fn aim(out: &impl Output, at: (u16, u16)) -> Result<(), SendError> {
     out.send(Report::Absolute, &reports::absolute(at, false, 0), false)?;
     out.wait_until(out.now() + Duration::from_millis(60));
     Ok(())
+}
+
+// A user pressing Ctrl+V on Windows maps to a physical Command-V chord.
+// Keep every non-neutral report focus-gated, including the release of V.
+fn paste(out: &impl Output) -> Result<(), SendError> {
+    const COMMAND: [u8; 8] = [8, 0, 0, 0, 0, 0, 0, 0];
+    const COMMAND_V: [u8; 8] = [8, 0, 25, 0, 0, 0, 0, 0];
+    let report = Report::Keyboard;
+    let mut result = out.send(report, &COMMAND, false);
+    if result == Err(SendError::Interrupted) {
+        return result;
+    }
+    for (delay, keys) in [(30, COMMAND_V), (40, COMMAND)] {
+        if result.is_err() {
+            break;
+        }
+        out.wait_until(out.now() + Duration::from_millis(delay));
+        result = out.send(report, &keys, false);
+    }
+    if result.is_ok() {
+        out.wait_until(out.now() + Duration::from_millis(25));
+    }
+    let release = release_report(out, report, report.idle());
+    release.and(result)
 }
 
 fn pulse(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendError> {
@@ -1221,12 +1241,72 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_chords_release_all_modifiers() {
-        for (paste, key) in [(true, 25), (false, 6)] {
-            let out = Sink::default();
-            session().handle(Input::Edit { paste }, &out).unwrap();
-            assert_eq!(*out.0.borrow(), [[8, 0, key, 0, 0, 0, 0, 0], [0; 8]]);
+    fn paste_presses_command_before_v_and_releases_it_last() {
+        use Event::{Delay, Frame};
+        let out = PointerLog::default();
+        session().handle(Input::Edit { paste: true }, &out).unwrap();
+        let command = vec![8, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                Frame(Report::Keyboard, command.clone(), false),
+                Delay(30),
+                Frame(Report::Keyboard, vec![8, 0, 25, 0, 0, 0, 0, 0], false),
+                Delay(40),
+                Frame(Report::Keyboard, command, false),
+                Delay(25),
+                Frame(Report::Keyboard, vec![0; 8], true),
+            ]
+        );
+    }
+
+    #[test]
+    fn interrupted_paste_clears_command_without_replaying_v() {
+        struct InterruptedPaste {
+            frames: Sink,
+            fail_at: usize,
         }
+        impl Output for InterruptedPaste {
+            fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
+                assert_eq!(report, Report::Keyboard);
+                assert_eq!(release, bytes == report.idle());
+                if !release && self.frames.0.borrow().len() == self.fail_at {
+                    return Err(SendError::Interrupted);
+                }
+                self.frames.send(report, bytes, release)
+            }
+            fn wait(&self, _: u64) {}
+        }
+        for fail_at in 0..3 {
+            let out = InterruptedPaste {
+                frames: Sink::default(),
+                fail_at,
+            };
+            assert_eq!(
+                session().handle(Input::Edit { paste: true }, &out),
+                Err(SendError::Interrupted)
+            );
+            let frames = out.frames.0.borrow();
+            if fail_at == 0 {
+                assert!(frames.is_empty());
+            } else {
+                assert_eq!(frames.len(), fail_at + 1);
+                assert_eq!(frames.last().unwrap(), Report::Keyboard.idle());
+                assert_eq!(
+                    frames.iter().filter(|frame| frame[2] == 25).count(),
+                    usize::from(fail_at == 2)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_chords_release_all_modifiers() {
+        let out = Sink::default();
+        session()
+            .handle(Input::Edit { paste: false }, &out)
+            .unwrap();
+        assert_eq!(*out.0.borrow(), [[8, 0, 6, 0, 0, 0, 0, 0], [0; 8]]);
         for (receive, key) in [(false, 37), (true, 38)] {
             let out = Sink::default();
             let (input, mut sent) = shortcut(ShortcutTrigger::Keyboard, receive);

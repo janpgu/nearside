@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. Manual text transfers worked in both directions. Full Keyboard Access intercepted Space and the From PC hotkey did not start a transfer in Notes. On 0.7.1, the Duo stayed on the button prompt for both AssistiveTouch Shortcut triggers. The 0.7.2 Precise fix, image transfers, window restoration, physical sizing and latency still need device tests.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks and scrolling worked on the iPhone Duo with AssistiveTouch on. Clicks worked folded and unfolded. **Zoom tap** worked only on the outer display. Window restoration, physical sizing and latency still need device tests.
 
 ## Try it on Windows
 
@@ -30,6 +30,10 @@ Transfer one item at a time with the bundled app and an approved, focused mirror
 | Ctrl+C or Ctrl+V | Copy or paste on the iPhone using its Bluetooth keyboard |
 
 Copy first, transfer second, then paste once the Shortcut finishes. A successful send means the data left Nearside. It cannot confirm iOS permission prompts or a completed paste.
+
+**Duo test results** — Manual text transfers worked both ways. Full Keyboard Access intercepted Space and failed to trigger **From PC** in Notes. With 0.7.2, both AssistiveTouch buttons could be assigned and **From PC** ran automatically. Automatic **To PC** and images still need testing.
+
+**Paste prompts** — On 0.7.2, Ctrl+V prompted across apps. Selecting **Paste** from the text menu in Notes worked without prompting. Version 0.7.3 sends [Command-V](https://developer.apple.com/documentation/uikit/uipasteboard) by pressing Command first and releasing it last. The effect on permission prompts is unverified. Check the destination app before approving. Nearside never answers permission prompts.
 
 ### Pair Shortcuts once
 
