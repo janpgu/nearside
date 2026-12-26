@@ -33,6 +33,8 @@ Open **…** in the live mirror header. **Always on top** pins the window. **Bor
 
 Nearside sends physical keys by default. If your Windows keyboard uses Swiss German or German, select **Swiss German / German** and set the iPhone hardware keyboard to **U.S.** This maps Windows characters to US keys and [Option accents](https://support.apple.com/en-ie/guide/ipad/ipadb05adc28/27/ipados/27). Test Y/Z, äöü, ÄÖÜ, ß, éèà, @ and € in Notes. AltGr depends on WebView2 reporting AltGraph. IME composition and arbitrary Unicode are unsupported. Leave physical mode on if the hardware layouts already match.
 
+**Record screen** captures just the mirror as video-only WebM in **Videos → Nearside**. The first frame sets the recording size. Rotating or folding fits the new picture inside it. Click the red **Stop** button and wait for the save confirmation before closing Nearside. Disconnecting ends the recording. Minimized windows may drop frames and abrupt exits can leave partial files. Verify a short recording on your WebView2 version before relying on it.
+
 ## Use Precise on both Duo displays
 
 The bottom bar has **Home**, **App switcher**, a **Control** switch and **Control settings** (sliders). You can change modes while connected. Select **Precise** and **Apply changes** to update the current view. With input off, use **Enable input**. Nearside keeps your saved choices for each display and orientation. Once you choose Precise, new views use it automatically. Set **Picture ratio** to **Auto** for an uncropped frame.

@@ -40,9 +40,94 @@ pub fn screenshot(dir: &Path, bytes: &[u8]) -> Result<String, &'static str> {
     Ok(name)
 }
 
+#[derive(Default)]
+pub struct Recorder(Option<Recording>);
+
+struct Recording {
+    id: String,
+    dir: std::path::PathBuf,
+    output: Option<(File, String)>,
+}
+
+impl Recorder {
+    pub fn begin(&mut self, dir: std::path::PathBuf) -> Result<String, &'static str> {
+        if self.0.is_some() {
+            return Err("Finish the current recording first.");
+        }
+        let id = getrandom::u64()
+            .map_err(|_| "Cannot start recording.")?
+            .to_string();
+        self.0 = Some(Recording {
+            id: id.clone(),
+            dir,
+            output: None,
+        });
+        Ok(id)
+    }
+
+    pub fn append(&mut self, id: &str, data: &[u8]) -> Result<(), &'static str> {
+        let run = self
+            .0
+            .as_mut()
+            .filter(|run| run.id == id)
+            .ok_or("Recording ended.")?;
+        if data.is_empty() || data.len() > 16 * 1024 * 1024 {
+            return Err("Invalid recording chunk.");
+        }
+        if run.output.is_none() {
+            if !data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+                return Err("Expected WebM video.");
+            }
+            run.output =
+                Some(create(&run.dir, "webm").map_err(|_| "Cannot create recording in Videos.")?);
+        }
+        let (file, _) = run.output.as_mut().ok_or("No video file.")?;
+        file.write_all(data)
+            .map_err(|_| "Recording interrupted. Check available disk space.")
+    }
+
+    pub fn finish(&mut self, id: &str) -> Result<Option<String>, &'static str> {
+        let run = self
+            .0
+            .take_if(|run| run.id == id)
+            .ok_or("Recording ended.")?;
+        if let Some((mut file, name)) = run.output {
+            file.flush().map_err(|_| "Cannot finish recording.")?;
+            Ok(Some(name))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorder_keeps_one_stream_and_ignores_stale_writes() {
+        let dir =
+            std::env::temp_dir().join(format!("nearside-record-{}", getrandom::u64().unwrap()));
+        let mut recorder = Recorder::default();
+        let old = recorder.begin(dir.clone()).unwrap();
+        assert!(recorder.append(&old, b"not a webm").is_err());
+        assert_eq!(recorder.finish(&old), Ok(None));
+        assert!(!dir.exists());
+        let id = recorder.begin(dir.clone()).unwrap();
+        assert!(recorder.begin(dir.clone()).is_err());
+        assert!(recorder.finish(&old).is_err());
+        let header = [0x1a, 0x45, 0xdf, 0xa3];
+        recorder.append(&id, &header).unwrap();
+        assert!(recorder.append(&old, &[9]).is_err());
+        recorder.append(&id, &[4, 5]).unwrap();
+        let name = recorder.finish(&id).unwrap().unwrap();
+        assert!(name.ends_with(".webm"));
+        assert!(recorder.append(&id, &[6]).is_err());
+        assert_eq!(
+            fs::read(dir.join(name)).unwrap(),
+            [0x1a, 0x45, 0xdf, 0xa3, 4, 5]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn screenshots_have_unique_names_and_incomplete_data_is_rejected() {
         let dir =

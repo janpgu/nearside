@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
 import { AudioControls } from "./AudioControls";
+import { RecordButton } from "./RecordButton";
 import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { Welcome } from "./Welcome";
@@ -537,6 +538,12 @@ export function App() {
                     <Camera />
                     Screenshot<kbd>F8</kbd>
                   </button>
+                  <RecordButton
+                    key={status.stream}
+                    stream={status.stream}
+                    canvas={canvas}
+                    notify={setNotice}
+                  />
                 </div>
                 <div className="tool-group">
                   <button
@@ -672,7 +679,7 @@ export function App() {
           restoreFocus={focusMirror}
         />
       )}
-      {status.attached && notice && !problem && (
+      {notice && !problem && (
         <div role="status" className="notice capture-feedback">
           {notice}
         </div>

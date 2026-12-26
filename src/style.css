@@ -859,3 +859,26 @@ main.compact {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+.recording {
+  position: fixed;
+  top: 50px;
+  left: 8px;
+  z-index: 3;
+  gap: 5px;
+  border: 1px solid #ffaba250;
+  background: #791922ee;
+  color: white;
+  border-radius: 20px;
+  height: 27px;
+  font-size: 12px;
+  padding: 0 10px;
+  box-shadow: 0 1px 5px #0005;
+}
+.recording svg {
+  width: 10px;
+  height: 10px;
+  fill: currentColor;
+}
+.recording:hover:enabled {
+  background: #af1e2b;
+}

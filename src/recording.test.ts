@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { fitFrame, record } from "./recording";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.mocked(invoke).mockReset();
+});
+
+it("centers a rotated picture without stretching it", () => {
+  const context = {
+    fillRect: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  const source = Object.assign(document.createElement("canvas"), {
+    width: 800,
+    height: 400,
+  });
+  const target = Object.assign(document.createElement("canvas"), {
+    width: 400,
+    height: 800,
+  });
+  fitFrame(source, target, context);
+  expect(context.fillRect).toHaveBeenCalledWith(0, 0, 400, 800);
+  expect(context.drawImage).toHaveBeenCalledWith(source, 0, 300, 400, 200);
+});
+
+function setup() {
+  vi.useFakeTimers();
+  const track = vi.fn();
+  const canvas = document.createElement("canvas");
+  const context = {
+    fillRect: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
+  const make = document.createElement.bind(document);
+  vi.spyOn(document, "createElement").mockImplementation((tag) =>
+    Object.assign(make(tag), {
+      captureStream: () => ({ getTracks: () => [{ stop: track }] }),
+    }),
+  );
+  class Recorder {
+    static isTypeSupported() {
+      return true;
+    }
+    state = "inactive";
+    ondataavailable!: (event: { data: unknown }) => void;
+    onstop!: () => void;
+    start() {
+      this.state = "recording";
+      this.chunk(1);
+    }
+    chunk(size: number) {
+      this.ondataavailable({
+        data: { size, arrayBuffer: async () => new ArrayBuffer(size) },
+      });
+    }
+    stop() {
+      this.state = "inactive";
+      this.chunk(2);
+      this.onstop();
+    }
+  }
+  vi.stubGlobal("MediaRecorder", Recorder);
+  return { track, canvas };
+}
+it.each([true, false])(
+  "drains the last chunk in order and cleans up on write failure (%s)",
+  async (fail) => {
+    const { track, canvas } = setup();
+    const events: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      events.push(name + (args instanceof ArrayBuffer ? args.byteLength : ""));
+      if (name === "recording_chunk" && fail) throw new Error("disk full");
+      return name === "start_recording" ? "id" : "clip.webm";
+    });
+    const done = vi.fn();
+    const stop = record(canvas, 4, done);
+    await vi.advanceTimersByTimeAsync(100);
+    stop();
+    stop();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(track).toHaveBeenCalled();
+    expect(events).toEqual([
+      "start_recording",
+      "recording_chunk1",
+      ...(fail ? [] : ["recording_chunk2"]),
+      "finish_recording",
+    ]);
+    expect(done).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(fail ? "disk full" : "clip.webm"),
+    );
+  },
+);
+it("does not capture a replacement stream if disconnected during startup", async () => {
+  const { canvas } = setup();
+  const done = vi.fn();
+  const stop = record(canvas, 5, done);
+  stop();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
+    "start_recording",
+    "finish_recording",
+  ]);
+  expect(done).toHaveBeenCalledOnce();
+});

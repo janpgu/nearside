@@ -155,6 +155,67 @@ async fn screenshot(
 }
 
 #[cfg(windows)]
+type Recorder = std::sync::Mutex<nearside::capture::Recorder>;
+
+#[cfg(windows)]
+#[tauri::command]
+fn start_recording(
+    app: tauri::AppHandle,
+    controller: State<'_, Controller>,
+    recorder: State<'_, Recorder>,
+    stream: u64,
+) -> Result<String, &'static str> {
+    if !controller.live()
+        || !controller
+            .stream(stream)
+            .is_some_and(|video| video.sender().is_some())
+    {
+        return Err("Connect a live mirror first.");
+    }
+    let dir = app
+        .path()
+        .video_dir()
+        .map_err(|_| "Cannot find Videos.")?
+        .join("Nearside");
+    recorder
+        .lock()
+        .map_err(|_| "Recorder unavailable.")?
+        .begin(dir)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn recording_chunk(
+    recorder: State<'_, Recorder>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), &'static str> {
+    let id = request
+        .headers()
+        .get("x-nearside-recording")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing recording ID.")?;
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("Missing recording data.");
+    };
+    recorder
+        .lock()
+        .map_err(|_| "Recorder unavailable.")?
+        .append(id, data)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn finish_recording(
+    recorder: State<'_, Recorder>,
+    id: String,
+) -> Result<Option<String>, &'static str> {
+    recorder
+        .lock()
+        .map_err(|_| "Recorder unavailable.")?
+        .finish(&id)
+}
+
+#[cfg(windows)]
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -164,6 +225,7 @@ fn main() {
             if cfg!(feature = "bundled-receiver") {
                 window_size::install(window.hwnd()?)?;
             }
+            app.manage(Recorder::default());
             app.manage(Controller::start(window.hwnd()?));
             Ok(())
         })
@@ -188,7 +250,10 @@ fn main() {
             size_window,
             mirror_window,
             drag_mirror,
-            screenshot
+            screenshot,
+            start_recording,
+            recording_chunk,
+            finish_recording
         ])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");
