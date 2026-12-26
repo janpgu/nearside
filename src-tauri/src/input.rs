@@ -5,7 +5,6 @@ use crate::{
 };
 use serde::Deserialize;
 use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
 
 // Match IceScreenTouch's single-finger timing without delaying a drag or a safety release.
 const MIN_HOLD: Duration = Duration::from_millis(70);
@@ -99,67 +98,17 @@ impl Settings {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ShortcutTrigger {
-    // Pairings saved in 0.7.0 only knew keyboard automation.
-    #[default]
-    Keyboard,
-    Buttons,
-}
-
-impl ShortcutTrigger {
-    pub fn report(self, mode: Mode) -> Report {
-        match self {
-            Self::Keyboard => Report::Keyboard,
-            Self::Buttons if mode == Mode::Precise => Report::Absolute,
-            Self::Buttons => Report::Mouse,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PasteKey {
-    Keyboard,
-    Consumer,
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
-    Down {
-        point: Point,
-    },
-    Move {
-        point: Point,
-    },
+    Down { point: Point },
+    Move { point: Point },
     Up,
     Leave,
-    Wheel {
-        point: Point,
-        down: bool,
-    },
-    Key {
-        code: String,
-        shift: bool,
-    },
-    Home {
-        twice: bool,
-    },
-    Edit {
-        paste: bool,
-    },
-    PasteKey {
-        key: PasteKey,
-    },
-    // Only the native clipboard command can start a configured Shortcut.
-    #[serde(skip)]
-    Shortcut {
-        trigger: ShortcutTrigger,
-        receive: bool,
-        sent: oneshot::Sender<()>,
-    },
+    Wheel { point: Point, down: bool },
+    Key { code: String, shift: bool },
+    Home { twice: bool },
+    Edit { paste: bool },
 }
 
 enum Held {
@@ -173,7 +122,6 @@ pub struct Session {
     pub settings: Settings,
     picture: Rect,
     last: Option<Point>,
-    absolute_position: (u16, u16),
     held: Option<Held>,
     last_lift: Option<Instant>,
 }
@@ -207,7 +155,6 @@ impl Session {
             settings,
             picture: settings.picture(preview),
             last: None,
-            absolute_position: (16384, 16384),
             held: None,
             last_lift: None,
         }
@@ -216,7 +163,6 @@ impl Session {
     pub fn change_view(&mut self, approved: Option<Settings>, available: Subscriptions) -> bool {
         // The worker has already lifted the old gesture before a view change.
         self.picture = Rect::default();
-        self.absolute_position = (16384, 16384);
         self.last = None;
         let Some(settings) = approved.filter(|s| s.supported(available)) else {
             return false;
@@ -291,7 +237,6 @@ impl Session {
                         // A button belongs to its own mouse report. Press and release
                         // on the same device that moved the AssistiveTouch pointer.
                         aim(out, at)?;
-                        self.absolute_position = at;
                         let sent =
                             out.send(Report::Absolute, &reports::absolute(at, true, 0), false);
                         if sent != Err(SendError::Interrupted) {
@@ -319,7 +264,6 @@ impl Session {
                 if precise {
                     let down = matches!(self.held, Some(Held::Absolute { .. }));
                     out.send(Report::Absolute, &reports::absolute(at, down, 0), false)?;
-                    self.absolute_position = at;
                     if let Some(Held::Absolute { at: last, .. }) = &mut self.held {
                         *last = at;
                     }
@@ -360,59 +304,6 @@ impl Session {
             Input::Edit { paste: false } if self.held.is_none() => {
                 pulse(out, Report::Keyboard, &[8, 0, 6, 0, 0, 0, 0, 0])?;
             }
-            Input::PasteKey { key } if self.held.is_none() => {
-                // Both are standard HID Paste usages. Send only the selected one.
-                match key {
-                    PasteKey::Keyboard => press_and_release(
-                        out,
-                        Report::Keyboard,
-                        &[0, 0, 0x7d, 0, 0, 0, 0, 0],
-                        Report::Keyboard.idle(),
-                    )?,
-                    PasteKey::Consumer => press_and_release(
-                        out,
-                        Report::Consumer,
-                        &0x021du16.to_le_bytes(),
-                        Report::Consumer.idle(),
-                    )?,
-                }
-            }
-            Input::Shortcut {
-                trigger,
-                receive,
-                sent,
-            } if self.held.is_none() && !sent.is_closed() => {
-                match trigger {
-                    ShortcutTrigger::Buttons => {
-                        let mask = if receive { 0b100 } else { 0b010 };
-                        if precise {
-                            let at = self.absolute_position;
-                            aim(out, at)?;
-                            if sent.is_closed() {
-                                return Ok(());
-                            }
-                            shortcut_button(
-                                out,
-                                Report::Absolute,
-                                reports::absolute(at, false, 0),
-                                mask,
-                            )?;
-                        } else {
-                            shortcut_button(out, Report::Mouse, [0; 4], mask)?;
-                        }
-                    }
-                    ShortcutTrigger::Keyboard => {
-                        // Control + Shift + 8 (get) or 9 (put) in Full Keyboard Access.
-                        pulse(
-                            out,
-                            Report::Keyboard,
-                            &[3, 0, if receive { 38 } else { 37 }, 0, 0, 0, 0, 0],
-                        )?;
-                    }
-                }
-                // Acknowledge only after the transport accepted both edges.
-                let _ = sent.send(());
-            }
             Input::Home { twice } if self.held.is_none() => {
                 pulse(out, Report::Consumer, &[0x40, 0])?;
                 if twice {
@@ -431,7 +322,6 @@ impl Session {
                         &reports::absolute(at, false, -direction),
                         false,
                     )?;
-                    self.absolute_position = at;
                 } else if self.settings.mode == Mode::Pointer {
                     out.send(
                         Report::Mouse,
@@ -474,34 +364,6 @@ fn release_report(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(),
         Err(SendError::Transport(_)) => out.send(report, bytes, true),
         result => result,
     }
-}
-
-fn shortcut_button<const N: usize>(
-    out: &impl Output,
-    report: Report,
-    up: [u8; N],
-    mask: u8,
-) -> Result<(), SendError> {
-    let mut down = up;
-    down[0] = mask;
-    press_and_release(out, report, &down, &up)
-}
-
-fn press_and_release(
-    out: &impl Output,
-    report: Report,
-    down: &[u8],
-    up: &[u8],
-) -> Result<(), SendError> {
-    let press = out.send(report, down, false);
-    if press == Err(SendError::Interrupted) {
-        return press;
-    }
-    if press.is_ok() {
-        out.wait_until(out.now() + Duration::from_millis(80));
-    }
-    let release = release_report(out, report, up);
-    press.and(release)
 }
 
 fn aim(out: &impl Output, at: (u16, u16)) -> Result<(), SendError> {
@@ -1150,174 +1012,6 @@ mod tests {
         );
     }
 
-    fn shortcut(trigger: ShortcutTrigger, receive: bool) -> (Input, oneshot::Receiver<()>) {
-        let (sent, result) = oneshot::channel();
-        (
-            Input::Shortcut {
-                trigger,
-                receive,
-                sent,
-            },
-            result,
-        )
-    }
-
-    #[test]
-    fn precise_shortcuts_use_the_last_absolute_position_even_after_opening_the_panel() {
-        use Event::{Delay, Frame};
-        for (receive, mask) in [(false, 2), (true, 4)] {
-            let out = PointerLog::default();
-            let mut s = session();
-            s.settings.mode = Mode::Precise;
-            s.handle(
-                Input::Move {
-                    point: Point { x: 100, y: 0 },
-                },
-                &out,
-            )
-            .unwrap();
-            s.pause(&out).unwrap();
-            out.0.borrow_mut().clear();
-            let (input, mut sent) = shortcut(ShortcutTrigger::Buttons, receive);
-            s.handle(input, &out).unwrap();
-            assert_eq!(sent.try_recv(), Ok(()));
-            assert_eq!(
-                ShortcutTrigger::Buttons.report(s.settings.mode),
-                Report::Absolute
-            );
-            assert_eq!(
-                *out.0.borrow(),
-                [
-                    Frame(Report::Absolute, vec![0, 255, 127, 0, 0, 0], false),
-                    Delay(60),
-                    Frame(Report::Absolute, vec![mask, 255, 127, 0, 0, 0], false),
-                    Delay(80),
-                    Frame(Report::Absolute, vec![0, 255, 127, 0, 0, 0], true),
-                ]
-            );
-        }
-    }
-
-    #[test]
-    fn relative_shortcut_buttons_do_not_move_the_pointer_or_send_keys() {
-        use Event::{Delay, Frame};
-        for (receive, mask) in [(false, 2), (true, 4)] {
-            let out = PointerLog::default();
-            let mut s = session();
-            s.settings.mode = Mode::Pointer;
-            let (input, mut sent) = shortcut(ShortcutTrigger::Buttons, receive);
-            s.handle(input, &out).unwrap();
-            assert_eq!(sent.try_recv(), Ok(()));
-            assert_eq!(
-                *out.0.borrow(),
-                [
-                    Frame(Report::Mouse, vec![mask, 0, 0, 0], false),
-                    Delay(80),
-                    Frame(Report::Mouse, vec![0; 4], true),
-                ]
-            );
-        }
-        assert!(
-            serde_json::from_str::<Input>(
-                r#"{"type":"shortcut","trigger":"buttons","receive":false}"#
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn shortcut_cannot_interrupt_a_drag_or_run_after_cancellation() {
-        use oneshot::error::TryRecvError;
-        let out = PointerLog::default();
-        let mut s = session();
-        s.settings.mode = Mode::Pointer;
-        s.handle(
-            Input::Down {
-                point: Point { x: 10, y: 10 },
-            },
-            &out,
-        )
-        .unwrap();
-        let (input, mut sent) = shortcut(ShortcutTrigger::Buttons, true);
-        s.handle(input, &out).unwrap();
-        assert_eq!(sent.try_recv(), Err(TryRecvError::Closed));
-        s.handle(Input::Up, &out).unwrap();
-        let (input, canceled) = shortcut(ShortcutTrigger::Buttons, false);
-        drop(canceled);
-        s.handle(input, &out).unwrap();
-        assert_eq!(
-            *out.0.borrow(),
-            [
-                Event::Frame(Report::Mouse, vec![1, 0, 0, 0], false),
-                Event::Delay(80),
-                Event::Frame(Report::Mouse, vec![0; 4], true),
-            ]
-        );
-    }
-
-    #[test]
-    fn failed_release_never_confirms_a_shortcut_or_repeats_a_press() {
-        struct FailRelease(RefCell<Vec<bool>>);
-        impl Output for FailRelease {
-            fn send(&self, _: Report, _: &[u8], release: bool) -> Result<(), SendError> {
-                self.0.borrow_mut().push(release);
-                if release {
-                    Err(SendError::Transport("disconnected".into()))
-                } else {
-                    Ok(())
-                }
-            }
-            fn wait(&self, _: u64) {}
-        }
-        let out = FailRelease(RefCell::default());
-        let (input, mut sent) = shortcut(ShortcutTrigger::Buttons, true);
-        assert!(session().handle(input, &out).is_err());
-        assert_eq!(sent.try_recv(), Err(oneshot::error::TryRecvError::Closed));
-        assert_eq!(*out.0.borrow(), [false, true, true]);
-    }
-
-    #[test]
-    fn dedicated_paste_sends_only_one_selected_usage_and_releases_it() {
-        use Event::{Delay, Frame};
-        for (key, report, down) in [
-            ("keyboard", Report::Keyboard, vec![0, 0, 125, 0, 0, 0, 0, 0]),
-            ("consumer", Report::Consumer, vec![29, 2]),
-        ] {
-            let input =
-                serde_json::from_value(serde_json::json!({"type":"pasteKey","key":key})).unwrap();
-            let out = PointerLog::default();
-            session().handle(input, &out).unwrap();
-            assert_eq!(
-                *out.0.borrow(),
-                [
-                    Frame(report, down, false),
-                    Delay(80),
-                    Frame(report, report.idle().to_vec(), true),
-                ]
-            );
-        }
-        assert!(serde_json::from_str::<Input>(r#"{"type":"pasteKey","key":"unknown"}"#).is_err());
-    }
-
-    #[test]
-    fn dedicated_paste_ignores_held_pointer() {
-        let out = PointerLog::default();
-        let mut s = session();
-        s.settings.mode = Mode::Precise;
-        s.handle(
-            Input::Down {
-                point: Point { x: 10, y: 15 },
-            },
-            &out,
-        )
-        .unwrap();
-        out.0.borrow_mut().clear();
-        for key in [PasteKey::Keyboard, PasteKey::Consumer] {
-            s.handle(Input::PasteKey { key }, &out).unwrap();
-        }
-        assert!(out.0.borrow().is_empty());
-    }
-
     #[test]
     fn paste_presses_command_before_v_and_releases_it_last() {
         use Event::{Delay, Frame};
@@ -1379,20 +1073,12 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_chords_release_all_modifiers() {
+    fn copy_releases_command() {
         let out = Sink::default();
         session()
             .handle(Input::Edit { paste: false }, &out)
             .unwrap();
         assert_eq!(*out.0.borrow(), [[8, 0, 6, 0, 0, 0, 0, 0], [0; 8]]);
-        for (receive, key) in [(false, 37), (true, 38)] {
-            let out = Sink::default();
-            let (input, mut sent) = shortcut(ShortcutTrigger::Keyboard, receive);
-            session().handle(input, &out).unwrap();
-            assert_eq!(sent.try_recv(), Ok(()));
-            assert_eq!(*out.0.borrow(), [[3, 0, key, 0, 0, 0, 0, 0], [0; 8]]);
-        }
-        assert!(serde_json::from_str::<Input>(r#"{"type":"shortcut","receive":true}"#).is_err());
     }
 
     #[test]

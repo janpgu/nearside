@@ -19,56 +19,9 @@ The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](http
 
 AirPlay and Bluetooth are independent. Nearside remembers one association in `%LOCALAPPDATA%\Nearside\control.json` as a digest of the AirPlay sender public key and Windows Bluetooth device ID, plus touch settings for portrait and landscape, tracked separately for a detected Duo inner display. A changed identity needs approval again. Forgetting control leaves system pairing intact. Each connection accepts one video stream. Nearside cannot detect every frozen picture. Stop input if the image stalls. There are no global keyboard hooks, network control API, recordings or content logs.
 
-## Universal Clipboard (experimental)
+With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. They operate entirely on the phone. Nearside does not read or change the Windows clipboard.
 
-Transfer one item at a time with the bundled app and an approved, focused mirror. The clipboard button appears next to **App switcher** when input is active. There is no background clipboard monitor. Apple Shortcuts setup is manual. Start with harmless text.
-
-| In the focused mirror | Action |
-| --- | --- |
-| Ctrl+Shift+V | Send the current Windows clipboard to **From PC** |
-| Ctrl+Shift+C | Get the current iPhone clipboard through **To PC**, replacing the Windows clipboard |
-| Ctrl+C or Ctrl+V | Copy or paste on the iPhone using its Bluetooth keyboard |
-
-Copy first, transfer second, then paste once the Shortcut finishes. A successful send means the data left Nearside. It cannot confirm iOS permission prompts or a completed paste.
-
-**Duo test results** — Manual text transfers worked both ways. Full Keyboard Access intercepted Space and failed to trigger **From PC** in Notes. With 0.7.2, both AssistiveTouch buttons could be assigned and **From PC** ran automatically. Automatic **To PC** and images still need testing.
-
-**Paste prompts** — On the Duo, Ctrl+V prompted across apps on 0.7.2 and still prompted after the [Command-V](https://developer.apple.com/documentation/uikit/uipasteboard) timing change in 0.7.3. Selecting **Paste** from the text menu in Notes worked without prompting. Check the destination app before approving. Nearside never answers permission prompts.
-
-To compare paste methods, open **Universal Clipboard → Ctrl+V method**. The default is **Command + V**. **Keyboard Paste** sends the [dedicated Paste key](https://developer.apple.com/documentation/uikit/uikeyboardhidusage/keyboardpaste). **Consumer Paste** sends [AC Paste](https://usb.org/sites/default/files/hut1_4.pdf#page=133) through the consumer controls. Both are experimental and iOS may ignore them. The choice lasts for the active control session. It affects only Ctrl+V. Nearside never tries a second method automatically.
-
-For each method, close the panel, transfer a different short phrase with Ctrl+Shift+V and press Ctrl+V once in an empty note. Check for a single paste, a permission prompt or no response.
-
-### Pair Shortcuts once
-
-1. Open **Universal Clipboard**. Choose the private IPv4 address of the PC adapter on the same subnet as the iPhone. If Windows asks, allow Nearside only on your trusted private network. Keep the mirror focused. If a firewall prompt interrupts pairing, retry afterward.
-2. On iPhone, create **From PC** in Shortcuts. Add [Run Script Over SSH](https://matthewcassinelli.com/actions/run-script-over-ssh/) with the shown PC address, port `48371`, user `nearside`, authentication **SSH Key** and script `get`. Use an [Ed25519 key](https://rosemaryorchard.com/blog/shortcuts-adds-support-for-ssh-keys/). Leave Input empty. No Windows account password or Windows SSH service is needed.
-3. Select **Start pairing** in Nearside, then run that single action within 90 seconds. Verify the PC host fingerprint on the phone before trusting it. On the PC compare the displayed phone fingerprint with **SSH Key → SHA256** in the Shortcut and approve only an exact match within two minutes. Pairing sends a fixed sample. It cannot read either clipboard.
-4. Review any [Shortcuts permissions](https://support.apple.com/guide/shortcuts/adjust-privacy-settings-apd961a4fc65/ios) for the local network, scripts and clipboard. If iOS restricts scripts, review [Apple's advanced settings](https://support.apple.com/guide/shortcuts/apdfeb05586f/ios). Only run actions you trust. Stop on any unexpected key change.
-
-### Complete the two Shortcuts
-
-- **From PC** (text first) — After `get`, add **Base64 Encode**, change it to **Decode**, then **Get Text from Input** and **Copy to Clipboard** with **Local Only** enabled. Copy a short sentence on Windows. Press Ctrl+Shift+V in the mirror and run From PC within 45 seconds. Once it finishes, paste into a blank note.
-- **Add images** — After Decode, use **If** on the original SSH result as text. If it begins with `iVBORw0KGgo`, use **Get Images from Input** on the decoded file. Otherwise use **Get Text from Input** on that file. End If and copy the **If Result**. The prefix identifies the PNG sent by Nearside.
-- **To PC** — Create a second Shortcut with **Get Clipboard → Base64 Encode → Run Script Over SSH**. Choose no line breaks. Reuse the same host, port, user and SSH key. Set the script to just `put` and the SSH **Input** field to the encoded result. Never put clipboard data in the script. Copy on iPhone, press Ctrl+Shift+C in the mirror, then run To PC within 45 seconds. Wait for **Copied to Windows** before switching apps.
-
-### Optional Shortcut triggers
-
-Transfers default to manual. Enabling one trigger replaces the other. Turn off the active checkbox to return to manual operation without losing the pairing.
-
-**AssistiveTouch buttons (experimental)**
-
-1. Leave Full Keyboard Access off. In Nearside open **Universal Clipboard → AssistiveTouch buttons**. On the iPhone, go to [Settings → Accessibility → Touch → AssistiveTouch → Devices](https://support.apple.com/en-us/111775) and select the PC. Keep Button 1 for normal taps.
-2. Tap **Customize Additional Buttons** on the phone. Only while iPhone waits for a button, click **From PC · Button 2** in Nearside. Select **From PC** under Shortcuts on the phone. Repeat for **To PC · Button 3**. If the buttons already appear, edit their assignments directly. Skip this setup if you use either button for another action.
-3. Check **Use assigned buttons** only after mapping both. Nearside now sends a virtual mouse button when you start a transfer. In Notes, check Space, arrows and both transfer hotkeys. If the Shortcut doesn't run, launch it manually within 45 seconds. If iOS doesn't offer Shortcuts, leave automation off.
-
-**Sent over Bluetooth** confirms that Windows accepted the press and release. Wait for the action list on the iPhone before continuing. If the prompt stays open, check whether Buttons 2 and 3 are already listed under the PC. Leave automation off if iOS ignores the buttons. In Precise mode the buttons use the same Bluetooth mouse as normal clicks, at the last pointer position or the center before the first movement.
-
-**Keyboard automation** remains available for existing setups. In [Full Keyboard Access](https://support.apple.com/guide/iphone/control-iphone-with-an-external-keyboard-ipha4375873f/ios) → Commands, select From PC and use Nearside's Ctrl+Shift+8 assignment button while iPhone waits for keys. Repeat for To PC with Ctrl+Shift+9. Select **Use assigned keys**. If Space or arrow keys stop working, uncheck it and turn off Full Keyboard Access.
-
-**Limits and privacy.** The app accepts UTF-8 text, PNG and JPEG up to 8 MiB, 16 megapixels and 8192 pixels per side. Convert HEIC to PNG or JPEG in To PC before encoding. Windows text takes precedence when both formats exist. Verify Unicode, newlines and a small screenshot in both directions. Check that switching away, Esc, a fold or a disconnect cancels a waiting transfer. Already sent bytes cannot be recalled.
-
-Nearside opens one temporary SSH connection with [russh](https://docs.rs/russh/) on the selected interface. It accepts only the expected verb and never runs a shell or forwards ports. The Shortcuts key is bound to the approved AirPlay and Bluetooth pair. [Windows DPAPI](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the host key and binding under `%LOCALAPPDATA%\Nearside`. Nearside neither saves nor logs clipboard contents. Other apps with clipboard access may still see them. **Forget clipboard pairing** removes the binding. **Forget control** removes both approvals. If the PC address changes, update both Shortcuts and pair again.
+**Upgrading from 0.7.x** — The installer removes the two obsolete clipboard pairing files and keeps your control and window settings. On iPhone, remove any Nearside button assignments under **AssistiveTouch → Devices → your PC** and delete the **From PC** and **To PC** shortcuts if you created them for Nearside. Keep AssistiveTouch on for Precise.
 
 ## Use Precise on both Duo displays
 

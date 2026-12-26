@@ -5,7 +5,7 @@ use crate::{
 use nearside::{
     approval::{self, Approval, Restore, View},
     control::{Display, Request},
-    input::{Mode, Output, SendError, Session, Settings, ShortcutTrigger},
+    input::{Mode, Output, SendError, Session, Settings},
     reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
     safety::{Gate, Stamp},
@@ -33,8 +33,6 @@ use windows::Win32::{
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    #[serde(skip)]
-    clipboard_target: Option<[u8; 32]>,
     bundled: bool,
     receiver_pin: Option<String>,
     stream: Option<u64>,
@@ -69,37 +67,6 @@ pub struct Controller {
     stopped: Mutex<Receiver<()>>,
 }
 
-#[derive(Clone)]
-pub struct ClipboardAccess {
-    shared: Arc<Shared>,
-    handle: isize,
-    pub target: [u8; 32],
-    stamp: Stamp,
-}
-
-impl ClipboardAccess {
-    pub fn current(&self) -> bool {
-        let status = self.shared.status.lock().unwrap();
-        status.bundled
-            && status.attached
-            && !status.layout_pending
-            && status.token == Some(self.stamp.token)
-            && status.clipboard_target == Some(self.target)
-            && self.shared.gate.allows(
-                self.stamp,
-                unsafe { GetForegroundWindow().0 as isize } == self.handle,
-                false,
-            )
-            && self
-                .shared
-                .video
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|(_, v)| !v.ended())
-    }
-}
-
 impl Controller {
     pub fn start(window: HWND) -> Self {
         let shared = Arc::new(Shared::default());
@@ -124,53 +91,6 @@ impl Controller {
             sender,
             stopped: Mutex::new(stopped),
         }
-    }
-
-    pub fn clipboard_access(&self, token: u64) -> Result<ClipboardAccess, &'static str> {
-        let stamp = self.shared.gate.stamp();
-        let status = self.shared.status.lock().unwrap();
-        let target = status
-            .clipboard_target
-            .ok_or("Enable control for the paired iPhone first.")?;
-        let access = ClipboardAccess {
-            shared: self.shared.clone(),
-            handle: self.handle,
-            target,
-            stamp,
-        };
-        drop(status);
-        if token != stamp.token || !access.current() {
-            return Err("Focus the active iPhone mirror first.");
-        }
-        Ok(access)
-    }
-
-    pub async fn trigger_shortcut(
-        &self,
-        token: u64,
-        trigger: ShortcutTrigger,
-        receive: bool,
-    ) -> Result<(), &'static str> {
-        let status = self.status();
-        let mode = status.active_settings.ok_or("Enable control first.")?.mode;
-        if status.token != Some(token) || !status.available[trigger.report(mode) as usize - 1] {
-            return Err("Shortcut trigger unavailable. Switch to manual mode and retry.");
-        }
-        let (sent, result) = tokio::sync::oneshot::channel();
-        self.dispatch(Request::Input {
-            revision: status.display.map(|display| display.revision),
-            token,
-            input: nearside::input::Input::Shortcut {
-                trigger,
-                receive,
-                sent,
-            },
-        })
-        .map_err(|_| "Cannot trigger the iPhone Shortcut.")?;
-        tokio::time::timeout(Duration::from_secs(3), result)
-            .await
-            .map_err(|_| "Bluetooth did not confirm the trigger in time.")?
-            .map_err(|_| "Trigger interrupted. Check focus and Bluetooth, then retry.")
     }
 
     pub fn pause(&self) {
@@ -527,7 +447,6 @@ impl Worker {
             Request::Forget => {
                 self.restore.cancel();
                 self.stop(gate);
-                crate::windows_clipboard::forget()?;
                 Approval::forget().map_err(|e| format!("Cannot forget phone: {e}"))?;
                 self.approval = None;
             }
@@ -679,7 +598,6 @@ impl Worker {
                 self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
             self.status.remembered = self.approval.is_some();
             self.status.saved_settings = self.saved_settings();
-            self.status.clipboard_target = self.status.saved_settings.and_then(|_| self.target());
             if self.session.is_none() || self.status.layout_pending {
                 self.last_gesture.set(None);
             }

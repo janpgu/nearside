@@ -46,6 +46,13 @@ Section
   WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${REGKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
+  ; Retire only the credentials created by the 0.7.x clipboard experiment.
+  ClearErrors
+  Delete "$LOCALAPPDATA\Nearside\clipboard-phone.bin"
+  Delete "$LOCALAPPDATA\Nearside\clipboard-host.bin"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Could not remove old clipboard pairing files from $LOCALAPPDATA\Nearside." /SD IDOK
+  ${EndIf}
   IfSilent done
   Exec '"$INSTDIR\Nearside.exe"'
   done:

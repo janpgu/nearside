@@ -43,15 +43,12 @@ interface Area extends Point {
   height: number;
 }
 
-export type PasteKey = "keyboard" | "consumer";
-
 export type Input =
   | { type: "down" | "move"; point: Point }
   | { type: "up" | "leave" }
   | { type: "wheel"; point: Point; down: boolean }
   | { type: "key"; code: string; shift: boolean }
   | { type: "edit"; paste: boolean }
-  | { type: "pasteKey"; key: PasteKey }
   | { type: "home"; twice: boolean };
 
 export type Request =
@@ -91,24 +88,3 @@ export function area(element: HTMLElement): Area {
     height: px(bottom) - px(top),
   };
 }
-
-export type ShortcutTrigger = "buttons" | "keyboard";
-
-export type ClipboardAction =
-  | { type: "inspect" | "send" | "receive" | "forget" }
-  | { type: "pair"; address: string }
-  | { type: "confirm"; phone: string }
-  | { type: "assign"; trigger: ShortcutTrigger; receive: boolean }
-  | { type: "automate"; trigger: ShortcutTrigger | null };
-
-export interface ClipboardInfo {
-  addresses: string[];
-  host: string;
-  paired: string | null;
-  candidate: string | null;
-  trigger: ShortcutTrigger | null;
-}
-
-// Clipboard data and private keys never cross the WebView boundary.
-export const clipboard = (token: number, action: ClipboardAction) =>
-  invoke<ClipboardInfo>("clipboard", { token, action });

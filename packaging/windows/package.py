@@ -67,7 +67,6 @@ SYSTEM = {
     "oleaut32",
     "propsys",
     "rpcrt4",
-    "secur32",
     "shell32",
     "shlwapi",
     "user32",

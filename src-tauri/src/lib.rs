@@ -1,5 +1,4 @@
 pub mod approval;
-pub mod clipboard;
 pub mod control;
 pub mod descriptor;
 pub mod geometry;

@@ -154,6 +154,37 @@ it("keeps local shortcuts local and stops on Esc", async () => {
   expect(button("Enable input").getAttribute("aria-checked")).toBe("false");
 });
 
+it("keeps copy and paste on the focused phone and ignores transfer chords", async () => {
+  status.bundled = status.attached = status.bluetooth = true;
+  status.available[3] = true;
+  status.token = 8;
+  await render();
+  calls.mockClear();
+  for (const code of ["KeyC", "KeyV"]) {
+    stage().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        code,
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+    press(code.slice(-1).toLowerCase(), code, true);
+  }
+  expect(calls.mock.calls).toEqual(
+    [false, true].map((paste) => [
+      "request",
+      { request: { type: "input", token: 8, input: { type: "edit", paste } } },
+    ]),
+  );
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  press("v", "KeyV", true);
+  expect(calls).not.toHaveBeenCalled();
+});
+
 it("pauses on blur and sends the activating click before the next status poll", async () => {
   status.attached = true;
   status.bluetooth = true;
@@ -815,277 +846,4 @@ it("pauses gestures while editing and applies settings to the active session onl
   expect(calls).not.toHaveBeenCalledWith("request", {
     request: expect.objectContaining({ type: "enable" }),
   });
-});
-
-const clipInfo = {
-  addresses: ["192.168.10.2"],
-  host: "SHA256:pc",
-  paired: null,
-  candidate: null,
-  trigger: null,
-};
-
-async function activeMirror() {
-  status.bundled = status.attached = status.bluetooth = true;
-  status.token = 8;
-  status.available = [true, true, true, true, true];
-  await render();
-  calls.mockClear();
-}
-
-function chord(code: string, repeat = false) {
-  stage().dispatchEvent(
-    new KeyboardEvent("keydown", {
-      code,
-      ctrlKey: true,
-      shiftKey: true,
-      repeat,
-      bubbles: true,
-    }),
-  );
-}
-
-it("pairs clipboard separately and requires an explicit key match", async () => {
-  await activeMirror();
-  expect(calls).not.toHaveBeenCalledWith("clipboard", expect.anything());
-  calls.mockImplementation(async (command, args) => {
-    if (command === "status") return structuredClone(status);
-    if (command !== "clipboard") return;
-    const { action } = args as { action: { type: string } };
-    return {
-      ...clipInfo,
-      candidate: action.type === "pair" ? "SHA256:phone" : null,
-      paired: ["confirm", "assign"].includes(action.type)
-        ? clipInfo.addresses[0]
-        : null,
-    };
-  });
-  await act(async () => clickLabel("Universal Clipboard"));
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "inspect" },
-  });
-  expect(document.querySelector("dialog[open]")?.textContent).toContain(
-    clipInfo.host,
-  );
-  expect(button("Send to iPhone")).toBeUndefined();
-  await act(async () => button("Start pairing").click());
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "pair", address: "192.168.10.2" },
-  });
-  expect(document.querySelector("dialog[open]")?.textContent).toContain(
-    "SHA256:phone",
-  );
-  chord("KeyV");
-  expect(button("Send to iPhone")).toBeUndefined();
-  await act(async () => button("Hashes match").click());
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "confirm", phone: "SHA256:phone" },
-  });
-  expect(button("Send to iPhone")).toBeDefined();
-  expect(
-    document.querySelector<HTMLInputElement>(".clip-check input")?.checked,
-  ).toBe(false);
-  await act(async () => button("From PC · Ctrl+Shift+8").click());
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "assign", trigger: "keyboard", receive: false },
-  });
-  expect(calls).not.toHaveBeenCalledWith("clipboard", {
-    token: 8,
-    action: { type: "send" },
-  });
-  await act(async () => button("Forget clipboard pairing").click());
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "forget" },
-  });
-});
-
-it("assigns spare buttons without transferring and keeps triggers opt-in and exclusive", async () => {
-  await activeMirror();
-  calls.mockImplementation(async (command, args) => {
-    if (command === "status") return structuredClone(status);
-    if (command !== "clipboard") return;
-    const { action } = args as {
-      action: { type: string; trigger: string | null };
-    };
-    return {
-      ...clipInfo,
-      paired: clipInfo.addresses[0],
-      trigger: action.type === "automate" ? action.trigger : "keyboard",
-    };
-  });
-  await act(async () => clickLabel("Universal Clipboard"));
-  const [buttons, keys] =
-    document.querySelectorAll<HTMLInputElement>(".clip-check input");
-  expect(keys.checked).toBe(true);
-  expect(buttons.checked).toBe(false);
-  calls.mockClear();
-  await act(async () => button("From PC · Button 2").click());
-  await act(async () => button("To PC · Button 3").click());
-  expect(calls.mock.calls).toEqual(
-    [false, true].map((receive) => [
-      "clipboard",
-      { token: 8, action: { type: "assign", trigger: "buttons", receive } },
-    ]),
-  );
-  expect(buttons.checked).toBe(false);
-  await act(async () => buttons.click());
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "automate", trigger: "buttons" },
-  });
-  expect(keys.checked).toBe(false);
-  expect(buttons.checked).toBe(true);
-  status.available[0] = false;
-  await tick();
-  expect(button("From PC · Button 2").disabled).toBe(false);
-  status.available[4] = false;
-  await tick();
-  expect(button("From PC · Button 2").disabled).toBe(true);
-  await act(async () => buttons.click());
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "automate", trigger: null },
-  });
-  expect(buttons.disabled).toBe(true);
-  expect(keys.checked).toBe(false);
-});
-
-it("reports Bluetooth confirmation only after assignment completes and shows failures inline", async () => {
-  await activeMirror();
-  const paired = { ...clipInfo, paired: clipInfo.addresses[0] };
-  calls.mockImplementation(async (command) => {
-    if (command === "status") return structuredClone(status);
-    if (command === "clipboard") return paired;
-  });
-  await act(async () => clickLabel("Universal Clipboard"));
-  const assign = button("From PC · Button 2");
-  const section = assign.closest("details")!;
-  act(() => {
-    window.dispatchEvent(new Event("blur"));
-  });
-  expect(assign.disabled).toBe(true);
-  expect(section.textContent).toContain("Input paused");
-  act(() => {
-    window.dispatchEvent(new Event("focus"));
-  });
-  let confirm!: (value: typeof paired) => void;
-  calls.mockReturnValueOnce(
-    new Promise<typeof paired>((resolve) => {
-      confirm = resolve;
-    }),
-  );
-  act(() => assign.click());
-  expect(section.textContent).toContain("Sending over Bluetooth");
-  expect(section.textContent).not.toContain("sent over Bluetooth");
-  await act(async () => confirm(paired));
-  expect(section.textContent).toContain("Button 2 sent over Bluetooth");
-  calls.mockRejectedValueOnce("Trigger interrupted");
-  await act(async () => assign.click());
-  expect(section.textContent).not.toContain("sent over Bluetooth");
-  expect(section.querySelector('[role="alert"]')?.textContent).toBe(
-    "Trigger interrupted",
-  );
-});
-
-it("sends a single selected Paste key only for Ctrl+V in the focused mirror", async () => {
-  await activeMirror();
-  calls.mockImplementation(async (cmd) =>
-    cmd === "status"
-      ? structuredClone(status)
-      : { ...clipInfo, paired: clipInfo.addresses[0] },
-  );
-  for (const key of ["keyboard", "consumer"] as const) {
-    await act(async () => clickLabel("Universal Clipboard"));
-    const select = document.querySelector<HTMLSelectElement>(
-      "dialog.clipboard select",
-    )!;
-    expect(select.value).toBe(key === "keyboard" ? "command" : "keyboard");
-    calls.mockClear();
-    act(() => {
-      select.value = key;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    press("v", "KeyV", true);
-    expect(calls).not.toHaveBeenCalled();
-    clickLabel("Close clipboard");
-    press("v", "KeyV", true);
-    expect(calls.mock.calls).toEqual([
-      [
-        "request",
-        {
-          request: {
-            type: "input",
-            token: 8,
-            input: { type: "pasteKey", key },
-          },
-        },
-      ],
-    ]);
-    press("c", "KeyC", true);
-    expect(calls).toHaveBeenLastCalledWith("request", {
-      request: {
-        type: "input",
-        token: 8,
-        input: { type: "edit", paste: false },
-      },
-    });
-    await act(async () => chord("KeyV"));
-    expect(calls).toHaveBeenLastCalledWith("clipboard", {
-      token: 8,
-      action: { type: "send" },
-    });
-  }
-  status.available[2] = false;
-  await tick();
-  calls.mockClear();
-  act(() => press("v", "KeyV", true));
-  expect(calls).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain("Selected Paste key unavailable");
-});
-
-it("uses separate transfer hotkeys only on the active mirror and never auto-pastes", async () => {
-  await activeMirror();
-  calls.mockImplementation(async (cmd) =>
-    cmd === "status"
-      ? structuredClone(status)
-      : { ...clipInfo, paired: clipInfo.addresses[0] },
-  );
-  await act(async () => {
-    chord("KeyV");
-    chord("KeyV", true);
-  });
-  expect(calls.mock.calls).toEqual([
-    ["clipboard", { token: 8, action: { type: "send" } }],
-  ]);
-  await act(async () => chord("KeyC"));
-  expect(calls).toHaveBeenLastCalledWith("clipboard", {
-    token: 8,
-    action: { type: "receive" },
-  });
-  expect(document.body.textContent).toContain("Copied to Windows");
-  press("v", "KeyV", true);
-  expect(calls).toHaveBeenLastCalledWith("request", {
-    request: { type: "input", token: 8, input: { type: "edit", paste: true } },
-  });
-  press("c", "KeyC", true);
-  expect(calls).toHaveBeenLastCalledWith("request", {
-    request: { type: "input", token: 8, input: { type: "edit", paste: false } },
-  });
-  calls.mockClear();
-  act(() => {
-    window.dispatchEvent(new Event("blur"));
-  });
-  chord("KeyV");
-  status.token = null;
-  await tick();
-  chord("KeyC");
-  expect(calls).not.toHaveBeenCalledWith("clipboard", expect.anything());
-  expect(
-    document.querySelector('button[aria-label="Universal Clipboard"]'),
-  ).toBeNull();
 });

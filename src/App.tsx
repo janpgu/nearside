@@ -273,6 +273,21 @@ export function App() {
   }
   function key(event: KeyboardEvent) {
     if (
+      status.bundled &&
+      armed &&
+      keyboard &&
+      event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing &&
+      (event.code === "KeyC" || event.code === "KeyV")
+    ) {
+      event.preventDefault();
+      if (!event.repeat) input({ type: "edit", paste: event.code === "KeyV" });
+      return;
+    }
+    if (
       canReverse &&
       event.ctrlKey &&
       !event.altKey &&
