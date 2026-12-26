@@ -43,12 +43,15 @@ interface Area extends Point {
   height: number;
 }
 
+export type PasteKey = "keyboard" | "consumer";
+
 export type Input =
   | { type: "down" | "move"; point: Point }
   | { type: "up" | "leave" }
   | { type: "wheel"; point: Point; down: boolean }
   | { type: "key"; code: string; shift: boolean }
   | { type: "edit"; paste: boolean }
+  | { type: "pasteKey"; key: PasteKey }
   | { type: "home"; twice: boolean };
 
 export type Request =

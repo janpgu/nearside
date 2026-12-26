@@ -33,7 +33,11 @@ Copy first, transfer second, then paste once the Shortcut finishes. A successful
 
 **Duo test results** — Manual text transfers worked both ways. Full Keyboard Access intercepted Space and failed to trigger **From PC** in Notes. With 0.7.2, both AssistiveTouch buttons could be assigned and **From PC** ran automatically. Automatic **To PC** and images still need testing.
 
-**Paste prompts** — On 0.7.2, Ctrl+V prompted across apps. Selecting **Paste** from the text menu in Notes worked without prompting. Version 0.7.3 sends [Command-V](https://developer.apple.com/documentation/uikit/uipasteboard) by pressing Command first and releasing it last. The effect on permission prompts is unverified. Check the destination app before approving. Nearside never answers permission prompts.
+**Paste prompts** — On the Duo, Ctrl+V prompted across apps on 0.7.2 and still prompted after the [Command-V](https://developer.apple.com/documentation/uikit/uipasteboard) timing change in 0.7.3. Selecting **Paste** from the text menu in Notes worked without prompting. Check the destination app before approving. Nearside never answers permission prompts.
+
+To compare paste methods, open **Universal Clipboard → Ctrl+V method**. The default is **Command + V**. **Keyboard Paste** sends the [dedicated Paste key](https://developer.apple.com/documentation/uikit/uikeyboardhidusage/keyboardpaste). **Consumer Paste** sends [AC Paste](https://usb.org/sites/default/files/hut1_4.pdf#page=133) through the consumer controls. Both are experimental and iOS may ignore them. The choice lasts for the active control session. It affects only Ctrl+V. Nearside never tries a second method automatically.
+
+For each method, close the panel, transfer a different short phrase with Ctrl+Shift+V and press Ctrl+V once in an empty note. Check for a single paste, a permission prompt or no response.
 
 ### Pair Shortcuts once
 

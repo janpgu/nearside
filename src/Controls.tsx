@@ -139,10 +139,11 @@ export function Controls({
                 token={status.token}
                 paused={paused}
                 keyboard={keyboard}
+                consumer={consumer}
                 pointer={settings.mode === "precise" ? precise : pointer}
                 pause={() => send({ type: "pause" })}
                 restoreFocus={restoreFocus}
-                edit={(paste) => input({ type: "edit", paste })}
+                input={input}
               />
             )}
             <span

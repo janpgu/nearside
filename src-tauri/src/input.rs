@@ -119,6 +119,13 @@ impl ShortcutTrigger {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PasteKey {
+    Keyboard,
+    Consumer,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
     Down {
@@ -142,6 +149,9 @@ pub enum Input {
     },
     Edit {
         paste: bool,
+    },
+    PasteKey {
+        key: PasteKey,
     },
     // Only the native clipboard command can start a configured Shortcut.
     #[serde(skip)]
@@ -350,6 +360,23 @@ impl Session {
             Input::Edit { paste: false } if self.held.is_none() => {
                 pulse(out, Report::Keyboard, &[8, 0, 6, 0, 0, 0, 0, 0])?;
             }
+            Input::PasteKey { key } if self.held.is_none() => {
+                // Both are standard HID Paste usages. Send only the selected one.
+                match key {
+                    PasteKey::Keyboard => press_and_release(
+                        out,
+                        Report::Keyboard,
+                        &[0, 0, 0x7d, 0, 0, 0, 0, 0],
+                        Report::Keyboard.idle(),
+                    )?,
+                    PasteKey::Consumer => press_and_release(
+                        out,
+                        Report::Consumer,
+                        &0x021du16.to_le_bytes(),
+                        Report::Consumer.idle(),
+                    )?,
+                }
+            }
             Input::Shortcut {
                 trigger,
                 receive,
@@ -457,14 +484,23 @@ fn shortcut_button<const N: usize>(
 ) -> Result<(), SendError> {
     let mut down = up;
     down[0] = mask;
-    let press = out.send(report, &down, false);
+    press_and_release(out, report, &down, &up)
+}
+
+fn press_and_release(
+    out: &impl Output,
+    report: Report,
+    down: &[u8],
+    up: &[u8],
+) -> Result<(), SendError> {
+    let press = out.send(report, down, false);
     if press == Err(SendError::Interrupted) {
         return press;
     }
     if press.is_ok() {
         out.wait_until(out.now() + Duration::from_millis(80));
     }
-    let release = release_report(out, report, &up);
+    let release = release_report(out, report, up);
     press.and(release)
 }
 
@@ -1238,6 +1274,48 @@ mod tests {
         assert!(session().handle(input, &out).is_err());
         assert_eq!(sent.try_recv(), Err(oneshot::error::TryRecvError::Closed));
         assert_eq!(*out.0.borrow(), [false, true, true]);
+    }
+
+    #[test]
+    fn dedicated_paste_sends_only_one_selected_usage_and_releases_it() {
+        use Event::{Delay, Frame};
+        for (key, report, down) in [
+            ("keyboard", Report::Keyboard, vec![0, 0, 125, 0, 0, 0, 0, 0]),
+            ("consumer", Report::Consumer, vec![29, 2]),
+        ] {
+            let input =
+                serde_json::from_value(serde_json::json!({"type":"pasteKey","key":key})).unwrap();
+            let out = PointerLog::default();
+            session().handle(input, &out).unwrap();
+            assert_eq!(
+                *out.0.borrow(),
+                [
+                    Frame(report, down, false),
+                    Delay(80),
+                    Frame(report, report.idle().to_vec(), true),
+                ]
+            );
+        }
+        assert!(serde_json::from_str::<Input>(r#"{"type":"pasteKey","key":"unknown"}"#).is_err());
+    }
+
+    #[test]
+    fn dedicated_paste_ignores_held_pointer() {
+        let out = PointerLog::default();
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        s.handle(
+            Input::Down {
+                point: Point { x: 10, y: 15 },
+            },
+            &out,
+        )
+        .unwrap();
+        out.0.borrow_mut().clear();
+        for key in [PasteKey::Keyboard, PasteKey::Consumer] {
+            s.handle(Input::PasteKey { key }, &out).unwrap();
+        }
+        assert!(out.0.borrow().is_empty());
     }
 
     #[test]

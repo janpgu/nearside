@@ -992,6 +992,62 @@ it("reports Bluetooth confirmation only after assignment completes and shows fai
   );
 });
 
+it("sends a single selected Paste key only for Ctrl+V in the focused mirror", async () => {
+  await activeMirror();
+  calls.mockImplementation(async (cmd) =>
+    cmd === "status"
+      ? structuredClone(status)
+      : { ...clipInfo, paired: clipInfo.addresses[0] },
+  );
+  for (const key of ["keyboard", "consumer"] as const) {
+    await act(async () => clickLabel("Universal Clipboard"));
+    const select = document.querySelector<HTMLSelectElement>(
+      "dialog.clipboard select",
+    )!;
+    expect(select.value).toBe(key === "keyboard" ? "command" : "keyboard");
+    calls.mockClear();
+    act(() => {
+      select.value = key;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    press("v", "KeyV", true);
+    expect(calls).not.toHaveBeenCalled();
+    clickLabel("Close clipboard");
+    press("v", "KeyV", true);
+    expect(calls.mock.calls).toEqual([
+      [
+        "request",
+        {
+          request: {
+            type: "input",
+            token: 8,
+            input: { type: "pasteKey", key },
+          },
+        },
+      ],
+    ]);
+    press("c", "KeyC", true);
+    expect(calls).toHaveBeenLastCalledWith("request", {
+      request: {
+        type: "input",
+        token: 8,
+        input: { type: "edit", paste: false },
+      },
+    });
+    await act(async () => chord("KeyV"));
+    expect(calls).toHaveBeenLastCalledWith("clipboard", {
+      token: 8,
+      action: { type: "send" },
+    });
+  }
+  status.available[2] = false;
+  await tick();
+  calls.mockClear();
+  act(() => press("v", "KeyV", true));
+  expect(calls).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Selected Paste key unavailable");
+});
+
 it("uses separate transfer hotkeys only on the active mirror and never auto-pastes", async () => {
   await activeMirror();
   calls.mockImplementation(async (cmd) =>

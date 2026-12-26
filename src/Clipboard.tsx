@@ -1,30 +1,41 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, Clipboard, X } from "lucide-react";
-import { clipboard, type ClipboardAction, type ClipboardInfo } from "./bridge";
+import {
+  clipboard,
+  type ClipboardAction,
+  type ClipboardInfo,
+  type Input,
+  type PasteKey,
+} from "./bridge";
 
 interface Props {
   token: number;
   paused: boolean;
   keyboard: boolean;
+  consumer: boolean;
   pointer: boolean;
   pause: () => void;
   restoreFocus: () => void;
-  edit: (paste: boolean) => void;
+  input: (event: Input) => void;
 }
 
 export function ClipboardPanel({
   token,
   paused,
   keyboard,
+  consumer,
   pointer,
   pause,
   restoreFocus,
-  edit,
+  input,
 }: Props) {
   const panel = useRef<HTMLDialogElement>(null);
   const [info, setInfo] = useState<ClipboardInfo>();
   const [visible, setVisible] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [pasteMethod, setPasteMethod] = useState<PasteKey | "command">(
+    "command",
+  );
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState<ClipboardAction["type"]>();
   const [problem, setProblem] = useState("");
@@ -94,7 +105,14 @@ export function ClipboardPanel({
     if (event.repeat || busy) return;
     const paste = event.code === "KeyV";
     if (event.shiftKey) void run({ type: paste ? "send" : "receive" });
-    else if (keyboard) edit(paste);
+    else if (paste && pasteMethod !== "command") {
+      if (pasteMethod === "keyboard" ? keyboard : consumer)
+        input({ type: "pasteKey", key: pasteMethod });
+      else
+        setNotice(
+          "Selected Paste key unavailable. Choose another method in Universal Clipboard.",
+        );
+    } else if (keyboard) input({ type: "edit", paste });
   });
   useEffect(() => {
     const key = (e: KeyboardEvent) => hotkey(e);
@@ -171,6 +189,38 @@ export function ClipboardPanel({
                     ? "Shortcuts use Full Keyboard Access."
                     : "Run the matching Shortcut on your iPhone within 45 seconds."}{" "}
                 Ctrl+C and Ctrl+V copy and paste on the phone.
+              </p>
+              <label>
+                Ctrl+V method
+                <select
+                  value={pasteMethod}
+                  disabled={!!busy || paused}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (
+                      value === "command" ||
+                      value === "keyboard" ||
+                      value === "consumer"
+                    ) {
+                      setPasteMethod(value);
+                    }
+                  }}
+                >
+                  <option value="command" disabled={!keyboard}>
+                    Command + V (default)
+                  </option>
+                  <option value="keyboard" disabled={!keyboard}>
+                    Keyboard Paste
+                  </option>
+                  <option value="consumer" disabled={!consumer}>
+                    Consumer Paste
+                  </option>
+                </select>
+              </label>
+              <p>
+                If iOS asks for permission, try a different method for this
+                session. Some apps may ignore dedicated Paste keys. You can also
+                use Paste in the iPhone text menu.
               </p>
               <details
                 open={setup}
