@@ -98,6 +98,24 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutTrigger {
+    // Pairings saved in 0.7.0 only knew keyboard automation.
+    #[default]
+    Keyboard,
+    Buttons,
+}
+
+impl ShortcutTrigger {
+    pub fn report(self) -> Report {
+        match self {
+            Self::Keyboard => Report::Keyboard,
+            Self::Buttons => Report::Mouse,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
@@ -126,6 +144,7 @@ pub enum Input {
     // Only the native clipboard command can start a configured Shortcut.
     #[serde(skip)]
     Shortcut {
+        trigger: ShortcutTrigger,
         receive: bool,
     },
 }
@@ -327,7 +346,26 @@ impl Session {
                     &[8, 0, if paste { 25 } else { 6 }, 0, 0, 0, 0, 0],
                 )?;
             }
-            Input::Shortcut { receive } if self.held.is_none() => {
+            Input::Shortcut {
+                trigger: ShortcutTrigger::Buttons,
+                receive,
+            } if self.held.is_none() => {
+                // Use the relative mouse even in Precise mode so the pointer stays put.
+                let button = if receive { 0b100 } else { 0b010 };
+                let press = out.send(Report::Mouse, &[button, 0, 0, 0], false);
+                if press == Err(SendError::Interrupted) {
+                    return press;
+                }
+                if press.is_ok() {
+                    out.wait_until(out.now() + Duration::from_millis(80));
+                }
+                let release = release_button(out, Report::Mouse, Report::Mouse.idle());
+                press.and(release)?;
+            }
+            Input::Shortcut {
+                trigger: ShortcutTrigger::Keyboard,
+                receive,
+            } if self.held.is_none() => {
                 // Control + Shift + 8 (get) or 9 (put) in Full Keyboard Access.
                 pulse(
                     out,
@@ -1020,12 +1058,89 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_buttons_do_not_move_the_pointer_or_send_keys() {
+        use Event::{Delay, Frame};
+        for (receive, mask) in [(false, 2), (true, 4)] {
+            let out = PointerLog::default();
+            let mut s = session();
+            s.settings.mode = Mode::Precise;
+            s.handle(
+                Input::Shortcut {
+                    trigger: ShortcutTrigger::Buttons,
+                    receive,
+                },
+                &out,
+            )
+            .unwrap();
+            assert_eq!(
+                *out.0.borrow(),
+                [
+                    Frame(Report::Mouse, vec![mask, 0, 0, 0], false),
+                    Delay(80),
+                    Frame(Report::Mouse, vec![0; 4], true),
+                ]
+            );
+        }
+        assert!(
+            serde_json::from_str::<Input>(
+                r#"{"type":"shortcut","trigger":"buttons","receive":false}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn shortcut_cannot_interrupt_a_drag() {
+        let out = PointerLog::default();
+        let mut s = session();
+        s.settings.mode = Mode::Pointer;
+        s.handle(
+            Input::Down {
+                point: Point { x: 10, y: 10 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(
+            Input::Shortcut {
+                trigger: ShortcutTrigger::Buttons,
+                receive: true,
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                Event::Frame(Report::Mouse, vec![1, 0, 0, 0], false),
+                Event::Delay(80),
+                Event::Frame(Report::Mouse, vec![0; 4], true),
+            ]
+        );
+    }
+
+    #[test]
     fn clipboard_chords_release_all_modifiers() {
         for (input, modifiers, key) in [
             (Input::Edit { paste: false }, 8, 6),
             (Input::Edit { paste: true }, 8, 25),
-            (Input::Shortcut { receive: false }, 3, 37),
-            (Input::Shortcut { receive: true }, 3, 38),
+            (
+                Input::Shortcut {
+                    trigger: ShortcutTrigger::Keyboard,
+                    receive: false,
+                },
+                3,
+                37,
+            ),
+            (
+                Input::Shortcut {
+                    trigger: ShortcutTrigger::Keyboard,
+                    receive: true,
+                },
+                3,
+                38,
+            ),
         ] {
             let out = Sink::default();
             session().handle(input, &out).unwrap();

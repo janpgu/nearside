@@ -822,7 +822,7 @@ const clipInfo = {
   host: "SHA256:pc",
   paired: null,
   candidate: null,
-  automatic: false,
+  trigger: null,
 };
 
 async function activeMirror() {
@@ -891,7 +891,7 @@ it("pairs clipboard separately and requires an explicit key match", async () => 
   await act(async () => button("From PC · Ctrl+Shift+8").click());
   expect(calls).toHaveBeenLastCalledWith("clipboard", {
     token: 8,
-    action: { type: "assign", receive: false },
+    action: { type: "assign", trigger: "keyboard", receive: false },
   });
   expect(calls).not.toHaveBeenCalledWith("clipboard", {
     token: 8,
@@ -902,6 +902,54 @@ it("pairs clipboard separately and requires an explicit key match", async () => 
     token: 8,
     action: { type: "forget" },
   });
+});
+
+it("assigns spare buttons without transferring and keeps triggers opt-in and exclusive", async () => {
+  await activeMirror();
+  calls.mockImplementation(async (command, args) => {
+    if (command === "status") return structuredClone(status);
+    if (command !== "clipboard") return;
+    const { action } = args as {
+      action: { type: string; trigger: string | null };
+    };
+    return {
+      ...clipInfo,
+      paired: clipInfo.addresses[0],
+      trigger: action.type === "automate" ? action.trigger : "keyboard",
+    };
+  });
+  await act(async () => clickLabel("Universal Clipboard"));
+  const [buttons, keys] =
+    document.querySelectorAll<HTMLInputElement>(".clip-check input");
+  expect(keys.checked).toBe(true);
+  expect(buttons.checked).toBe(false);
+  calls.mockClear();
+  await act(async () => button("From PC · Button 2").click());
+  await act(async () => button("To PC · Button 3").click());
+  expect(calls.mock.calls).toEqual(
+    [false, true].map((receive) => [
+      "clipboard",
+      { token: 8, action: { type: "assign", trigger: "buttons", receive } },
+    ]),
+  );
+  expect(buttons.checked).toBe(false);
+  await act(async () => buttons.click());
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "automate", trigger: "buttons" },
+  });
+  expect(keys.checked).toBe(false);
+  expect(buttons.checked).toBe(true);
+  status.available[0] = false;
+  await tick();
+  expect(button("From PC · Button 2").disabled).toBe(true);
+  await act(async () => buttons.click());
+  expect(calls).toHaveBeenLastCalledWith("clipboard", {
+    token: 8,
+    action: { type: "automate", trigger: null },
+  });
+  expect(buttons.disabled).toBe(true);
+  expect(keys.checked).toBe(false);
 });
 
 it("uses separate transfer hotkeys only on the active mirror and never auto-pastes", async () => {

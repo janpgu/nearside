@@ -139,6 +139,7 @@ export function Controls({
                 token={status.token}
                 paused={paused}
                 keyboard={keyboard}
+                pointer={pointer}
                 pause={() => send({ type: "pause" })}
                 restoreFocus={restoreFocus}
                 edit={(paste) => input({ type: "edit", paste })}

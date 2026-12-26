@@ -89,19 +89,21 @@ export function area(element: HTMLElement): Area {
   };
 }
 
+export type ShortcutTrigger = "buttons" | "keyboard";
+
 export type ClipboardAction =
   | { type: "inspect" | "send" | "receive" | "forget" }
   | { type: "pair"; address: string }
   | { type: "confirm"; phone: string }
-  | { type: "assign"; receive: boolean }
-  | { type: "automate"; enabled: boolean };
+  | { type: "assign"; trigger: ShortcutTrigger; receive: boolean }
+  | { type: "automate"; trigger: ShortcutTrigger | null };
 
 export interface ClipboardInfo {
   addresses: string[];
   host: string;
   paired: string | null;
   candidate: string | null;
-  automatic: boolean;
+  trigger: ShortcutTrigger | null;
 }
 
 // Clipboard data and private keys never cross the WebView boundary.

@@ -6,6 +6,7 @@ interface Props {
   token: number;
   paused: boolean;
   keyboard: boolean;
+  pointer: boolean;
   pause: () => void;
   restoreFocus: () => void;
   edit: (paste: boolean) => void;
@@ -15,6 +16,7 @@ export function ClipboardPanel({
   token,
   paused,
   keyboard,
+  pointer,
   pause,
   restoreFocus,
   edit,
@@ -158,9 +160,11 @@ export function ClipboardPanel({
                 </button>
               </div>
               <p>
-                {info.automatic
-                  ? "Nearside triggers the matching Shortcut."
-                  : "Run the matching Shortcut on your iPhone within 45 seconds."}{" "}
+                {info.trigger === "buttons"
+                  ? "Shortcuts use AssistiveTouch buttons."
+                  : info.trigger === "keyboard"
+                    ? "Shortcuts use Full Keyboard Access."
+                    : "Run the matching Shortcut on your iPhone within 45 seconds."}{" "}
                 Ctrl+C and Ctrl+V copy and paste on the phone.
               </p>
               <details
@@ -170,43 +174,79 @@ export function ClipboardPanel({
                 <summary>Finish Shortcuts setup</summary>
                 <Recipes />
               </details>
-              <details>
-                <summary>Keyboard automation</summary>
-                <p>
-                  In Settings → Accessibility → Keyboards &amp; Typing → Full
-                  Keyboard Access → Commands, select a Shortcut. While iPhone
-                  waits for keys, click its matching button here.
-                </p>
-                <div className="assign">
-                  <button
-                    disabled={!!busy || paused || !keyboard}
-                    onClick={() => void run({ type: "assign", receive: false })}
-                  >
-                    From PC · Ctrl+Shift+8
-                  </button>
-                  <button
-                    disabled={!!busy || paused || !keyboard}
-                    onClick={() => void run({ type: "assign", receive: true })}
-                  >
-                    To PC · Ctrl+Shift+9
-                  </button>
-                </div>
-                <p>
-                  Test Space and arrow keys in Notes. If typing changes, use
-                  manual mode and turn Full Keyboard Access off.
-                </p>
-                <label className="clip-check">
-                  <input
-                    type="checkbox"
-                    checked={info.automatic}
-                    disabled={!!busy || (!keyboard && !info.automatic)}
-                    onChange={(e) =>
-                      void run({ type: "automate", enabled: e.target.checked })
-                    }
-                  />
-                  Trigger Shortcuts over Bluetooth
-                </label>
-              </details>
+              {(["buttons", "keyboard"] as const).map((trigger) => {
+                const buttons = trigger === "buttons";
+                const available = buttons ? pointer : keyboard;
+                const enabled = info.trigger === trigger;
+                return (
+                  <details key={trigger}>
+                    <summary>
+                      {buttons
+                        ? "AssistiveTouch buttons"
+                        : "Keyboard automation"}
+                      {enabled && " · On"}
+                    </summary>
+                    {buttons ? (
+                      <p>
+                        Turn on AssistiveTouch and leave Full Keyboard Access
+                        off. On iPhone, open AssistiveTouch → Devices → your PC
+                        → Customize Additional Buttons. Only while iPhone waits
+                        for a button, click below. Choose the matching Shortcut
+                        on iPhone. Repeat for the other button. Leave Button 1
+                        alone.
+                      </p>
+                    ) : (
+                      <p>
+                        Full Keyboard Access can take over Space and arrow keys.
+                        Under Settings → Accessibility → Keyboards &amp; Typing
+                        → Full Keyboard Access → Commands, select a Shortcut.
+                        While iPhone waits for keys, click its matching button
+                        here.
+                      </p>
+                    )}
+                    <div className="assign">
+                      {[false, true].map((receive) => (
+                        <button
+                          key={String(receive)}
+                          disabled={!!busy || paused || !available}
+                          onClick={() =>
+                            void run({ type: "assign", trigger, receive })
+                          }
+                        >
+                          {receive ? "To PC" : "From PC"} ·{" "}
+                          {buttons
+                            ? receive
+                              ? "Button 3"
+                              : "Button 2"
+                            : receive
+                              ? "Ctrl+Shift+9"
+                              : "Ctrl+Shift+8"}
+                        </button>
+                      ))}
+                    </div>
+                    {!available && (
+                      <p>
+                        {buttons ? "Mouse" : "Keyboard"} unavailable over
+                        Bluetooth.
+                      </p>
+                    )}
+                    <label className="clip-check">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        disabled={!!busy || paused || (!available && !enabled)}
+                        onChange={(e) =>
+                          void run({
+                            type: "automate",
+                            trigger: e.target.checked ? trigger : null,
+                          })
+                        }
+                      />
+                      {buttons ? "Use assigned buttons" : "Use assigned keys"}
+                    </label>
+                  </details>
+                );
+              })}
               <details>
                 <summary>PC address · {info.paired}</summary>
                 <Host host={info.host} />

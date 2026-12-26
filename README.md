@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. Window restoration, physical sizing, latency and the 0.7.0 clipboard flow still need device tests.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks worked on the iPhone Duo both folded and unfolded with AssistiveTouch enabled. No manual button assignment was needed. **Zoom tap** worked only on the outer display. The tester also confirmed the Precise scrolling fix in 0.5.3. Manual text transfers worked in both directions. Full Keyboard Access intercepted Space and the From PC hotkey did not start a transfer in Notes. AssistiveTouch Shortcut triggers, image transfers, window restoration, physical sizing and latency still need device tests.
 
 ## Try it on Windows
 
@@ -44,7 +44,17 @@ Copy first, transfer second, then paste once the Shortcut finishes. A successful
 - **Add images** — After Decode, use **If** on the original SSH result as text. If it begins with `iVBORw0KGgo`, use **Get Images from Input** on the decoded file. Otherwise use **Get Text from Input** on that file. End If and copy the **If Result**. The prefix identifies the PNG sent by Nearside.
 - **To PC** — Create a second Shortcut with **Get Clipboard → Base64 Encode → Run Script Over SSH**. Choose no line breaks. Reuse the same host, port, user and SSH key. Set the script to just `put` and the SSH **Input** field to the encoded result. Never put clipboard data in the script. Copy on iPhone, press Ctrl+Shift+C in the mirror, then run To PC within 45 seconds. Wait for **Copied to Windows** before switching apps.
 
-**Optional keyboard automation.** In [Full Keyboard Access](https://support.apple.com/guide/iphone/control-iphone-with-an-external-keyboard-ipha4375873f/ios) → Commands, assign Control+Shift+8 to From PC and Control+Shift+9 to To PC. While iPhone waits for each key combination, use the matching button under **Keyboard automation** in Nearside. Then select **Trigger Shortcuts over Bluetooth**. Check ordinary typing, Space, arrows and both transfers in Notes. If iOS intercepts typing, disable automation and Full Keyboard Access and start the Shortcuts manually.
+### Optional Shortcut triggers
+
+Transfers default to manual. Enabling one trigger replaces the other. Turn off the active checkbox to return to manual operation without losing the pairing.
+
+**AssistiveTouch buttons (experimental)**
+
+1. Leave Full Keyboard Access off. In Nearside open **Universal Clipboard → AssistiveTouch buttons**. On the iPhone, go to [Settings → Accessibility → Touch → AssistiveTouch → Devices](https://support.apple.com/en-us/111775) and select the PC. Keep Button 1 for normal taps.
+2. Tap **Customize Additional Buttons** on the phone. Only while iPhone waits for a button, click **From PC · Button 2** in Nearside. Select **From PC** under Shortcuts on the phone. Repeat for **To PC · Button 3**. If the buttons already appear, edit their assignments directly. Skip this setup if you use either button for another action.
+3. Check **Use assigned buttons** only after mapping both. Nearside now sends a virtual mouse button when you start a transfer. In Notes, check Space, arrows and both transfer hotkeys. If the Shortcut doesn't run, launch it manually within 45 seconds. If iOS doesn't offer Shortcuts, leave automation off.
+
+**Keyboard automation** remains available for existing setups. In [Full Keyboard Access](https://support.apple.com/guide/iphone/control-iphone-with-an-external-keyboard-ipha4375873f/ios) → Commands, select From PC and use Nearside's Ctrl+Shift+8 assignment button while iPhone waits for keys. Repeat for To PC with Ctrl+Shift+9. Select **Use assigned keys**. If Space or arrow keys stop working, uncheck it and turn off Full Keyboard Access.
 
 **Limits and privacy.** The app accepts UTF-8 text, PNG and JPEG up to 8 MiB, 16 megapixels and 8192 pixels per side. Convert HEIC to PNG or JPEG in To PC before encoding. Windows text takes precedence when both formats exist. Verify Unicode, newlines and a small screenshot in both directions. Check that switching away, Esc, a fold or a disconnect cancels a waiting transfer. Already sent bytes cannot be recalled.
 

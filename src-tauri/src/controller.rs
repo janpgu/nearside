@@ -5,7 +5,7 @@ use crate::{
 use nearside::{
     approval::{self, Approval, Restore, View},
     control::{Display, Request},
-    input::{Mode, Output, SendError, Session, Settings},
+    input::{Mode, Output, SendError, Session, Settings, ShortcutTrigger},
     reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
     safety::{Gate, Stamp},
@@ -145,15 +145,20 @@ impl Controller {
         Ok(access)
     }
 
-    pub fn trigger_shortcut(&self, token: u64, receive: bool) -> Result<(), &'static str> {
+    pub fn trigger_shortcut(
+        &self,
+        token: u64,
+        trigger: ShortcutTrigger,
+        receive: bool,
+    ) -> Result<(), &'static str> {
         let status = self.status();
-        if status.token != Some(token) || !status.available[Report::Keyboard as usize - 1] {
-            return Err("Keyboard unavailable. Run the Shortcut manually.");
+        if status.token != Some(token) || !status.available[trigger.report() as usize - 1] {
+            return Err("Shortcut trigger unavailable. Switch to manual mode and retry.");
         }
         self.dispatch(Request::Input {
             revision: status.display.map(|display| display.revision),
             token,
-            input: nearside::input::Input::Shortcut { receive },
+            input: nearside::input::Input::Shortcut { trigger, receive },
         })
         .map_err(|_| "Cannot trigger the iPhone Shortcut.")
     }

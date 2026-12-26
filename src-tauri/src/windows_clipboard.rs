@@ -5,6 +5,7 @@ use nearside::clipboard::{
     Candidate, Item, local_peer,
     wire::{self, Reply, Transfer},
 };
+use nearside::input::ShortcutTrigger;
 use russh::keys::{Algorithm, PrivateKey};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -39,6 +40,8 @@ struct Pairing {
     phone: String,
     address: Ipv4Addr,
     automatic: bool,
+    #[serde(default)]
+    trigger: ShortcutTrigger,
 }
 
 #[derive(Default)]
@@ -51,11 +54,20 @@ pub struct State {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Action {
     Inspect,
-    Pair { address: Ipv4Addr },
-    Confirm { phone: String },
+    Pair {
+        address: Ipv4Addr,
+    },
+    Confirm {
+        phone: String,
+    },
     Forget,
-    Assign { receive: bool },
-    Automate { enabled: bool },
+    Assign {
+        trigger: ShortcutTrigger,
+        receive: bool,
+    },
+    Automate {
+        trigger: Option<ShortcutTrigger>,
+    },
     Send,
     Receive,
 }
@@ -66,7 +78,7 @@ pub struct Info {
     host: String,
     paired: Option<Ipv4Addr>,
     candidate: Option<String>,
-    automatic: bool,
+    trigger: Option<ShortcutTrigger>,
 }
 
 fn path(name: &str) -> Result<PathBuf> {
@@ -218,7 +230,7 @@ async fn transfer(
     network: &Ifv4Addr,
     key: PrivateKey,
     request: Transfer,
-    automatic: bool,
+    trigger: Option<ShortcutTrigger>,
 ) -> Result<Reply> {
     let listener = TcpListener::bind((network.ip, PORT))
         .await
@@ -226,9 +238,9 @@ async fn transfer(
     if !access.current() {
         return Err(CANCELED);
     }
-    if automatic {
+    if let Some(trigger) = trigger {
         let receive = matches!(request, Transfer::Receive { .. });
-        controller.trigger_shortcut(token, receive)?;
+        controller.trigger_shortcut(token, trigger, receive)?;
     }
     let (stream, peer) = listener.accept().await.map_err(|_| NETWORK)?;
     drop(listener);
@@ -268,7 +280,7 @@ pub async fn clipboard(
         host: wire::fingerprint(key.public_key()),
         paired: None,
         candidate: None,
-        automatic: false,
+        trigger: None,
     };
     let mut saved = if matches!(action, Action::Forget) {
         None
@@ -296,23 +308,27 @@ pub async fn clipboard(
                 address: pending.address,
                 phone,
                 automatic: false,
+                trigger: ShortcutTrigger::Buttons,
             }
             .save()?;
         }
-        Action::Assign { receive } => {
+        Action::Assign { trigger, receive } => {
             saved.as_ref().ok_or(UNPAIRED)?;
-            controller.trigger_shortcut(token, receive)?;
+            controller.trigger_shortcut(token, trigger, receive)?;
         }
-        Action::Automate { enabled } => {
+        Action::Automate { trigger } => {
             let pair = saved.as_mut().ok_or(UNPAIRED)?;
-            pair.automatic = enabled;
+            pair.automatic = trigger.is_some();
+            if let Some(trigger) = trigger {
+                pair.trigger = trigger;
+            }
             pair.save()?;
         }
         Action::Pair { .. } | Action::Receive | Action::Send => {
-            let (address, request, automatic) = match action {
+            let (address, request, trigger) = match action {
                 Action::Pair { address } => {
                     candidate.take();
-                    (address, Transfer::Pair, false)
+                    (address, Transfer::Pair, None)
                 }
                 _ => {
                     let pair = saved.as_ref().ok_or(UNPAIRED)?;
@@ -331,7 +347,11 @@ pub async fn clipboard(
                     } else {
                         Transfer::Receive { phone }
                     };
-                    (pair.address, transfer, pair.automatic)
+                    (
+                        pair.address,
+                        transfer,
+                        pair.automatic.then_some(pair.trigger),
+                    )
                 }
             };
             let network = interfaces.iter().find(|n| n.ip == address).ok_or(NETWORK)?;
@@ -340,15 +360,7 @@ pub async fn clipboard(
             } else {
                 45
             };
-            let work = transfer(
-                &controller,
-                &access,
-                token,
-                network,
-                key,
-                request,
-                automatic,
-            );
+            let work = transfer(&controller, &access, token, network, key, request, trigger);
             let result = tokio::select! {
                 biased;
                 _ = canceled(&access) => return Err(CANCELED),
@@ -385,7 +397,7 @@ pub async fn clipboard(
     }
     if let Some(pair) = saved {
         info.paired = Some(pair.address);
-        info.automatic = pair.automatic;
+        info.trigger = pair.automatic.then_some(pair.trigger);
     }
     Ok(info)
 }
