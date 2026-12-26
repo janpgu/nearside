@@ -22,6 +22,12 @@ import {
   type Settings,
   type Status,
 } from "./bridge";
+import {
+  MirrorTools,
+  standardWindow,
+  setWindowMode,
+  type WindowMode,
+} from "./MirrorTools";
 import { MirrorSize } from "./MirrorSize";
 import { clearSize, duoScreen } from "./sizing";
 import { play } from "./video";
@@ -70,6 +76,9 @@ export function App() {
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
   const preciseWheel = useRef(new PreciseWheel());
+  const [mode, setMode] = useState(standardWindow);
+  const changing = useRef(false);
+  const live = status.bundled && status.attached && status.stream !== null;
   const simple = status.bundled && !status.attached;
   const armed = status.token !== null;
   const paused = armed && (!focused || status.layoutPending);
@@ -163,6 +172,40 @@ export function App() {
       window.clearTimeout(timer);
     };
   }, [status.bluetooth]);
+
+  const changeMode = useCallback(
+    async (next: WindowMode) => {
+      if (!live || changing.current) return;
+      changing.current = true;
+      send({ type: "pause" });
+      try {
+        await setWindowMode(next);
+        setMode(next);
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        changing.current = false;
+      }
+    },
+    [live, send],
+  );
+  useEffect(() => {
+    if (!live && (mode.compact || mode.pinned)) {
+      void setWindowMode(standardWindow).catch((e) => setError(String(e)));
+      setMode(standardWindow);
+    }
+  }, [live, mode]);
+  useEffect(() => {
+    if (!live) return;
+    function toggle(e: globalThis.KeyboardEvent) {
+      if (e.key !== "F11") return;
+      e.preventDefault();
+      if (!e.repeat && !document.querySelector("dialog[open]"))
+        void changeMode({ ...mode, compact: !mode.compact });
+    }
+    window.addEventListener("keydown", toggle);
+    return () => window.removeEventListener("keydown", toggle);
+  }, [live, mode, changeMode]);
 
   const measure = useEffectEvent(() => {
     const el = stage.current;
@@ -305,7 +348,7 @@ export function App() {
       event.metaKey ||
       event.altKey ||
       event.nativeEvent.isComposing ||
-      ["Escape", "Tab", "Shift"].includes(event.key)
+      ["Escape", "Tab", "Shift", "F11"].includes(event.key)
     )
       return;
     event.preventDefault();
@@ -379,7 +422,13 @@ export function App() {
   }
   return (
     <main
-      className={simple ? "simple" : "connected"}
+      className={
+        simple
+          ? "simple"
+          : live && mode.compact
+            ? "connected compact"
+            : "connected"
+      }
       onContextMenu={(e) => e.preventDefault()}
     >
       <header>
@@ -399,12 +448,21 @@ export function App() {
             </span>
             {status.display && status.monitor && status.stream !== null && (
               <MirrorSize
-                key={status.display.key + status.monitor.id}
+                key={status.display.key + status.monitor.id + mode.compact}
                 stream={status.stream}
                 display={status.display}
                 monitor={status.monitor}
                 stage={stage}
                 pause={() => send({ type: "pause" })}
+                onError={setError}
+              />
+            )}
+            {live && (
+              <MirrorTools
+                mode={mode}
+                change={changeMode}
+                pause={() => send({ type: "pause" })}
+                restoreFocus={focusMirror}
                 onError={setError}
               />
             )}

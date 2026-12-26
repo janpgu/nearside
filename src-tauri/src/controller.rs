@@ -122,6 +122,11 @@ impl Controller {
             .map(|(_, video)| video.clone())
     }
 
+    pub fn live(&self) -> bool {
+        let status = self.shared.status.lock().unwrap();
+        status.bundled && status.attached && status.stream.is_some()
+    }
+
     pub fn status(&self) -> Status {
         let mut status = self.shared.status.lock().unwrap().clone();
         if status.display.is_some() {

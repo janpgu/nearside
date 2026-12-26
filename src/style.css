@@ -707,3 +707,138 @@ dialog .primary {
     margin-left: 0;
   }
 }
+.tools {
+  display: grid;
+  gap: 15px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tool-group {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #ffffff06;
+}
+.tool-group button {
+  justify-content: flex-start;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  height: 42px;
+  gap: 10px;
+}
+.tool-group button + button {
+  border-top: 1px solid var(--border);
+}
+.tool-group kbd,
+.tool-group i {
+  margin-left: auto;
+}
+.tool-group kbd {
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tool-group [aria-pressed="true"],
+.pinned {
+  color: var(--accent);
+}
+.tool-group i {
+  width: 26px;
+  height: 16px;
+  border-radius: 20px;
+  background: #515663;
+  padding: 3px;
+  flex: none;
+}
+.tool-group i:before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+}
+.tool-group [aria-checked="true"] i {
+  background: var(--accent);
+}
+.tool-group [aria-checked="true"] i:before {
+  margin-left: auto;
+  background: #112321;
+}
+header:has(.tools-button) .disconnect {
+  margin-left: 0;
+}
+main.compact {
+  grid-template-rows: minmax(0, 1fr);
+  background: #030405;
+}
+.compact header,
+.compact footer {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  background: #111318f2;
+  backdrop-filter: blur(16px);
+  transition: transform 0.16s ease-out;
+}
+.compact header {
+  height: 44px;
+  top: 0;
+  transform: translateY(calc(-100% + 6px));
+  border-bottom: 1px solid var(--border);
+}
+.compact footer {
+  height: 48px;
+  bottom: 0;
+  transform: translateY(calc(100% - 6px));
+  border-top: 1px solid var(--border);
+}
+.compact :is(header, footer):is(:hover, :focus-within, :has(dialog[open])) {
+  transform: none;
+}
+.compact .grab {
+  cursor: move;
+  flex: 1;
+}
+.compact .size-actions {
+  margin-left: 0;
+}
+.compact header:after,
+.compact footer:after {
+  content: "";
+  position: absolute;
+  left: 45%;
+  width: 10%;
+  height: 2px;
+  border-radius: 8px;
+  background: #ffffff60;
+}
+.compact header:after {
+  bottom: 2px;
+}
+.compact footer:after {
+  top: 2px;
+}
+@media (max-width: 365px) {
+  .compact header .reset-size,
+  .compact header .size-actions span {
+    display: none;
+  }
+}
+@media (max-width: 295px) {
+  .connected header:has(.tools-button) .badge {
+    font-size: 0;
+    gap: 0;
+  }
+  .connected header:has(.tools-button) .reset-size {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .compact header,
+  .compact footer {
+    transition: none;
+  }
+}

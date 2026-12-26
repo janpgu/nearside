@@ -23,6 +23,10 @@ With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** se
 
 **Upgrading from 0.7.x** — The installer removes the two obsolete clipboard pairing files and keeps your control and window settings. On iPhone, remove any Nearside button assignments under **AssistiveTouch → Devices → your PC** and delete the **From PC** and **To PC** shortcuts if you created them for Nearside. Keep AssistiveTouch on for Precise.
 
+## Mirror tools
+
+Open **…** in the live mirror header. **Always on top** pins the window. **Borderless** (F11) hides the title bar and slides the controls away. Hover at the top or bottom to reveal them and use the top grip to drag the mirror. Both settings reset on disconnect.
+
 ## Use Precise on both Duo displays
 
 The bottom bar has **Home**, **App switcher**, a **Control** switch and **Control settings** (sliders). You can change modes while connected. Select **Precise** and **Apply changes** to update the current view. With input off, use **Enable input**. Nearside keeps your saved choices for each display and orientation. Once you choose Precise, new views use it automatically. Set **Picture ratio** to **Auto** for an uncropped frame.

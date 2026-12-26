@@ -90,6 +90,40 @@ async fn frame(
 }
 
 #[cfg(windows)]
+#[tauri::command]
+async fn mirror_window(
+    window: WebviewWindow,
+    controller: State<'_, Controller>,
+    compact: bool,
+    pinned: bool,
+) -> Result<(), String> {
+    if (compact || pinned) && !controller.live() {
+        return Err("Connect your iPhone first.".into());
+    }
+    let decorated = window.is_decorated().map_err(|e| e.to_string())?;
+    if decorated == compact {
+        window
+            .set_decorations(!compact)
+            .map_err(|e| e.to_string())?;
+    }
+    if let Err(e) = window.set_always_on_top(pinned) {
+        if decorated == compact {
+            window
+                .set_decorations(decorated)
+                .map_err(|e| e.to_string())?;
+        }
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn drag_mirror(window: WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -120,7 +154,9 @@ fn main() {
             request,
             launch,
             frame,
-            size_window
+            size_window,
+            mirror_window,
+            drag_mirror
         ])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");

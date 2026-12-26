@@ -847,3 +847,46 @@ it("pauses gestures while editing and applies settings to the active session onl
     request: expect.objectContaining({ type: "enable" }),
   });
 });
+
+async function liveMirror() {
+  status.bundled = status.attached = true;
+  status.stream = 12;
+  status.token = 8;
+  status.available = [true, true, true, true, true];
+  vi.stubGlobal(
+    "VideoDecoder",
+    class {
+      close() {}
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    {} as CanvasRenderingContext2D,
+  );
+  await render();
+  calls.mockClear();
+}
+
+it("toggles borderless independently of pinning and restores the normal window on disconnect", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  await act(async () => button("Always on top").click());
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: false,
+    pinned: true,
+  });
+  await act(async () => button("Borderless").click());
+  expect(document.querySelector("main.compact")).toBeTruthy();
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: true,
+    pinned: true,
+  });
+  await act(async () => press("F11", "F11"));
+  expect(document.querySelector("main.compact")).toBeNull();
+  status.stream = status.token = null;
+  status.attached = false;
+  await tick();
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: false,
+    pinned: false,
+  });
+});
