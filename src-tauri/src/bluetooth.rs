@@ -259,15 +259,20 @@ pub struct Discovery {
     pub available: Subscriptions,
 }
 
+pub fn check_adapter() -> Result<()> {
+    let adapter = wait(BluetoothAdapter::GetDefaultAsync()?, SETUP_TIMEOUT)?;
+    if !adapter.IsLowEnergySupported()? || !adapter.IsPeripheralRoleSupported()? {
+        return Err(fail("This adapter lacks Bluetooth LE peripheral support."));
+    }
+    if wait(adapter.GetRadioAsync()?, SETUP_TIMEOUT)?.State()? != RadioState::On {
+        return Err(fail("Turn on Bluetooth in Windows and retry."));
+    }
+    Ok(())
+}
+
 impl Peripheral {
     pub fn start() -> Result<Self> {
-        let adapter = wait(BluetoothAdapter::GetDefaultAsync()?, SETUP_TIMEOUT)?;
-        if !adapter.IsLowEnergySupported()? || !adapter.IsPeripheralRoleSupported()? {
-            return Err(fail("This adapter lacks Bluetooth LE peripheral support."));
-        }
-        if wait(adapter.GetRadioAsync()?, SETUP_TIMEOUT)?.State()? == RadioState::Off {
-            return Err(fail("Turn on Bluetooth in Windows and retry."));
-        }
+        check_adapter()?;
         let link = Arc::new(Link {
             revision: AtomicU64::new(1),
             protocol: AtomicU8::new(1),

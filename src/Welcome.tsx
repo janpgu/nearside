@@ -8,9 +8,11 @@ import {
   Wifi,
 } from "lucide-react";
 import { OutputPicker } from "./AudioControls";
+import { Guide } from "./Setup";
 import devices from "../assets/devices.svg";
 
 interface Props {
+  help: () => void;
   update: import("react").ReactNode;
   bundled: boolean;
   pin: string | null;
@@ -21,6 +23,7 @@ interface Props {
 }
 
 export function Welcome({
+  help,
   update,
   bundled,
   pin,
@@ -56,16 +59,23 @@ export function Welcome({
               </output>
               <p>Enter this code if your iPhone asks.</p>
             </div>
+            <button className="quiet troubleshoot" onClick={help}>
+              Can’t find Nearside?
+            </button>
           </>
         ) : (
           <>
             <img className="devices" alt="" src={devices} />
             <h1>Mirror your iPhone</h1>
-            <p>
-              {bundled
-                ? "See your screen here and use your mouse and keyboard to control it."
-                : "Start UxPlay, then attach the video window."}
-            </p>
+            {bundled && !remembered ? (
+              <Guide />
+            ) : (
+              <p>
+                {bundled
+                  ? "See your screen here and use your mouse and keyboard to control it."
+                  : "Start UxPlay, then attach the video window."}
+              </p>
+            )}
             <button
               className="primary connect"
               disabled={starting}

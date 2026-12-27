@@ -1389,3 +1389,49 @@ it("skips unchanged status renders and still responds to a new connection", asyn
   expect(commit).toHaveBeenCalled();
   expect(document.body.textContent).toContain("AirPlay code");
 });
+
+it("offers a skippable guide with replay and leaves receiver startup explicit", async () => {
+  status.bundled = true;
+  localStorage.removeItem("nearside.guide.completed");
+  await render();
+  expect(stage().textContent).toContain("Get connected");
+  act(() => button("Next").click());
+  expect(stage().textContent).toContain("Share your screen");
+  act(() => button("Next").click());
+  expect(stage().textContent).toContain("AssistiveTouch");
+  act(() => button("Done").click());
+  expect(stage().textContent).not.toContain("Get connected");
+  clickLabel("Connection help");
+  act(() => button("Replay setup guide").click());
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    "Get connected",
+  );
+  act(() => button("Skip guide").click());
+  expect(calls).not.toHaveBeenCalledWith("launch");
+  localStorage.removeItem("nearside.guide.completed");
+});
+
+it("checks local readiness while keeping the receiver and code intact", async () => {
+  status.bundled = true;
+  status.stream = 5;
+  status.receiverPin = "4321";
+  calls.mockImplementation(async (command) =>
+    command === "status"
+      ? structuredClone(status)
+      : command === "check_connection"
+        ? {
+            network: true,
+            bluetooth: "Turn on Bluetooth in Windows and retry.",
+          }
+        : undefined,
+  );
+  await render();
+  act(() => button("Can’t find Nearside?").click());
+  await act(async () => button("Check connection").click());
+  const help = document.querySelector("dialog[open]")!;
+  expect(help.textContent).toContain("Only your phone can confirm discovery");
+  expect(help.textContent).toContain("Turn on Bluetooth");
+  expect(help.textContent).toContain("mirror without control");
+  expect(stage().querySelector("output")?.textContent).toBe("4321");
+  expect(calls).not.toHaveBeenCalledWith("launch");
+});

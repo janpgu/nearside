@@ -12,6 +12,7 @@ import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { useUpdates } from "./useUpdates";
 import { PerformancePanel } from "./PerformancePanel";
+import { Diagnostics, Guide } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -208,6 +209,7 @@ export function App() {
                   send={send}
                 />
                 <OutputPicker live />
+                <Diagnostics status={status} />
                 {stats && (
                   <PerformancePanel key={status.stream} stats={stats} />
                 )}
@@ -298,6 +300,7 @@ export function App() {
         )}
         {!status.attached && (
           <Welcome
+            help={() => help.current?.showModal()}
             bundled={status.bundled}
             pin={status.receiverPin}
             remembered={status.remembered}
@@ -334,7 +337,7 @@ export function App() {
       {status.attached && feedback && (
         <span className="sr-only">{feedback}</span>
       )}
-      {simple && !waiting && (
+      {simple && status.bundled && (
         <dialog ref={help} aria-label="Connection help">
           <div className="help">
             <div className="size-title">
@@ -347,6 +350,8 @@ export function App() {
                 <X />
               </button>
             </div>
+            <Diagnostics status={status} />
+            <Guide replay />
             <h2>Mirror your screen</h2>
             <p>
               Connect both devices to the same trusted network. Ethernet works
@@ -359,9 +364,13 @@ export function App() {
               Touch → AssistiveTouch. Select Set up control after the picture
               appears.
             </p>
-            <h2>Software updates</h2>
-            {updates.action}
-            {status.remembered && (
+            {!waiting && (
+              <>
+                <h2>Software updates</h2>
+                {updates.action}
+              </>
+            )}
+            {!waiting && status.remembered && (
               <>
                 <h2>Approved phone</h2>
                 <p>
