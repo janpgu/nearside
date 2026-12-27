@@ -41,6 +41,8 @@ Open **…** in the live mirror header. **Always on top** pins the window. **Bor
 
 Choose **Preferences → Audio output** before connecting or via **Mirror tools → Preferences** for the next connection. The selection applies only to Nearside. If the device is unplugged, select Windows default or reconnect it. **Mirror volume** and **Mute** adjust only the bundled receiver’s playback, independently of Windows master volume and the phone’s volume. New sessions start at 100%.
 
+**Preferences → Mouse and trackpad** can assign the back and forward mouse buttons to Home, App Switcher or a swipe from either screen edge. Both default to Off. Click inside the focused picture with control on. Edge swipes use Precise or Zoom tap and only navigate in apps that support them.
+
 Customize or disable function keys in **Preferences → Keyboard shortcuts**. In the live mirror, F6 goes Home, F7 opens the app switcher, F8 takes a screenshot, F9 starts or stops recording, F10 toggles picture in picture and F11 toggles borderless mode. Home and app switcher require control. Shortcuts stay local to the window and pause while dialogs are open.
 
 **Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside** and copies the image to the Windows clipboard. Switch to a Windows app and press **Ctrl+V** to paste it. If copying fails, the file is still saved. The image excludes window controls and desktop content. Windows may redirect Pictures or Videos to a synced folder.

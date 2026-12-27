@@ -209,7 +209,22 @@ export function useMirrorInput(
   }
 
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (!armed || !event.isPrimary || event.button !== 0) return;
+    if (!armed || !event.isPrimary) return;
+    if (
+      event.pointerType === "mouse" &&
+      (event.button === 3 || event.button === 4)
+    ) {
+      const action = event.button === 3 ? gestures.back : gestures.forward;
+      if (action === "off") return;
+      event.preventDefault();
+      if (paused || event.buttons & 7) return;
+      if (action === "home" || action === "switcher") {
+        if (!status.available[2]) return;
+      } else if (settings.mode === "pointer") return;
+      input({ type: "side", action, point: point(event) });
+      return;
+    }
+    if (event.button !== 0) return;
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     input({ type: "down", point: point(event) });
@@ -255,6 +270,14 @@ export function useMirrorInput(
       rightAlt.current = false;
     },
     onPointerDown: down,
+    onAuxClick(e) {
+      if (
+        armed &&
+        ((e.button === 3 && gestures.back !== "off") ||
+          (e.button === 4 && gestures.forward !== "off"))
+      )
+        e.preventDefault();
+    },
     onPointerMove: move,
     onPointerUp(e) {
       if (!e.isPrimary || e.button !== 0) return;

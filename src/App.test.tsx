@@ -1687,6 +1687,61 @@ it("keeps gesture preferences across launches and saves connection settings sepa
   localStorage.removeItem("nearside.gestures");
 });
 
+it("sends one assigned side action per mouse press only in a focused live mirror", async () => {
+  localStorage.setItem(
+    "nearside.gestures",
+    JSON.stringify({
+      speed: 1,
+      reverse: false,
+      swipe: true,
+      back: "back",
+      forward: "home",
+    }),
+  );
+  await liveMirror();
+  localStorage.removeItem("nearside.gestures");
+  function side(button: number, pointerType = "mouse") {
+    for (const type of ["pointerdown", "pointerup", "auxclick"]) {
+      stage().dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          isPrimary: true,
+          pointerType,
+          button,
+          clientX: 60,
+          clientY: 100,
+        }),
+      );
+    }
+  }
+  side(3);
+  side(4);
+  side(3, "pen");
+  expect(calls.mock.calls).toEqual(
+    ["back", "home"].map((action) => [
+      "request",
+      {
+        request: expect.objectContaining({
+          type: "input",
+          token: 8,
+          input: expect.objectContaining({ type: "side", action }),
+        }),
+      },
+    ]),
+  );
+  clickLabel("Mirror tools");
+  calls.mockClear();
+  side(3);
+  expect(calls).not.toHaveBeenCalled();
+  clickLabel("Close mirror tools");
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  side(4);
+  expect(calls).not.toHaveBeenCalled();
+});
+
 it("applies scroll preferences and suppresses gestures over preferences", async () => {
   localStorage.setItem(
     "nearside.gestures",
