@@ -5,7 +5,7 @@ import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
 import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
-import { AudioControls } from "./AudioControls";
+import { AudioControls, OutputPicker } from "./AudioControls";
 import { RecordButton } from "./RecordButton";
 import { AgentButton, AgentSession } from "./Agent";
 import { screenshot } from "./capture";
@@ -203,6 +203,7 @@ export function App() {
                   stream={status.stream}
                   send={send}
                 />
+                <OutputPicker live />
                 <div className="tool-group">
                   <button
                     onClick={(e) => {
