@@ -49,7 +49,7 @@ fn wait<T: RuntimeType>(operation: IAsyncOperation<T>, timeout: Duration) -> Res
         Err(mpsc::RecvTimeoutError::Timeout) => {
             // Cancellation is advisory. Never assume a timed-out press was lost.
             let _ = operation.Cancel();
-            Err(Error::new(ERROR_TIMEOUT.to_hresult(), TIMEOUT_MESSAGE))
+            Err(Error::from_hresult(ERROR_TIMEOUT.to_hresult()))
         }
     }
 }
@@ -60,7 +60,15 @@ fn send_budget(deadline: Option<Instant>, release: bool, now: Instant) -> Result
     match deadline {
         None => Ok(SEND_TIMEOUT),
         Some(end) if release && end > now => Ok(end - now),
-        Some(_) => Err(fail(TIMEOUT_MESSAGE)),
+        Some(_) => Err(Error::from_hresult(ERROR_TIMEOUT.to_hresult())),
+    }
+}
+
+pub fn message(error: Error) -> String {
+    if error.code() == ERROR_TIMEOUT.to_hresult() {
+        TIMEOUT_MESSAGE.into()
+    } else {
+        error.to_string()
     }
 }
 
@@ -512,7 +520,7 @@ mod tests {
             wait(IAsyncOperation::ready(Ok(42u32)), SEND_TIMEOUT).unwrap(),
             42
         );
-        let error = fail("registration failed");
+        let error = Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED);
         assert_eq!(
             wait(
                 IAsyncOperation::<u32>::ready(Err(error.clone())),
@@ -532,7 +540,9 @@ mod tests {
             Ok(1u32)
         });
         let result = wait(slow, Duration::from_millis(20));
-        assert_eq!(result.unwrap_err().code(), ERROR_TIMEOUT.to_hresult());
+        let error = result.unwrap_err();
+        assert_eq!(error.code(), ERROR_TIMEOUT.to_hresult());
+        assert_eq!(message(error), TIMEOUT_MESSAGE);
         resume.send(()).unwrap();
         assert_eq!(
             wait(IAsyncOperation::spawn(|| Ok(2u32)), SETUP_TIMEOUT).unwrap(),

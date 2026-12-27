@@ -1,5 +1,5 @@
 use crate::{
-    bluetooth::{Discovery, Peripheral},
+    bluetooth::{self, Discovery, Peripheral},
     receiver::{self, Mirror},
 };
 use nearside::{
@@ -224,7 +224,7 @@ impl Output for Sender<'_> {
                 Ok(())
             }
             Ok(false) => Err(SendError::Interrupted),
-            Err(error) => Err(SendError::Transport(error.to_string())),
+            Err(error) => Err(SendError::Transport(bluetooth::message(error))),
         }
     }
 }
@@ -374,7 +374,7 @@ impl Worker {
                 self.discovery = next;
                 self.restore_control(gate);
             }
-            Err(e) => self.bluetooth_failed(gate, e.to_string()),
+            Err(e) => self.bluetooth_failed(gate, bluetooth::message(e)),
         }
     }
 
@@ -436,7 +436,7 @@ impl Worker {
                 if self.approval.is_some() {
                     self.restore = Restore::begin(Instant::now());
                 }
-                self.bluetooth = Some(Peripheral::start().map_err(|e| e.to_string())?);
+                self.bluetooth = Some(Peripheral::start().map_err(bluetooth::message)?);
             }
             Request::Picture {
                 stream,
@@ -503,7 +503,7 @@ impl Worker {
                 self.discovery = Discovery::default();
                 self.status.ticket += 1;
                 if start {
-                    self.bluetooth = Some(Peripheral::start().map_err(|e| e.to_string())?);
+                    self.bluetooth = Some(Peripheral::start().map_err(bluetooth::message)?);
                     self.refresh(gate);
                 }
             }
@@ -645,7 +645,7 @@ impl Worker {
             // A timed-out notification may still complete. Retire this link
             // even if the neutral report retry succeeded.
             if self.bluetooth.as_ref().is_some_and(Peripheral::timed_out) {
-                self.bluetooth_failed(gate, crate::bluetooth::TIMEOUT_MESSAGE.into());
+                self.bluetooth_failed(gate, bluetooth::TIMEOUT_MESSAGE.into());
             }
             if last.elapsed() >= Duration::from_millis(400) {
                 self.refresh(gate);
