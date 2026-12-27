@@ -933,6 +933,20 @@ it("enters a floating mirror and resets its mouse mode on disconnect", async () 
   });
 });
 
+it("forgets only the current pairing from control settings", async () => {
+  status.savedSettings = {
+    mode: "precise",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  status.profileCount = 2;
+  await liveMirror();
+  clickLabel("Control settings");
+  act(() => button("Forget this device").click());
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "forgetDevice", ticket: status.ticket },
+  });
+});
 it("keeps saved shortcuts and frees keys from removed actions", async () => {
   const storage = "nearside.shortcuts";
   localStorage.setItem(

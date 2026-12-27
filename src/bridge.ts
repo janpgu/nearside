@@ -25,6 +25,7 @@ export interface Status {
   bundled: boolean;
   stream: number | null;
   remembered: boolean;
+  profileCount?: number;
   savedSettings: Settings | null;
   activeSettings: Settings | null;
   receiverPin: string | null;
@@ -87,6 +88,7 @@ export type Request =
     }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
+  | { type: "forgetDevice"; ticket: number }
   | { type: "reverse"; ticket: number }
   | { type: "configure"; ticket: number; token: number; settings: Settings }
   | { type: "input"; revision?: number; token: number; input: Input };

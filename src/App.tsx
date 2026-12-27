@@ -431,10 +431,11 @@ export function App() {
             )}
             {!waiting && status.remembered && (
               <>
-                <h2>Approved phone</h2>
+                <h2>Approved devices ({status.profileCount ?? 1})</h2>
                 <p>
-                  Forget control to ask for permission next time. Bluetooth
-                  pairing stays in place.
+                  Remove all control approvals. Bluetooth pairing stays in
+                  place. To remove just one device, open Control settings while
+                  connected.
                 </p>
                 <button
                   className="quiet"
@@ -443,7 +444,9 @@ export function App() {
                     help.current?.close();
                   }}
                 >
-                  Forget control
+                  {(status.profileCount ?? 1) > 1
+                    ? "Forget all devices"
+                    : "Forget control"}
                 </button>
               </>
             )}

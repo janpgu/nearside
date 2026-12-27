@@ -324,6 +324,18 @@ export function Controls({
                   Esc stops input.
                 </p>
               )}
+              {status.bundled && status.savedSettings && (
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => {
+                    send({ type: "forgetDevice", ticket: status.ticket });
+                    panel.current?.close();
+                  }}
+                >
+                  Forget this device
+                </button>
+              )}
               <button
                 type="button"
                 className="quiet"

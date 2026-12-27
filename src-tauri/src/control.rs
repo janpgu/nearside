@@ -37,6 +37,9 @@ pub enum Request {
         height: i32,
     },
     Forget,
+    ForgetDevice {
+        ticket: u64,
+    },
     StopReceiver,
     VideoFailed {
         stream: u64,
@@ -98,6 +101,7 @@ impl Request {
             | Self::StartReceiver
             | Self::StopReceiver
             | Self::Forget
+            | Self::ForgetDevice { .. }
             | Self::Bluetooth { .. }
             | Self::Disable => gate.revoke(),
         }

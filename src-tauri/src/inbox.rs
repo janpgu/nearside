@@ -30,7 +30,9 @@ impl Inbox {
         let queue = &mut pending.queue;
         match request {
             // An explicit forget must still reach disk even if we disconnect.
-            Request::StopReceiver => queue.retain(|(_, r)| matches!(r, Request::Forget)),
+            Request::StopReceiver => {
+                queue.retain(|(_, r)| matches!(r, Request::Forget | Request::ForgetDevice { .. }))
+            }
             Request::Disable => queue.retain(|(_, r)| {
                 !matches!(
                     r,

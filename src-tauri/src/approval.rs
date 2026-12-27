@@ -56,11 +56,80 @@ fn path() -> io::Result<PathBuf> {
     Ok(PathBuf::from(dir).join("Nearside").join("control.json"))
 }
 
-impl Approval {
-    pub fn load() -> Option<Self> {
-        Self::decode(&fs::read(path().ok()?).ok()?)
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Profiles {
+    devices: Vec<Approval>,
+}
+
+impl Profiles {
+    pub fn load() -> Self {
+        path()
+            .and_then(fs::read)
+            .ok()
+            .and_then(|bytes| Self::decode(&bytes))
+            .unwrap_or_default()
     }
 
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok().or_else(|| {
+            Approval::decode(bytes).map(|approval| Self {
+                devices: vec![approval],
+            })
+        })
+    }
+
+    pub fn count(&self) -> usize {
+        self.devices.len()
+    }
+
+    pub fn find(&self, pair: Option<[u8; 32]>) -> Option<&Approval> {
+        self.devices.iter().find(|approval| approval.matches(pair))
+    }
+
+    pub fn updated(&self, target: [u8; 32], view: View, settings: Settings) -> Self {
+        let next = Approval::updated(self.find(Some(target)), target, view, settings);
+        let mut profiles = self.without(target);
+        profiles.devices.push(next);
+        profiles
+    }
+
+    pub fn without(&self, target: [u8; 32]) -> Self {
+        let mut next = self.clone();
+        next.devices.retain(|entry| entry.target != target);
+        next
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        self.write_to(&path()?)
+    }
+
+    fn write_to(&self, path: &std::path::Path) -> io::Result<()> {
+        if self.devices.is_empty() {
+            return match fs::remove_file(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        }
+        // Keep the previous approvals intact on an interrupted or failed write.
+        let temp = path.with_extension(format!(
+            "{:016x}.tmp",
+            getrandom::u64().map_err(|_| io::Error::other("Cannot create settings file"))?
+        ));
+        let mut file = fs::File::create_new(&temp)?;
+        let result = (|| {
+            serde_json::to_writer(&mut file, self)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
+}
+
+impl Approval {
     fn decode(bytes: &[u8]) -> Option<Self> {
         #[derive(Deserialize)]
         struct Legacy {
@@ -123,17 +192,6 @@ impl Approval {
         next
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        fs::write(path()?, serde_json::to_vec(self)?)
-    }
-
-    pub fn forget() -> io::Result<()> {
-        match fs::remove_file(path()?) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        }
-    }
-
     pub fn matches(&self, pair: Option<[u8; 32]>) -> bool {
         pair == Some(self.target)
     }
@@ -175,6 +233,43 @@ impl Restore {
 mod tests {
     use super::*;
     use crate::geometry::{Orientation, Ratio};
+    #[test]
+    fn profiles_migrate_preserve_and_revoke_only_the_exact_pair() {
+        let a = target(&[1; 32], "a");
+        let b = target(&[2; 32], "b");
+        let old = Approval::updated(None, a, View::Portrait, Settings::for_view(false));
+        let profiles = Profiles::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        let other = Settings {
+            mode: Mode::Pointer,
+            ..Settings::for_view(false)
+        };
+        let profiles = profiles.updated(b, View::Portrait, other).updated(
+            a,
+            View::Landscape,
+            Settings::for_view(true),
+        );
+        let dir = std::env::temp_dir().join(format!("nearside-{}", getrandom::u64().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("control.json");
+        profiles.write_to(&file).unwrap();
+        let saved = Profiles::decode(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved.count(), 2);
+        assert!(saved.find(Some(target(&[1; 32], "b"))).is_none());
+        assert!(saved.find(None).is_none());
+        assert_eq!(
+            saved.find(Some(a)).unwrap().settings(View::Portrait),
+            Settings::for_view(false)
+        );
+        assert_eq!(saved.find(Some(b)).unwrap().settings(View::Portrait), other);
+        saved.without(a).write_to(&file).unwrap();
+        let next = Profiles::decode(&fs::read(&file).unwrap()).unwrap();
+        assert!(next.find(Some(a)).is_none());
+        assert!(next.find(Some(b)).is_some());
+        next.without(b).write_to(&file).unwrap();
+        assert!(!file.exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn restoration_waits_for_stable_layout_and_subscriptions_and_runs_once() {
         let start = Instant::now();

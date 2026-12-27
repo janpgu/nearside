@@ -3,7 +3,7 @@ use crate::{
     receiver::{self, Mirror},
 };
 use nearside::{
-    approval::{self, Approval, Restore, View},
+    approval::{self, Profiles, Restore, View},
     automation::{self, Job},
     connection::Connection,
     control::{Display, Request},
@@ -44,6 +44,7 @@ pub struct Status {
     pub display: Option<Display>,
     monitor: Option<crate::window_size::Monitor>,
     remembered: bool,
+    profile_count: usize,
     pub active_settings: Option<Settings>,
     saved_settings: Option<Settings>,
     attached: bool,
@@ -204,7 +205,11 @@ impl Controller {
         request.interrupt(&self.shared.gate, cfg!(feature = "bundled-receiver"));
         if matches!(
             request,
-            Request::Disable | Request::StopReceiver | Request::Forget | Request::Bluetooth { .. }
+            Request::Disable
+                | Request::StopReceiver
+                | Request::Forget
+                | Request::ForgetDevice { .. }
+                | Request::Bluetooth { .. }
         ) {
             self.agent.stop();
         }
@@ -240,7 +245,7 @@ impl Drop for Controller {
 #[derive(Default)]
 struct Worker {
     crossing: nearside::edge::Crossing,
-    approval: Option<Approval>,
+    profiles: Profiles,
     restore: Restore,
     receiver: Option<ReceiverProcess>,
     recovery: Option<Recovery>,
@@ -368,10 +373,7 @@ impl Worker {
 
     fn saved_settings(&self) -> Option<Settings> {
         let display = self.status.display.as_ref()?;
-        let approval = self.approval.as_ref()?;
-        approval
-            .matches(self.target())
-            .then(|| approval.settings(display.view))
+        Some(self.profiles.find(self.target())?.settings(display.view))
     }
 
     fn remember(&mut self, settings: Settings) -> Result<(), String> {
@@ -379,11 +381,11 @@ impl Worker {
             .target()
             .ok_or("Check the mirrored phone and Bluetooth pairing.")?;
         let display = self.status.display.as_ref().ok_or("No live picture.")?;
-        let approval = Approval::updated(self.approval.as_ref(), target, display.view, settings);
+        let approval = self.profiles.updated(target, display.view, settings);
         approval
             .save()
             .map_err(|e| format!("Cannot save control settings: {e}"))?;
-        self.approval = Some(approval);
+        self.profiles = approval;
         Ok(())
     }
 
@@ -391,7 +393,7 @@ impl Worker {
         self.receiver = Some(receiver::start_bundled()?);
         self.status.ticket += 1;
         self.status.stream = Some(self.status.ticket);
-        if restore && self.approval.is_some() {
+        if restore && self.profiles.count() > 0 {
             self.restore = Restore::begin(Instant::now());
         }
         if bluetooth {
@@ -657,11 +659,22 @@ impl Worker {
                 self.recovery = None;
                 self.disconnect(gate)
             }
-            Request::Forget => {
+            Request::Forget | Request::ForgetDevice { .. } => {
                 self.restore.cancel();
                 self.stop(gate);
-                Approval::forget().map_err(|e| format!("Cannot forget phone: {e}"))?;
-                self.approval = None;
+                let next = if let Request::ForgetDevice { ticket } = request {
+                    if ticket != self.status.ticket {
+                        return Err("Device changed. Check the mirror.".into());
+                    }
+                    self.profiles
+                        .without(self.target().ok_or("Device disconnected.")?)
+                } else {
+                    Profiles::default()
+                };
+                next.save()
+                    .map_err(|e| format!("Cannot remove approval: {e}"))?;
+                self.profiles = next;
+                self.status.ticket += 1;
             }
             Request::Attach { .. } | Request::Detach if self.status.bundled => {
                 return Err("External windows are disabled.".into());
@@ -803,7 +816,7 @@ impl Worker {
     fn run(mut self, window: HWND, shared: &Shared) {
         self.status.bundled = cfg!(feature = "bundled-receiver");
         if self.status.bundled {
-            self.approval = Approval::load();
+            self.profiles = Profiles::load();
             self.network.observe();
         }
         let gate = &shared.gate;
@@ -865,7 +878,8 @@ impl Worker {
         self.status.attached = self.mirror.is_some();
         self.status.layout_pending =
             self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
-        self.status.remembered = self.approval.is_some();
+        self.status.profile_count = self.profiles.count();
+        self.status.remembered = self.profiles.count() > 0;
         self.status.saved_settings = self.saved_settings();
         if self.session.is_none() || self.status.layout_pending {
             self.last_gesture.set(None);
