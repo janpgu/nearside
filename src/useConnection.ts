@@ -75,10 +75,11 @@ export function useConnection() {
   }, []);
   useEffect(() => {
     let active = true;
-    let timer: number;
+    let timer: number | undefined;
     let previous = empty;
     let lastSnapshot = "";
     async function refresh() {
+      timer = undefined;
       try {
         const next = await getStatus();
         if (active) {
@@ -105,10 +106,22 @@ export function useConnection() {
       } catch (e) {
         if (active) setError(String(e));
       }
-      if (active) timer = window.setTimeout(refresh, 180);
+      const idle =
+        document.visibilityState === "hidden" &&
+        !previous.attached &&
+        !previous.layoutPending;
+      if (active) timer = window.setTimeout(refresh, idle ? 1000 : 180);
     }
+    function resume() {
+      // An in-flight poll will schedule its own successor at the visible rate.
+      if (document.visibilityState !== "visible" || timer === undefined) return;
+      window.clearTimeout(timer);
+      void refresh();
+    }
+    document.addEventListener("visibilitychange", resume);
     void refresh();
     return () => {
+      document.removeEventListener("visibilitychange", resume);
       active = false;
       window.clearTimeout(timer);
     };

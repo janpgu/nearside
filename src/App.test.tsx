@@ -1561,6 +1561,25 @@ it("checks configured builds at launch and periodically but waits for install co
   await act(async () => button("Install 1.0.0 and restart").click());
   expect(calls).toHaveBeenCalledWith("install_update", { version: "1.0.0" });
 });
+it("backs off in the tray and refreshes immediately on return without doubling the poller", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const polls = () =>
+    calls.mock.calls.filter(([cmd]) => cmd === "status").length;
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(9600));
+  expect(polls()).toBe(10);
+  visibility.mockReturnValue("visible");
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(polls()).toBe(11);
+  await tick();
+  expect(polls()).toBe(12);
+});
+
 it("skips unchanged status renders and still responds to a new connection", async () => {
   const commit = vi.fn();
   await act(async () =>

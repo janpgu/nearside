@@ -400,6 +400,8 @@ impl Worker {
     }
 
     fn start_receiver(&mut self, bluetooth: bool, restore: bool) -> Result<(), String> {
+        // Establish a fresh baseline after an explicit stop or a network move.
+        self.network.poll(true);
         self.receiver = Some(receiver::start_bundled()?);
         self.status.ticket += 1;
         self.status.stream = Some(self.status.ticket);
@@ -896,7 +898,20 @@ impl Worker {
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
-            let message = shared.inbox.recv_timeout(Duration::from_millis(40));
+            // The inbox wakes immediately for commands. Only an active input
+            // session needs frequent foreground checks between commands.
+            let wait = if self.session.is_some() {
+                Duration::from_millis(40)
+            } else if self.receiver.is_some()
+                || self.bluetooth.is_some()
+                || self.recovery.is_some()
+                || self.mirror.is_some()
+            {
+                Duration::from_millis(400).saturating_sub(last.elapsed())
+            } else {
+                Duration::from_secs(1)
+            };
+            let message = shared.inbox.recv_timeout(wait);
             // Hold through publish so installation never sees a stale idle snapshot.
             let _starting = if matches!(
                 message,
@@ -919,7 +934,9 @@ impl Worker {
             );
             let explicit_stop = matches!(message, Ok((_, Request::StopReceiver)));
             let resumed = shared.resumed.swap(false, Ordering::AcqRel);
-            if self.status.bundled && (resumed || last.elapsed() >= Duration::from_millis(400)) {
+            if (self.receiver.is_some() || self.recovery.is_some())
+                && (resumed || last.elapsed() >= Duration::from_millis(400))
+            {
                 let moved = self.network.poll(resumed);
                 if self.receiver.is_some() && (resumed || moved || self.network.offline) {
                     self.plan_recovery();
