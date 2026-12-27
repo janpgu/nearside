@@ -21,6 +21,8 @@ pub enum Request {
     },
     Detach,
     StartReceiver,
+    #[serde(skip)]
+    Standby(bool),
     Edge {
         side: crate::edge::Edge,
         token: u64,
@@ -37,6 +39,9 @@ pub enum Request {
         height: i32,
     },
     Forget,
+    ForgetDevice {
+        ticket: u64,
+    },
     StopReceiver,
     VideoFailed {
         stream: u64,
@@ -87,6 +92,7 @@ impl Request {
             }
             Self::Layout { .. } if bundled => gate.pause(),
             Self::VideoFailed { .. }
+            | Self::Standby(_)
             | Self::Automation(_)
             | Self::Input { .. }
             | Self::Edge { .. }
@@ -98,6 +104,7 @@ impl Request {
             | Self::StartReceiver
             | Self::StopReceiver
             | Self::Forget
+            | Self::ForgetDevice { .. }
             | Self::Bluetooth { .. }
             | Self::Disable => gate.revoke(),
         }

@@ -34,3 +34,22 @@ pub fn notifications_enabled() -> bool {
 pub fn set_notifications(enabled: bool) -> Result<(), &'static str> {
     save("Notifications", enabled)
 }
+
+#[tauri::command]
+pub fn standby_enabled() -> bool {
+    cfg!(feature = "bundled-receiver") && enabled("Standby", false)
+}
+
+#[tauri::command]
+pub fn set_standby(
+    controller: tauri::State<'_, crate::Controller>,
+    enabled: bool,
+) -> Result<(), String> {
+    let previous = standby_enabled();
+    save("Standby", enabled)?;
+    if let Err(e) = controller.dispatch(crate::Request::Standby(enabled)) {
+        save("Standby", previous)?;
+        return Err(e);
+    }
+    Ok(())
+}

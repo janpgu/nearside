@@ -6,6 +6,7 @@ export interface Status {
   clickThrough?: boolean;
   updates?: boolean;
   recovering?: boolean;
+  standby?: boolean;
   agent?: {
     launcher?: { name: string; digest: string } | null;
     remaining?: number | null;
@@ -25,6 +26,7 @@ export interface Status {
   bundled: boolean;
   stream: number | null;
   remembered: boolean;
+  profileCount?: number;
   savedSettings: Settings | null;
   activeSettings: Settings | null;
   receiverPin: string | null;
@@ -60,7 +62,17 @@ interface Area extends Point {
   height: number;
 }
 
+export const sideActions = {
+  off: "Off",
+  home: "Home",
+  switcher: "App switcher",
+  back: "Swipe from left",
+  forward: "Swipe from right",
+} as const;
+export type SideAction = keyof typeof sideActions;
+
 export type Input =
+  | { type: "side"; point: Point; action: Exclude<SideAction, "off"> }
   | { type: "down" | "move"; point: Point }
   | { type: "up" | "leave" }
   | { type: "swipe"; point: Point; right: boolean }
@@ -87,6 +99,7 @@ export type Request =
     }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
+  | { type: "forgetDevice"; ticket: number }
   | { type: "reverse"; ticket: number }
   | { type: "configure"; ticket: number; token: number; settings: Settings }
   | { type: "input"; revision?: number; token: number; input: Input };

@@ -124,6 +124,21 @@ def stage_receiver():
         shutil.copyfile(path, dest)
 
 
+def check_versions(root, version):
+    app = root / "src-tauri"
+    lock = json.loads((root / "package-lock.json").read_text())
+    versions = {
+        json.loads((root / "package.json").read_text())["version"],
+        lock["version"],
+        lock["packages"][""]["version"],
+        json.loads((app / "tauri.conf.json").read_text())["version"],
+    }
+    packages = tomllib.loads((app / "Cargo.lock").read_text())["package"]
+    binary = [item["version"] for item in packages if item["name"] == "nearside"]
+    if versions != {version} or binary != [version]:
+        raise ValueError("Nearside package, lockfile and installer versions disagree")
+
+
 def stage_app():
     app = REPO / "src-tauri"
     cargo = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
@@ -312,6 +327,7 @@ def installer():
 
 
 if __name__ == "__main__":
+    check_versions(REPO, VERSION)
     STAGE.mkdir()
     stage_app()
     stage_receiver()

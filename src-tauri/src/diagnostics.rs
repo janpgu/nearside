@@ -43,7 +43,9 @@ pub async fn check_connection() -> Result<Checks, &'static str> {
 pub struct Network {
     changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     subscription: Option<i64>,
-    offline: bool,
+    pub offline: bool,
+    checked: Option<std::time::Instant>,
+    addresses: nearside::recovery::Addresses,
 }
 impl Network {
     pub fn observe(&mut self) {
@@ -57,17 +59,44 @@ impl Network {
         )
         .ok();
     }
-    pub fn offline(&mut self) -> bool {
+    pub fn poll(&mut self, force: bool) -> bool {
         if self
             .changed
             .swap(false, std::sync::atomic::Ordering::Acquire)
-            || self.offline
+            || force
+            || self.checked.is_none_or(|t| t.elapsed().as_secs() >= 5)
         {
-            self.offline = matches!(has_network(), Ok(false));
+            self.checked = Some(std::time::Instant::now());
+            if let Ok(online) = has_network() {
+                self.offline = !online;
+            }
+            if let Ok(next) = addresses() {
+                return self.addresses.replaced(next);
+            }
         }
-        self.offline
+        false
     }
 }
+fn addresses() -> windows::core::Result<Vec<std::net::Ipv4Addr>> {
+    use windows::Networking::HostNameType;
+    let hosts = NetworkInformation::GetHostNames()?;
+    let mut result = Vec::new();
+    for index in 0..hosts.Size()? {
+        let host = hosts.GetAt(index)?;
+        if host.Type()? == HostNameType::Ipv4
+            && let Ok(ip) = host
+                .CanonicalName()?
+                .to_string_lossy()
+                .parse::<std::net::Ipv4Addr>()
+            && !ip.is_loopback()
+            && !ip.is_link_local()
+        {
+            result.push(ip);
+        }
+    }
+    Ok(result)
+}
+
 impl Drop for Network {
     fn drop(&mut self) {
         if let Some(token) = self.subscription.take() {

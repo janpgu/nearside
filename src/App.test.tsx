@@ -933,6 +933,20 @@ it("enters a floating mirror and resets its mouse mode on disconnect", async () 
   });
 });
 
+it("forgets only the current pairing from control settings", async () => {
+  status.savedSettings = {
+    mode: "precise",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  status.profileCount = 2;
+  await liveMirror();
+  clickLabel("Control settings");
+  act(() => button("Forget this device").click());
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "forgetDevice", ticket: status.ticket },
+  });
+});
 it("keeps saved shortcuts and frees keys from removed actions", async () => {
   const storage = "nearside.shortcuts";
   localStorage.setItem(
@@ -1058,6 +1072,30 @@ it("blocks phone shortcuts on blur, in dialogs and with control disabled", async
     compact: true,
     pinned: true,
   });
+});
+
+it("enters full screen without a grip and returns to a normal window on F11 or disconnect", async () => {
+  await liveMirror();
+  for (const disconnect of [false, true]) {
+    clickLabel("Mirror tools");
+    await act(async () => button("Full screen").click());
+    expect(calls).toHaveBeenCalledWith("mirror_window", {
+      compact: true,
+      pinned: false,
+      fullscreen: true,
+    });
+    expect(document.querySelector('[aria-label="Drag mirror"]')).toBeNull();
+    if (disconnect) {
+      status.stream = status.token = null;
+      status.attached = false;
+      await tick();
+    } else await act(async () => press("F11", "F11"));
+    expect(document.querySelector("main.compact")).toBeNull();
+    expect(calls).toHaveBeenCalledWith("mirror_window", {
+      compact: false,
+      pinned: false,
+    });
+  }
 });
 
 it("toggles borderless independently of pinning and restores the normal window on disconnect", async () => {
@@ -1523,6 +1561,25 @@ it("checks configured builds at launch and periodically but waits for install co
   await act(async () => button("Install 1.0.0 and restart").click());
   expect(calls).toHaveBeenCalledWith("install_update", { version: "1.0.0" });
 });
+it("backs off in the tray and refreshes immediately on return without doubling the poller", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const polls = () =>
+    calls.mock.calls.filter(([cmd]) => cmd === "status").length;
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(9600));
+  expect(polls()).toBe(10);
+  visibility.mockReturnValue("visible");
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(polls()).toBe(11);
+  await tick();
+  expect(polls()).toBe(12);
+});
+
 it("skips unchanged status renders and still responds to a new connection", async () => {
   const commit = vi.fn();
   await act(async () =>
@@ -1588,6 +1645,23 @@ it("checks local readiness while keeping the receiver and code intact", async ()
   expect(calls).not.toHaveBeenCalledWith("launch");
 });
 
+it("distinguishes tray standby from timed recovery and lets the user stop it", async () => {
+  status.bundled = true;
+  status.standby = status.recovering = true;
+  status.receiverPin = "0421";
+  await render();
+  expect(stage().textContent).toContain("AirPlay ready");
+  expect(button("Connect iPhone")).toBeUndefined();
+  clickLabel("Preferences");
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    "Keep AirPlay ready",
+  );
+  clickLabel("Close preferences");
+  act(() => button("Stop receiver").click());
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+});
 it("offers an explicit stop throughout recovery without issuing a new connect", async () => {
   status.bundled = true;
   status.recovering = true;
@@ -1620,6 +1694,8 @@ it("keeps gesture preferences across launches and saves connection settings sepa
       .find((l) => l.textContent?.includes(name))!
       .querySelector("input")!;
   expect(check("Try to reconnect").checked).toBe(true);
+  await act(async () => check("Keep AirPlay").click());
+  expect(calls).toHaveBeenCalledWith("set_standby", { enabled: false });
   await act(async () => check("Notify me").click());
   expect(calls).toHaveBeenCalledWith("set_notifications", { enabled: true });
   act(() => check("Reverse").click());
@@ -1628,6 +1704,62 @@ it("keeps gesture preferences across launches and saves connection settings sepa
   clickLabel("Preferences");
   expect(check("Reverse").checked).toBe(true);
   localStorage.removeItem("nearside.gestures");
+});
+
+it("sends one assigned side action per mouse press only in a focused live mirror", async () => {
+  localStorage.setItem(
+    "nearside.gestures",
+    JSON.stringify({
+      speed: 1,
+      reverse: false,
+      swipe: true,
+      back: "back",
+      forward: "home",
+    }),
+  );
+  await liveMirror();
+  localStorage.removeItem("nearside.gestures");
+  function side(button: number, pointerType = "mouse") {
+    for (const type of ["pointerdown", "pointerup", "mouseup", "auxclick"]) {
+      const event = new PointerEvent(type, {
+        cancelable: true,
+        bubbles: true,
+        isPrimary: true,
+        pointerType,
+        button,
+        clientX: 60,
+        clientY: 100,
+      });
+      stage().dispatchEvent(event);
+      if (pointerType === "mouse") expect(event.defaultPrevented).toBe(true);
+    }
+  }
+  side(3);
+  side(4);
+  side(3, "pen");
+  expect(calls.mock.calls).toEqual(
+    ["back", "home"].map((action) => [
+      "request",
+      {
+        request: expect.objectContaining({
+          type: "input",
+          token: 8,
+          input: expect.objectContaining({ type: "side", action }),
+        }),
+      },
+    ]),
+  );
+  clickLabel("Mirror tools");
+  calls.mockClear();
+  side(3);
+  expect(calls).not.toHaveBeenCalled();
+  clickLabel("Close mirror tools");
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  side(4);
+  expect(calls).not.toHaveBeenCalled();
 });
 
 it("applies scroll preferences and suppresses gestures over preferences", async () => {
