@@ -966,10 +966,6 @@ main.compact {
   border-radius: 8px;
   border: 1px solid #ffffff20;
 }
-.intro .output-picker {
-  max-width: 260px;
-  margin-top: 8px;
-}
 .audio {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 40px;
@@ -1170,7 +1166,57 @@ dialog label:has(input[type="checkbox"]) {
   .intro .guide {
     order: 1;
   }
-  .intro:has(.guide) .output-picker {
-    order: 2;
+}
+
+.preferences {
+  width: min(386px, calc(100vw - 20px));
+}
+.preferences .size-title {
+  position: sticky;
+  top: -18px;
+  padding: 12px 0;
+  margin-top: -12px;
+  background: #191b20;
+  z-index: 1;
+}
+.preferences h2 {
+  margin: 14px 0 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.preferences section {
+  border-radius: 12px;
+  background: #ffffff06;
+  border: 1px solid var(--border);
+}
+.preferences label,
+.preferences .output-picker {
+  margin: 0;
+  padding: 11px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.preferences label + label {
+  border-top: 1px solid var(--border);
+}
+.preferences label:has(input[type="checkbox"]) {
+  gap: 12px;
+  align-items: center;
+  cursor: pointer;
+}
+.preferences p {
+  margin-top: 7px;
+  font-size: 12px;
+}
+@media (max-width: 290px) {
+  .simple header {
+    padding: 0 7px;
+    gap: 4px;
+  }
+  .preferences {
+    padding: 10px;
+  }
+  .preferences .size-title {
+    top: -10px;
   }
 }

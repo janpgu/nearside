@@ -489,7 +489,7 @@ it("shows the first decoded picture without attaching or sending input", async (
   expect(document.querySelector("dialog[open]")?.textContent).toContain(
     "AssistiveTouch",
   );
-  expect(document.querySelector("select")).toBeNull();
+  expect(document.querySelector("dialog[open] select")).toBeNull();
   act(() => button("Allow & remember").click());
   const initial = {
     mode: "precise",
@@ -1329,6 +1329,7 @@ it("returns one in-memory image per MCP request and rejects stale dimensions", a
 it("selects an audio endpoint for the next connection without restarting", async () => {
   await liveMirror();
   clickLabel("Mirror tools");
+  act(() => button("Preferences").click());
   calls.mockImplementation(async (command) =>
     command === "audio_outputs"
       ? ["", [{ name: "Desk speakers", id: "desk" }]]
@@ -1450,4 +1451,58 @@ it("offers an explicit stop throughout recovery without issuing a new connect", 
     request: { type: "stopReceiver" },
   });
   expect(calls).not.toHaveBeenCalledWith("launch");
+});
+
+it("keeps gesture preferences across launches and saves connection settings separately", async () => {
+  status.bundled = true;
+  calls.mockImplementation(async (command) =>
+    command === "status"
+      ? structuredClone(status)
+      : command === "notifications_enabled"
+        ? false
+        : true,
+  );
+  await render();
+  clickLabel("Preferences");
+  const check = (name: string) =>
+    Array.from(document.querySelectorAll(".preferences label"))
+      .find((l) => l.textContent?.includes(name))!
+      .querySelector("input")!;
+  expect(check("Try to reconnect").checked).toBe(true);
+  await act(async () => check("Notify me").click());
+  expect(calls).toHaveBeenCalledWith("set_notifications", { enabled: true });
+  act(() => check("Reverse").click());
+  await act(async () => root.render(null));
+  await render();
+  clickLabel("Preferences");
+  expect(check("Reverse").checked).toBe(true);
+  localStorage.removeItem("nearside.gestures");
+});
+
+it("applies scroll preferences and suppresses gestures over preferences", async () => {
+  localStorage.setItem(
+    "nearside.gestures",
+    JSON.stringify({ speed: 1.5, reverse: true, swipe: false }),
+  );
+  await liveMirror();
+  localStorage.removeItem("nearside.gestures");
+  calls.mockClear();
+  const wheel = (deltaX: number, deltaY: number) =>
+    stage().dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, deltaX, deltaY }),
+    );
+  wheel(190, 0);
+  expect(calls).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(220));
+  wheel(0, 40);
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({
+      input: expect.objectContaining({ type: "wheel", down: false }),
+    }),
+  });
+  clickLabel("Mirror tools");
+  act(() => button("Preferences").click());
+  calls.mockClear();
+  wheel(0, 100);
+  expect(calls).not.toHaveBeenCalled();
 });

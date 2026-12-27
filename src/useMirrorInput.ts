@@ -16,12 +16,14 @@ import {
   type Input,
   type Request,
 } from "./bridge";
+import type { Gestures } from "./Preferences";
 import { PreciseWheel, ScrollGesture } from "./wheel";
 
 export function useMirrorInput(
   status: Status,
   settings: Settings,
   dispatch: (command: Request) => void,
+  gestures: Gestures,
 ) {
   const [focused, setFocused] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
@@ -53,6 +55,7 @@ export function useMirrorInput(
     status.display?.revision,
     status.layoutPending,
     settings.mode,
+    gestures,
   ]);
 
   const send = useCallback(
@@ -279,7 +282,7 @@ export function useMirrorInput(
       if (!direction) return;
       const position = point(e);
       if (direction !== "vertical") {
-        if (settings.mode !== "pointer")
+        if (gestures.swipe && settings.mode !== "pointer")
           input({
             type: "swipe",
             point: position,
@@ -287,16 +290,17 @@ export function useMirrorInput(
           });
         return;
       }
+      const delta = gestures.reverse ? -e.deltaY : e.deltaY;
       if (settings.mode !== "touch") {
         cancelHover();
-        preciseWheel.current.push(e.deltaY, e.deltaMode, (down) =>
+        preciseWheel.current.push(delta * gestures.speed, e.deltaMode, (down) =>
           input({ type: "wheel", point: position, down }),
         );
         return;
       }
       if (e.timeStamp - lastScroll.current < 170) return;
       lastScroll.current = e.timeStamp;
-      input({ type: "wheel", point: position, down: e.deltaY > 0 });
+      input({ type: "wheel", point: position, down: delta > 0 });
     },
   };
   return { stage, armed, paused, precise, bindings, send, input, focusMirror };
