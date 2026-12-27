@@ -38,6 +38,7 @@ impl Inbox {
                         | Request::Enable { .. }
                         | Request::Edge { .. }
                         | Request::Input { .. }
+                        | Request::Automation(_)
                         | Request::Configure { .. }
                         | Request::Reverse { .. }
                 )

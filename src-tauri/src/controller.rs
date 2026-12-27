@@ -4,6 +4,7 @@ use crate::{
 };
 use nearside::{
     approval::{self, Approval, Restore, View},
+    automation::{self, Job},
     control::{Display, Request},
     inbox::Inbox,
     input::{Mode, Output, SendError, Session, Settings},
@@ -35,20 +36,20 @@ use windows::Win32::{
 pub struct Status {
     bundled: bool,
     receiver_pin: Option<String>,
-    stream: Option<u64>,
-    display: Option<Display>,
+    pub stream: Option<u64>,
+    pub display: Option<Display>,
     monitor: Option<crate::window_size::Monitor>,
     remembered: bool,
-    active_settings: Option<Settings>,
+    pub active_settings: Option<Settings>,
     saved_settings: Option<Settings>,
     attached: bool,
-    layout_pending: bool,
+    pub layout_pending: bool,
     bluetooth: bool,
     connection: String,
     sent_mode: Option<Mode>,
-    available: Subscriptions,
+    pub available: Subscriptions,
     ticket: u64,
-    token: Option<u64>,
+    pub token: Option<u64>,
     error: Option<String>,
 }
 
@@ -68,6 +69,7 @@ struct Shared {
 }
 
 pub struct Controller {
+    pub agent: nearside::agent_session::Hub,
     handle: isize,
     shared: Arc<Shared>,
     stopped: Mutex<Receiver<()>>,
@@ -93,10 +95,27 @@ impl Controller {
             let _ = finished.send(());
         });
         Self {
+            agent: Default::default(),
             handle,
             shared,
             stopped: Mutex::new(stopped),
         }
+    }
+
+    pub fn stamp(&self) -> Stamp {
+        self.shared.gate.stamp()
+    }
+
+    pub fn focused(&self) -> bool {
+        unsafe { GetForegroundWindow().0 as isize == self.handle }
+    }
+
+    pub fn automate(&self, stamp: Stamp, job: Job) -> Result<(), &'static str> {
+        if stamp != self.stamp() || !self.focused() || !job.active(self.live_stream(), stamp.token)
+        {
+            return Err("Focus Nearside and check agent control.");
+        }
+        self.shared.inbox.send(stamp, Request::Automation(job))
     }
 
     pub fn pause(&self) {
@@ -104,6 +123,7 @@ impl Controller {
     }
 
     pub fn revoke(&self) {
+        self.agent.stop();
         self.shared.gate.revoke();
     }
 
@@ -145,6 +165,12 @@ impl Controller {
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
         request.interrupt(&self.shared.gate, cfg!(feature = "bundled-receiver"));
+        if matches!(
+            request,
+            Request::Disable | Request::StopReceiver | Request::Forget | Request::Bluetooth { .. }
+        ) {
+            self.agent.stop();
+        }
         let stamp = self.shared.gate.stamp();
         // Reject background events at arrival as well as immediately before transmission.
         if matches!(
@@ -195,6 +221,7 @@ struct Sender<'a> {
     bluetooth: &'a Peripheral,
     revision: u64,
     stamp: Stamp,
+    agent: Option<&'a Job>,
 }
 
 impl Output for Sender<'_> {
@@ -213,6 +240,10 @@ impl Output for Sender<'_> {
             .bluetooth
             .notify(self.revision, report, bytes, release, || {
                 self.gate.allows(self.stamp, self.mirror.focused(), release)
+                    && (release
+                        || self.agent.is_none_or(|job| {
+                            job.active(Some(job.permit.stream), self.stamp.token)
+                        }))
             }) {
             Ok(true) => {
                 if release
@@ -239,6 +270,7 @@ impl Worker {
             self.discovery.revision,
         ) {
             let sender = Sender {
+                agent: None,
                 mode: s.settings.mode,
                 last_gesture: &self.last_gesture,
                 gate,
@@ -387,6 +419,47 @@ impl Worker {
         self.status.error = Some(message);
     }
 
+    fn automate(&mut self, gate: &Gate, stamp: Stamp, job: &Job) -> Result<(), &'static str> {
+        let (Some(s), Some(mirror), Some(bluetooth), Some(revision), Some(display)) = (
+            &mut self.session,
+            &self.mirror,
+            &self.bluetooth,
+            self.discovery.revision,
+            &self.status.display,
+        ) else {
+            return Err("Control is unavailable.");
+        };
+        if !job.active(self.status.stream, stamp.token)
+            || s.stamp != stamp
+            || display.revision != job.revision
+            || !gate.allows(stamp, mirror.focused(), false)
+        {
+            return Err("Control paused or display changed. Check status.");
+        }
+        let steps = job
+            .call
+            .plan(display, mirror.preview, s, self.discovery.available)?;
+        let sender = Sender {
+            agent: Some(job),
+            mode: s.settings.mode,
+            last_gesture: &self.last_gesture,
+            gate,
+            mirror,
+            bluetooth,
+            revision,
+            stamp,
+        };
+        match automation::execute(steps, s, &sender) {
+            Ok(()) => Ok(()),
+            Err(SendError::Interrupted) => Err("Interrupted. Check the phone before continuing."),
+            Err(SendError::Transport(e)) => {
+                self.status.error = Some(e);
+                gate.revoke();
+                Err("Bluetooth failed. Check the phone before continuing.")
+            }
+        }
+    }
+
     fn handle(
         &mut self,
         window: HWND,
@@ -399,11 +472,19 @@ impl Worker {
         }
         if !matches!(
             request,
-            Request::Edge { .. } | Request::Input { .. } | Request::Layout { .. } | Request::Pause
+            Request::Automation(_)
+                | Request::Edge { .. }
+                | Request::Input { .. }
+                | Request::Layout { .. }
+                | Request::Pause
         ) {
             self.status.error = None;
         }
         match request {
+            Request::Automation(job) => {
+                let result = self.automate(gate, stamp, &job);
+                let _ = job.done.send(result);
+            }
             Request::Layout { area, viewport, .. } => {
                 self.restore.changed(Instant::now());
                 if let Some(m) = &mut self.mirror {
@@ -603,6 +684,7 @@ impl Worker {
                     && gate.allows(stamp, mirror.focused(), false)
                 {
                     let sender = Sender {
+                        agent: None,
                         mode: s.settings.mode,
                         last_gesture: &self.last_gesture,
                         gate,

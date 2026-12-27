@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Request {
+    #[serde(skip)]
+    Automation(crate::automation::Job),
     Layout {
         revision: Option<u64>,
         area: Rect,
@@ -79,7 +81,11 @@ impl Request {
                 gate.pause()
             }
             Self::Layout { .. } if bundled => gate.pause(),
-            Self::Input { .. } | Self::Edge { .. } | Self::Enable { .. } | Self::Volume { .. } => {}
+            Self::Automation(_)
+            | Self::Input { .. }
+            | Self::Edge { .. }
+            | Self::Enable { .. }
+            | Self::Volume { .. } => {}
             Self::Layout { .. }
             | Self::Attach { .. }
             | Self::Detach

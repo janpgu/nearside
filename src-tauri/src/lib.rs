@@ -1,4 +1,6 @@
+pub mod agent_session;
 pub mod approval;
+pub mod automation;
 pub mod capture;
 pub mod control;
 pub mod descriptor;
@@ -6,6 +8,7 @@ pub mod edge;
 pub mod geometry;
 pub mod inbox;
 pub mod input;
+pub mod mcp;
 pub mod reports;
 pub mod runtime;
 pub mod safety;

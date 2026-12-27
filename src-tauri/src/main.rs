@@ -4,9 +4,13 @@
 )]
 
 #[cfg(windows)]
+mod agent;
+#[cfg(windows)]
 mod bluetooth;
 #[cfg(windows)]
 mod controller;
+#[cfg(windows)]
+mod pipe;
 #[cfg(windows)]
 mod receiver;
 #[cfg(windows)]
@@ -23,8 +27,19 @@ use tauri::{Manager, State, WebviewWindow, WindowEvent};
 
 #[cfg(windows)]
 #[tauri::command]
-fn status(controller: State<'_, Controller>) -> Status {
-    controller.status()
+fn status(controller: State<'_, Controller>) -> DesktopStatus {
+    DesktopStatus {
+        phone: controller.status(),
+        agent: controller.agent.status(),
+    }
+}
+
+#[cfg(windows)]
+#[derive(serde::Serialize)]
+struct DesktopStatus {
+    #[serde(flatten)]
+    phone: Status,
+    agent: Option<nearside::agent_session::Status>,
 }
 
 #[cfg(windows)]
@@ -223,6 +238,12 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
 
 #[cfg(windows)]
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        if pipe::stdio().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     desktop()
         .invoke_handler(tauri::generate_handler![
             status,
@@ -233,6 +254,10 @@ fn main() {
             mirror_window,
             drag_mirror,
             screenshot,
+            agent::start_agent,
+            agent::approve_agent,
+            agent::stop_agent,
+            agent::agent_frame,
             start_recording,
             recording::recording_chunk,
             recording::finish_recording

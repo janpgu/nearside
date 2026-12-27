@@ -83,7 +83,7 @@ impl Settings {
         }
     }
 
-    fn picture(self, preview: Rect) -> Rect {
+    pub(crate) fn picture(self, preview: Rect) -> Rect {
         // Pointer rotation corrects the device axes, independently of the visible frame.
         let orientation = if self.mode == Mode::Precise {
             if preview.width > preview.height {
@@ -184,6 +184,10 @@ impl Session {
         };
         self.settings = settings;
         true
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.held.is_some()
     }
 
     pub fn idle_pointer(&self) -> Option<Rect> {
