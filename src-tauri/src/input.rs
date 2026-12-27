@@ -210,7 +210,7 @@ impl Session {
                 // A lifted contact retains its final position. A separate report
                 // closes the frame with zero contacts, even if the lift failed.
                 let lift = out.send(Report::Touch, &reports::touch(at, false), true);
-                let clear = out.send(Report::Touch, Report::Touch.idle(), true);
+                let clear = release_report(out, Report::Touch, Report::Touch.idle());
                 self.last_lift = Some(out.now());
                 lift.and(clear)
             }
@@ -423,7 +423,7 @@ fn pulse(out: &impl Output, report: Report, bytes: &[u8]) -> Result<(), SendErro
     if press.is_ok() && report == Report::Consumer {
         out.wait(25);
     }
-    let release = out.send(report, report.idle(), true);
+    let release = release_report(out, report, report.idle());
     press.and(release)
 }
 
@@ -561,26 +561,48 @@ mod tests {
         );
     }
 
+    struct FailRelease {
+        expected: Report,
+        frames: Sink,
+        remaining: std::cell::Cell<u8>,
+    }
+    impl Output for FailRelease {
+        fn wait(&self, _: u64) {}
+        fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
+            assert_eq!(report, self.expected);
+            self.frames.send(report, bytes, release)?;
+            if release && self.remaining.get() > 0 {
+                self.remaining.set(self.remaining.get() - 1);
+                return Err(SendError::Transport("release failed".into()));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn transient_release_failure_never_replays_a_key_or_home_press() {
+        for (report, press) in [
+            (Report::Keyboard, &[0x40, 0, 8, 0, 0, 0, 0, 0][..]),
+            (Report::Consumer, &[0x40, 0][..]),
+        ] {
+            let out = FailRelease {
+                expected: report,
+                frames: Sink::default(),
+                remaining: std::cell::Cell::new(1),
+            };
+            pulse(&out, report, press).unwrap();
+            assert_eq!(
+                *out.frames.0.borrow(),
+                [press, report.idle(), report.idle()]
+            );
+        }
+    }
+
     #[test]
     fn precise_release_retries_once_at_the_last_position_without_repeating_the_press() {
-        struct FailRelease {
-            frames: Sink,
-            remaining: std::cell::Cell<u8>,
-        }
-        impl Output for FailRelease {
-            fn wait(&self, _: u64) {}
-            fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
-                assert_eq!(report, Report::Absolute);
-                self.frames.send(report, bytes, release)?;
-                if release && self.remaining.get() > 0 {
-                    self.remaining.set(self.remaining.get() - 1);
-                    return Err(SendError::Transport("release failed".into()));
-                }
-                Ok(())
-            }
-        }
         for failures in [1, 2] {
             let out = FailRelease {
+                expected: Report::Absolute,
                 frames: Sink::default(),
                 remaining: std::cell::Cell::new(failures),
             };
@@ -1142,6 +1164,6 @@ mod tests {
             &out,
         );
         assert!(result.is_err());
-        assert_eq!(*out.0.borrow(), [false, true]);
+        assert_eq!(*out.0.borrow(), [false, true, true]);
     }
 }
