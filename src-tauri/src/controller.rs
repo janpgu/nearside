@@ -22,6 +22,7 @@ use std::{
     fmt::Write,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
@@ -62,6 +63,7 @@ pub struct Status {
 struct Snapshot {
     status: Status,
     video: Option<Arc<Video>>,
+    receiver_pid: Option<u32>,
 }
 
 #[derive(Default)]
@@ -73,6 +75,7 @@ struct Shared {
 }
 
 pub struct Controller {
+    pub click_through: AtomicBool,
     pub agent: nearside::agent_session::Hub,
     handle: isize,
     shared: Arc<Shared>,
@@ -100,6 +103,7 @@ impl Controller {
         });
         Self {
             agent: Default::default(),
+            click_through: AtomicBool::new(false),
             handle,
             shared,
             stopped: Mutex::new(stopped),
@@ -157,6 +161,15 @@ impl Controller {
         snapshot.video.clone()
     }
 
+    pub fn audio_source(&self, stream: u64) -> Option<u32> {
+        let snapshot = self.shared.snapshot.lock().unwrap();
+        if snapshot.status.stream != Some(stream) || !snapshot.status.attached {
+            return None;
+        }
+        snapshot.video.as_ref()?.sender()?;
+        snapshot.receiver_pid
+    }
+
     pub fn live_stream(&self) -> Option<u64> {
         let snapshot = self.shared.snapshot.lock().unwrap();
         if !snapshot.status.attached || !snapshot.status.bundled {
@@ -204,7 +217,8 @@ impl Controller {
                 | Request::Enable { .. }
                 | Request::Reverse { .. }
                 | Request::Configure { .. }
-        ) && unsafe { GetForegroundWindow().0 as isize } != self.handle
+        ) && (self.click_through.load(Ordering::Acquire)
+            || unsafe { GetForegroundWindow().0 as isize } != self.handle)
         {
             self.blur();
             return Ok(());
@@ -877,6 +891,7 @@ impl Worker {
         self.status.token = self.session.as_ref().map(|s| s.stamp.token);
         let mut snapshot = shared.snapshot.lock().unwrap();
         snapshot.status.clone_from(&self.status);
+        snapshot.receiver_pid = self.receiver.as_ref().map(ReceiverProcess::pid);
         snapshot.video = self.receiver.as_ref().map(|r| r.video.clone());
     }
 }

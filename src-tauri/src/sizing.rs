@@ -31,6 +31,8 @@ pub struct Frame {
     pub width: i32,
     pub height: i32,
     pub controls: i32,
+    #[serde(default)]
+    pub floating: bool,
     pub diagonal: Option<f64>,
 }
 
@@ -81,6 +83,16 @@ impl Sizing {
 
     pub fn zoom(&self, current: Rect) -> f64 {
         self.scale_in(current) / self.base_scale()
+    }
+
+    pub fn floating(&self) -> Rect {
+        let (width, height) = self.size(self.scale_in(self.work) / 3.0);
+        Rect {
+            x: self.work.x + (self.work.width - width - 16).max(0),
+            y: self.work.y + (self.work.height - height - 16).max(0),
+            width,
+            height,
+        }
     }
 
     pub fn scaled(&self, current: Rect, zoom: f64) -> Rect {
@@ -143,6 +155,7 @@ mod tests {
                 width,
                 height,
                 controls: 160,
+                floating: false,
                 diagonal: Some((width as f64).hypot(height as f64)),
             },
             borders: (16, 40),
@@ -154,6 +167,19 @@ mod tests {
                 height: 1040,
             },
         }
+    }
+
+    #[test]
+    fn floating_fits_the_current_work_area_even_on_a_small_display() {
+        let mut s = sizing(1920, 1080);
+        s.frame.controls = 0;
+        let r = s.floating();
+        assert_eq!(r.x + r.width, -16);
+        assert_eq!(r.y + r.height, 1024);
+        assert!((r.height - 373).abs() <= 1);
+        s.work.width = 200;
+        s.work.height = 280;
+        assert_eq!(s.floating(), s.work);
     }
 
     #[test]
