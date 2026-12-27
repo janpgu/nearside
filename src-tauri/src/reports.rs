@@ -53,7 +53,14 @@ pub fn mouse(dx: i32, dy: i32, wheel: i8, down: bool) -> [u8; 4] {
     ]
 }
 
-pub fn key(code: &str, shift: bool) -> Option<[u8; 8]> {
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Alt {
+    Left,
+    Right,
+}
+
+pub fn key(code: &str, shift: bool, alt: Option<Alt>) -> Option<[u8; 8]> {
     let usage = match code.as_bytes() {
         [b'K', b'e', b'y', c @ b'A'..=b'Z'] => c - b'A' + 4,
         [b'D', b'i', b'g', b'i', b't', c @ b'1'..=b'9'] => c - b'1' + 30,
@@ -79,117 +86,39 @@ pub fn key(code: &str, shift: bool) -> Option<[u8; 8]> {
         b"ArrowUp" => 82,
         _ => return None,
     };
-    Some([if shift { 2 } else { 0 }, 0, usage, 0, 0, 0, 0, 0])
-}
-
-// Translate a single printable Windows character for an Apple US hardware
-// layout. Each stroke is released separately, including the Option dead key.
-pub fn character(c: char) -> Option<([u8; 8], Option<[u8; 8]>)> {
-    const SHIFT: u8 = 2;
-    const OPTION: u8 = 4;
-    let stroke = |modifier, usage| [modifier, 0, usage, 0, 0, 0, 0, 0];
-    let single = |modifier, usage| Some((stroke(modifier, usage), None));
-    if c.is_ascii_alphabetic() {
-        return single(
-            if c.is_uppercase() { SHIFT } else { 0 },
-            c.to_ascii_lowercase() as u8 - b'a' + 4,
-        );
-    }
-    for (plain, shifted, base) in [
-        ("1234567890", "!@#$%^&*()", 30),
-        ("-=[]\\", "_+{}|", 45),
-        (";'\x60,./", ":\"~<>?", 51),
-    ] {
-        for (text, modifier) in [(plain, 0), (shifted, SHIFT)] {
-            if let Some(index) = text.find(c) {
-                return single(modifier, base + index as u8);
-            }
-        }
-    }
-    let lower = c.to_lowercase().next()?;
-    let (accent, letter) = match lower {
-        ' ' => return single(0, 44),
-        'ß' if c == 'ß' => return single(OPTION, 22),
-        '€' => return single(OPTION | SHIFT, 31),
-        '§' => return single(OPTION, 35),
-        '°' => return single(OPTION | SHIFT, 37),
-        '£' => return single(OPTION, 32),
-        'ç' => {
-            return single(
-                if c.is_uppercase() {
-                    OPTION | SHIFT
-                } else {
-                    OPTION
-                },
-                6,
-            );
-        }
-        'ä' => (24, b'a'),
-        'ö' => (24, b'o'),
-        'ü' => (24, b'u'),
-        'é' => (8, b'e'),
-        'á' => (8, b'a'),
-        'í' => (8, b'i'),
-        'ó' => (8, b'o'),
-        'ú' => (8, b'u'),
-        'è' => (53, b'e'),
-        'à' => (53, b'a'),
-        'ù' => (53, b'u'),
-        'â' => (12, b'a'),
-        'ê' => (12, b'e'),
-        'î' => (12, b'i'),
-        'ô' => (12, b'o'),
-        'û' => (12, b'u'),
-        _ => return None,
+    // HID keyboard modifier bits. AltGr is right Alt, without Windows' synthetic Ctrl.
+    let mut modifiers = match alt {
+        None => 0,
+        Some(Alt::Left) => 0x04,
+        Some(Alt::Right) => 0x40,
     };
-    Some((
-        stroke(OPTION, accent),
-        Some(stroke(
-            if c.is_uppercase() { SHIFT } else { 0 },
-            letter - b'a' + 4,
-        )),
-    ))
+    if shift {
+        modifiers |= 0x02;
+    }
+    Some([modifiers, 0, usage, 0, 0, 0, 0, 0])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn translated_characters_cover_qwertz_symbols_and_accents() {
-        for c in ' '..='~' {
-            assert!(character(c).is_some(), "{c}");
-        }
-        for (c, modifier, usage) in [
-            ('z', 0, 29),
-            ('Y', 2, 28),
-            ('@', 2, 31),
-            ('ß', 4, 22),
-            ('€', 6, 31),
-            ('ç', 4, 6),
-            ('{', 2, 47),
-            ('>', 2, 55),
-        ] {
-            assert_eq!(
-                character(c),
-                Some(([modifier, 0, usage, 0, 0, 0, 0, 0], None))
-            );
-        }
-        for (c, accent, modifier, usage) in [
-            ('Ü', 24, 2, 24),
-            ('ä', 24, 0, 4),
-            ('é', 8, 0, 8),
-            ('à', 53, 0, 4),
-        ] {
-            assert_eq!(
-                character(c),
-                Some((
-                    [4, 0, accent, 0, 0, 0, 0, 0],
-                    Some([modifier, 0, usage, 0, 0, 0, 0, 0])
-                ))
-            );
-        }
-        for c in ['\n', '\t', '😅'] {
-            assert!(character(c).is_none());
+    fn shift_and_alt_keep_the_same_physical_position() {
+        for (alt, bits) in [(None, 0), (Some(Alt::Left), 4), (Some(Alt::Right), 64)] {
+            for (code, usage) in [
+                ("KeyY", 28),
+                ("KeyZ", 29),
+                ("Digit2", 31),
+                ("BracketLeft", 47),
+                ("Semicolon", 51),
+                ("Quote", 52),
+                ("IntlBackslash", 100),
+            ] {
+                assert_eq!(key(code, false, alt), Some([bits, 0, usage, 0, 0, 0, 0, 0]));
+                assert_eq!(
+                    key(code, true, alt),
+                    Some([bits | 2, 0, usage, 0, 0, 0, 0, 0])
+                );
+            }
         }
     }
     #[test]
@@ -205,7 +134,7 @@ mod tests {
         assert_eq!(mouse(-300, 350, -1, true), [1, 129, 127, 255]);
     }
     #[test]
-    fn only_supported_us_keys_are_forwarded() {
+    fn only_supported_physical_keys_are_forwarded() {
         for (code, usage) in [
             ("KeyA", 4),
             ("KeyZ", 29),
@@ -214,10 +143,10 @@ mod tests {
             ("Slash", 56),
             ("ArrowUp", 82),
         ] {
-            assert_eq!(key(code, true), Some([2, 0, usage, 0, 0, 0, 0, 0]));
+            assert_eq!(key(code, true, None), Some([2, 0, usage, 0, 0, 0, 0, 0]));
         }
         for code in ["Escape", "Tab", "MetaLeft", "ControlRight", "KeyAA", "F1"] {
-            assert!(key(code, false).is_none());
+            assert!(key(code, false, None).is_none());
         }
     }
     #[test]

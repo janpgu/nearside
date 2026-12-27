@@ -936,26 +936,84 @@ it("mutes just the current stream and restores the last slider level", async () 
   );
 });
 
-it("uses the typed QWERTZ character while leaving Ctrl shortcuts alone", async () => {
+function keyboardInputs() {
+  return calls.mock.calls.map(
+    ([, args]) => (args as { request: { input: unknown } }).request.input,
+  );
+}
+
+function chord(key: string, code: string, modifiers: KeyboardEventInit) {
+  stage().dispatchEvent(
+    new KeyboardEvent("keydown", { key, code, bubbles: true, ...modifiers }),
+  );
+}
+
+it("sends physical positions even after upgrading with translation enabled", async () => {
+  localStorage.setItem("keyboard", "qwertz");
+  try {
+    await liveMirror();
+    expect(button("Swiss German")).toBeUndefined();
+    press("z", "KeyY");
+    press("ü", "BracketLeft");
+    press("Dead", "Equal");
+    chord(">", "IntlBackslash", { shiftKey: true });
+    press("k", "KeyK", true);
+    press("ArrowUp", "ArrowUp");
+    expect(keyboardInputs()).toEqual([
+      { type: "key", code: "KeyY", shift: false },
+      { type: "key", code: "BracketLeft", shift: false },
+      { type: "key", code: "Equal", shift: false },
+      { type: "key", code: "IntlBackslash", shift: true },
+      { type: "key", code: "ArrowUp", shift: false },
+    ]);
+  } finally {
+    localStorage.removeItem("keyboard");
+  }
+});
+
+it("keeps Shift and the Alt side without treating AltGraph as a Ctrl shortcut", async () => {
   await liveMirror();
-  clickLabel("Mirror tools");
-  act(() => button("Swiss German").click());
-  clickLabel("Close mirror tools");
-  calls.mockClear();
-  press("z", "KeyY");
-  press("ü", "BracketLeft");
-  press("k", "KeyK", true);
-  press("ArrowUp", "ArrowUp");
-  expect(
-    calls.mock.calls.map(
-      ([, args]) => (args as { request: { input: unknown } }).request.input,
-    ),
-  ).toEqual([
-    { type: "character", value: "z" },
-    { type: "character", value: "ü" },
-    { type: "key", code: "ArrowUp", shift: false },
+  chord("a", "KeyA", { altKey: true });
+  chord("@", "Digit2", { modifierAltGraph: true });
+  chord("€", "KeyE", { modifierAltGraph: true, altKey: true, ctrlKey: true });
+  chord("Dead", "KeyV", { modifierAltGraph: true, ctrlKey: true });
+  chord("|", "IntlBackslash", { modifierAltGraph: true, shiftKey: true });
+  expect(keyboardInputs()).toEqual([
+    { type: "key", code: "KeyA", shift: false, alt: "left" },
+    { type: "key", code: "Digit2", shift: false, alt: "right" },
+    { type: "key", code: "KeyE", shift: false, alt: "right" },
+    { type: "key", code: "KeyV", shift: false, alt: "right" },
+    { type: "key", code: "IntlBackslash", shift: true, alt: "right" },
   ]);
-  localStorage.removeItem("keyboard");
+});
+
+it("recognizes Ctrl+Alt as AltGr only while right Alt is held in the mirror", async () => {
+  await liveMirror();
+  const ctrlAlt = { ctrlKey: true, altKey: true };
+  chord("r", "KeyR", ctrlAlt);
+  chord("Alt", "AltRight", ctrlAlt);
+  chord("@", "Digit2", ctrlAlt);
+  stage().dispatchEvent(
+    new KeyboardEvent("keyup", { code: "AltRight", bubbles: true }),
+  );
+  chord("r", "KeyR", ctrlAlt);
+  chord("Alt", "AltRight", ctrlAlt);
+  expect(keyboardInputs()).toEqual([
+    { type: "key", code: "Digit2", shift: false, alt: "right" },
+  ]);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  chord("@", "Digit2", { modifierAltGraph: true });
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  chord("v", "KeyV", ctrlAlt);
+  chord("ArrowLeft", "ArrowLeft", { altKey: true });
+  chord("a", "KeyA", { metaKey: true });
+  chord("a", "KeyA", { isComposing: true });
+  expect(calls).not.toHaveBeenCalled();
 });
 
 it("samples the chosen edge only with focused Precise control outside dialogs", async () => {

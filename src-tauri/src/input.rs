@@ -1,6 +1,6 @@
 use crate::{
     geometry::{Orientation, Point, Ratio, Rect},
-    reports::{self, Report, Subscriptions},
+    reports::{self, Alt, Report, Subscriptions},
     safety::Stamp,
 };
 use serde::Deserialize;
@@ -101,15 +101,29 @@ impl Settings {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
-    Down { point: Point },
-    Move { point: Point },
+    Down {
+        point: Point,
+    },
+    Move {
+        point: Point,
+    },
     Up,
     Leave,
-    Wheel { point: Point, down: bool },
-    Key { code: String, shift: bool },
-    Character { value: char },
-    Home { twice: bool },
-    Edit { paste: bool },
+    Wheel {
+        point: Point,
+        down: bool,
+    },
+    Key {
+        code: String,
+        shift: bool,
+        alt: Option<Alt>,
+    },
+    Home {
+        twice: bool,
+    },
+    Edit {
+        paste: bool,
+    },
 }
 
 enum Held {
@@ -300,16 +314,8 @@ impl Session {
                 }
                 self.lift(out)?;
             }
-            Input::Character { value } => {
-                if let Some((first, second)) = reports::character(value) {
-                    pulse(out, Report::Keyboard, &first)?;
-                    if let Some(keys) = second {
-                        pulse(out, Report::Keyboard, &keys)?;
-                    }
-                }
-            }
-            Input::Key { code, shift } => {
-                if let Some(bytes) = reports::key(&code, shift) {
+            Input::Key { code, shift, alt } => {
+                if let Some(bytes) = reports::key(&code, shift, alt) {
                     pulse(out, Report::Keyboard, &bytes)?;
                 }
             }
@@ -1086,21 +1092,28 @@ mod tests {
     }
 
     #[test]
-    fn umlaut_releases_option_before_typing_the_letter() {
+    fn altgr_is_released_before_the_next_physical_key() {
         let out = Sink::default();
-        session()
-            .handle(Input::Character { value: 'ö' }, &out)
-            .unwrap();
+        let mut phone = session();
+        for json in [
+            r#"{"type":"key","code":"Digit2","shift":true,"alt":"right"}"#,
+            r#"{"type":"key","code":"KeyY","shift":false}"#,
+        ] {
+            phone
+                .handle(serde_json::from_str(json).unwrap(), &out)
+                .unwrap();
+        }
         assert_eq!(
             *out.0.borrow(),
             [
-                [4, 0, 24, 0, 0, 0, 0, 0],
+                [0x42, 0, 31, 0, 0, 0, 0, 0],
                 [0; 8],
-                [0, 0, 18, 0, 0, 0, 0, 0],
+                [0, 0, 28, 0, 0, 0, 0, 0],
                 [0; 8]
             ]
         );
     }
+
     #[test]
     fn copy_releases_command() {
         let out = Sink::default();
@@ -1124,6 +1137,7 @@ mod tests {
             Input::Key {
                 code: "KeyA".into(),
                 shift: false,
+                alt: Some(Alt::Left),
             },
             &out,
         );

@@ -80,13 +80,7 @@ export function App() {
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
   const preciseWheel = useRef(new PreciseWheel());
-  const [translateKeys, setTranslateKeys] = useState(() => {
-    try {
-      return localStorage.getItem("keyboard") === "qwertz";
-    } catch {
-      return false;
-    }
-  });
+  const rightAlt = useRef(false);
   const [notice, setNotice] = useState("");
   const shooting = useRef(false);
   useEffect(() => {
@@ -290,6 +284,7 @@ export function App() {
   useEffect(() => {
     const disable = () => send({ type: "disable" });
     const pause = () => {
+      rightAlt.current = false;
       setFocused(false);
       send({ type: "pause" });
     };
@@ -339,6 +334,7 @@ export function App() {
   }, [status.stream]);
 
   useEffect(() => {
+    rightAlt.current = false;
     if (status.token === null && status.stream === null) return;
     if (status.token !== null) stage.current?.focus({ preventScroll: true });
     const escape = (event: globalThis.KeyboardEvent) => {
@@ -358,60 +354,43 @@ export function App() {
       send({ type: "reverse", ticket: status.ticket });
   }
   function key(event: KeyboardEvent) {
-    if (
-      status.bundled &&
-      armed &&
-      keyboard &&
-      event.ctrlKey &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.metaKey &&
-      !event.nativeEvent.isComposing &&
-      (event.code === "KeyC" || event.code === "KeyV")
-    ) {
-      event.preventDefault();
-      if (!event.repeat) input({ type: "edit", paste: event.code === "KeyV" });
+    if (!armed || paused || event.metaKey || event.nativeEvent.isComposing)
+      return;
+
+    // Windows can expose AltGr as Ctrl+Alt. Only use that fallback when we
+    // actually saw right Alt go down in this mirror.
+    if (event.code === "AltRight") {
+      rightAlt.current = true;
       return;
     }
-    if (
-      canReverse &&
-      event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.code === "KeyR"
-    ) {
-      event.preventDefault();
-      if (!event.repeat) reverse();
-      return;
-    }
-    if (
-      translateKeys &&
-      status.bundled &&
-      keyboard &&
-      armed &&
-      !event.nativeEvent.isComposing &&
-      !event.metaKey &&
-      ((!event.ctrlKey && !event.altKey) || event.getModifierState("AltGraph"))
-    ) {
-      if (event.key === "Dead") return;
-      if (event.key.length === 1) {
+    const altGr =
+      event.getModifierState("AltGraph") || (event.altKey && rightAlt.current);
+    if (event.ctrlKey && !altGr) {
+      if (event.shiftKey || event.altKey) return;
+      if (canReverse && event.code === "KeyR") {
         event.preventDefault();
-        input({ type: "character", value: event.key });
-        return;
+        if (!event.repeat) reverse();
+      } else if (
+        status.bundled &&
+        keyboard &&
+        (event.code === "KeyC" || event.code === "KeyV")
+      ) {
+        event.preventDefault();
+        if (!event.repeat)
+          input({ type: "edit", paste: event.code === "KeyV" });
       }
-    }
-    if (
-      !armed ||
-      !keyboard ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.nativeEvent.isComposing ||
-      ["Escape", "Tab", "Shift", "F11", "F8"].includes(event.key)
-    )
       return;
+    }
+    if (!keyboard) return;
+    const alt = altGr ? "right" : event.altKey ? "left" : undefined;
+    const editing =
+      event.code === "Enter" ||
+      event.code === "Backspace" ||
+      event.code.startsWith("Arrow");
+    const typing = event.key.length === 1 || event.key === "Dead";
+    if (!typing && (alt || !editing)) return;
     event.preventDefault();
-    input({ type: "key", code: event.code, shift: event.shiftKey });
+    input({ type: "key", code: event.code, shift: event.shiftKey, alt });
   }
 
   function down(event: PointerEvent<HTMLDivElement>) {
@@ -546,32 +525,6 @@ export function App() {
                     notify={setNotice}
                   />
                 </div>
-                <div className="tool-group">
-                  <button
-                    role="switch"
-                    aria-checked={translateKeys}
-                    onClick={() => {
-                      setTranslateKeys(!translateKeys);
-                      try {
-                        localStorage.setItem(
-                          "keyboard",
-                          translateKeys ? "physical" : "qwertz",
-                        );
-                      } catch {
-                        setError("Could not save your keyboard preference.");
-                      }
-                    }}
-                  >
-                    Swiss German / German
-                    <i />
-                  </button>
-                </div>
-                {translateKeys && (
-                  <p>
-                    Set the iPhone hardware keyboard to U.S. Nearside translates
-                    Windows characters for that layout.
-                  </p>
-                )}
                 {precise && status.token !== null && status.display && (
                   <EdgeControl
                     key={"edge-" + status.token}
@@ -626,6 +579,12 @@ export function App() {
         aria-label="iPhone mirror"
         tabIndex={armed ? 0 : -1}
         onKeyDown={key}
+        onKeyUp={(event) => {
+          if (event.code === "AltRight") rightAlt.current = false;
+        }}
+        onBlur={() => {
+          rightAlt.current = false;
+        }}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={(e) => {
