@@ -1,8 +1,9 @@
 use std::{
     fs::{self, File},
     io::{self, Write},
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 // The WebView never chooses a filesystem path. A repeated click in the same
@@ -45,12 +46,12 @@ pub struct Recorder(Option<Recording>);
 
 struct Recording {
     id: String,
-    dir: std::path::PathBuf,
+    dir: PathBuf,
     output: Option<(File, String)>,
 }
 
 impl Recorder {
-    pub fn begin(&mut self, dir: std::path::PathBuf) -> Result<String, &'static str> {
+    pub fn begin(&mut self, dir: PathBuf) -> Result<String, &'static str> {
         if self.0.is_some() {
             return Err("Finish the current recording first.");
         }
@@ -100,9 +101,173 @@ impl Recorder {
     }
 }
 
+pub struct Recordings<T> {
+    // CloseRequested runs on the window thread. Never wait for disk I/O there.
+    state: Mutex<Lifecycle<T>>,
+    file: Mutex<Recorder>,
+}
+
+enum Lifecycle<T> {
+    Idle,
+    Active {
+        id: String,
+        stop: T,
+        closing: Option<Instant>,
+    },
+    Exiting,
+}
+
+pub enum Close<T> {
+    Exit,
+    Stop(T),
+    Wait,
+    Confirm,
+}
+
+impl<T> Default for Recordings<T> {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(Lifecycle::Idle),
+            file: Mutex::default(),
+        }
+    }
+}
+
+impl<T: Clone> Recordings<T> {
+    pub fn begin(&self, dir: PathBuf, stop: T) -> Result<String, &'static str> {
+        let mut state = self.state.lock().unwrap();
+        if !matches!(*state, Lifecycle::Idle) {
+            return Err("Finish the current recording first.");
+        }
+        let id = self
+            .file
+            .lock()
+            .map_err(|_| "Recorder unavailable.")?
+            .begin(dir)?;
+        *state = Lifecycle::Active {
+            id: id.clone(),
+            stop,
+            closing: None,
+        };
+        Ok(id)
+    }
+
+    pub fn append(&self, id: &str, data: &[u8]) -> Result<(), &'static str> {
+        self.file
+            .lock()
+            .map_err(|_| "Recorder unavailable.")?
+            .append(id, data)
+    }
+
+    pub fn request_close(&self, now: Instant) -> Close<T> {
+        let mut state = self.state.lock().unwrap();
+        match &mut *state {
+            Lifecycle::Idle | Lifecycle::Exiting => {
+                *state = Lifecycle::Exiting;
+                Close::Exit
+            }
+            Lifecycle::Active { closing, stop, .. } => match closing {
+                None => {
+                    *closing = Some(now);
+                    Close::Stop(stop.clone())
+                }
+                Some(since) if now.duration_since(*since) >= Duration::from_secs(10) => {
+                    Close::Confirm
+                }
+                Some(_) => Close::Wait,
+            },
+        }
+    }
+
+    pub fn finish(&self, id: &str, failed: bool) -> Result<(Option<String>, bool), &'static str> {
+        let result = self
+            .file
+            .lock()
+            .map_err(|_| "Recorder unavailable.")
+            .and_then(|mut file| file.finish(id));
+        let mut state = self.state.lock().unwrap();
+        let Lifecycle::Active {
+            id: current,
+            closing,
+            ..
+        } = &*state
+        else {
+            return Err("Recording ended.");
+        };
+        if current != id {
+            return Err("Recording ended.");
+        }
+        let exit = closing.is_some() && !failed && result.is_ok();
+        *state = if exit {
+            Lifecycle::Exiting
+        } else {
+            Lifecycle::Idle
+        };
+        result.map(|file| (file, exit))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn close_is_idempotent_and_does_not_block_on_the_file_lock() {
+        let recordings = Recordings::default();
+        let id = recordings.begin(std::env::temp_dir(), 42).unwrap();
+        let now = Instant::now();
+        let file = recordings.file.lock().unwrap();
+        assert!(matches!(recordings.request_close(now), Close::Stop(42)));
+        assert!(matches!(recordings.request_close(now), Close::Wait));
+        assert!(matches!(
+            recordings.request_close(now + Duration::from_secs(10)),
+            Close::Confirm
+        ));
+        drop(file);
+        assert!(recordings.finish("stale", false).is_err());
+        assert!(matches!(recordings.request_close(now), Close::Wait));
+        assert_eq!(recordings.finish(&id, false), Ok((None, true)));
+        assert!(matches!(recordings.request_close(now), Close::Exit));
+        assert!(recordings.begin(std::env::temp_dir(), 42).is_err());
+    }
+
+    #[test]
+    fn closing_accepts_the_last_chunk_before_releasing_the_file() {
+        let dir =
+            std::env::temp_dir().join(format!("nearside-close-{}", getrandom::u64().unwrap()));
+        let recordings = Recordings::default();
+        let id = recordings.begin(dir.clone(), ()).unwrap();
+        recordings.append(&id, &[0x1a, 0x45, 0xdf, 0xa3]).unwrap();
+        assert!(matches!(
+            recordings.request_close(Instant::now()),
+            Close::Stop(())
+        ));
+        recordings.append(&id, &[1, 2, 3]).unwrap();
+        let (file, exit) = recordings.finish(&id, false).unwrap();
+        assert!(exit);
+        assert!(recordings.append(&id, &[4]).is_err());
+        let path = dir.join(file.unwrap());
+        assert_eq!(fs::read(&path).unwrap(), [0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3]);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_save_keeps_the_window_open_for_the_error() {
+        let recordings = Recordings::default();
+        let id = recordings.begin(std::env::temp_dir(), 42).unwrap();
+        assert!(matches!(
+            recordings.request_close(Instant::now()),
+            Close::Stop(42)
+        ));
+        assert_eq!(recordings.finish(&id, true), Ok((None, false)));
+        let next = recordings.begin(std::env::temp_dir(), 42).unwrap();
+        assert_eq!(recordings.finish(&next, false), Ok((None, false)));
+        assert!(matches!(
+            recordings.request_close(Instant::now()),
+            Close::Exit
+        ));
+    }
+
     #[test]
     fn recorder_keeps_one_stream_and_ignores_stale_writes() {
         let dir =

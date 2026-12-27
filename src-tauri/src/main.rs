@@ -191,7 +191,8 @@ fn main() {
                 match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         controller.revoke();
-                        if window.state::<recording::Recordings>().allow_close(window) {
+                        if recording::allow_close(&window.state::<recording::Recordings>(), window)
+                        {
                             controller.shutdown();
                         } else {
                             api.prevent_close();
