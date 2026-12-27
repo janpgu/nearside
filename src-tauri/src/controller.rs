@@ -65,6 +65,7 @@ struct Snapshot {
 struct Shared {
     gate: Gate,
     inbox: Inbox,
+    receiver_start: Mutex<()>,
     snapshot: Mutex<Snapshot>,
 }
 
@@ -168,6 +169,18 @@ impl Controller {
             status.monitor = crate::window_size::monitor(HWND(self.handle as *mut _));
         }
         status
+    }
+
+    pub fn reserve_idle(&self) -> Result<std::sync::MutexGuard<'_, ()>, &'static str> {
+        let guard = self
+            .shared
+            .receiver_start
+            .try_lock()
+            .map_err(|_| "Receiver busy.")?;
+        if self.status().stream.is_some() {
+            return Err("Stop the receiver first.");
+        }
+        Ok(guard)
     }
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
@@ -734,6 +747,19 @@ impl Worker {
         let mut last = Instant::now();
         loop {
             let message = shared.inbox.recv_timeout(Duration::from_millis(40));
+            // Hold through publish so installation never sees a stale idle snapshot.
+            let _starting = if matches!(message, Ok((_, Request::StartReceiver))) {
+                match shared.receiver_start.try_lock() {
+                    Ok(guard) => Some(guard),
+                    Err(_) => {
+                        self.status.error = Some("An update is in progress.".into());
+                        self.publish(shared);
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             self.sync_focus(gate);
             match message {
                 Ok((stamp, request)) => {

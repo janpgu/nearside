@@ -11,6 +11,7 @@ import { OutputPicker } from "./AudioControls";
 import devices from "../assets/devices.svg";
 
 interface Props {
+  update: import("react").ReactNode;
   bundled: boolean;
   pin: string | null;
   remembered: boolean;
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function Welcome({
+  update,
   bundled,
   pin,
   remembered,
@@ -97,6 +99,7 @@ export function Welcome({
           </>
         )}
         {bundled && !pin && <OutputPicker />}
+        {update}
         {problem && (
           <p role="alert" className="error">
             {problem}

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Display, Monitor } from "./sizing";
 
 export interface Status {
+  updates?: boolean;
   agent?: {
     launcher?: { name: string; digest: string } | null;
     remaining?: number | null;

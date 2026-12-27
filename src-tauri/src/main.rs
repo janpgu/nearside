@@ -22,6 +22,8 @@ mod recording;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod updates;
+#[cfg(windows)]
 mod window_size;
 
 #[cfg(windows)]
@@ -35,6 +37,7 @@ use tauri::{Manager, State, WebviewWindow, WindowEvent};
 #[tauri::command]
 fn status(controller: State<'_, Controller>) -> DesktopStatus {
     DesktopStatus {
+        updates: updates::configured(),
         phone: controller.status(),
         agent: controller.agent.status(),
     }
@@ -43,6 +46,7 @@ fn status(controller: State<'_, Controller>) -> DesktopStatus {
 #[cfg(windows)]
 #[derive(serde::Serialize)]
 struct DesktopStatus {
+    updates: bool,
     #[serde(flatten)]
     phone: Status,
     agent: Option<nearside::agent_session::Status>,
@@ -270,7 +274,10 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             let _ = tray::restore(app);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
             status,
             request,
             launch,

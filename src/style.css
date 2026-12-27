@@ -1065,3 +1065,9 @@ main.compact {
     display: none;
   }
 }
+
+.update {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}

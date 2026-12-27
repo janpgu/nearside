@@ -180,6 +180,14 @@ With Node.js 24, stable Rust and the Windows GNU target installed, run `npm ci` 
 
 The unsigned installer in `artifacts/` installs under `%LOCALAPPDATA%\Programs\Nearside` and creates a Start menu shortcut. Test on a clean Windows 11 x64 machine without MSYS2 before distribution. Check that no terminal opens, try a wrong code then retry with the displayed code, and verify audio, video and input. Close Nearside, confirm its receiver exits and test restarting and uninstalling. For redistribution, provide the matching `Nearside-Receiver-Sources.zip` alongside the installer and review licensing and signing before release.
 
+### Signed updates
+
+Local builds make no update requests by default. For a release, generate a Tauri signing key outside the checkout with `node_modules/.bin/tauri signer generate -w /secure/path/nearside.key`. Keep the private key offline. Before building, export `NEARSIDE_UPDATE_PUBKEY` with the single-line contents of its .pub file and `NEARSIDE_UPDATE_URL` with the HTTPS URL ending in `/latest.json`. Use a feed accessible without embedded credentials. Build the installer as above.
+
+On the signing host install Minisign, set `TAURI_SIGNING_PRIVATE_KEY_PATH` and supply the password through `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Run `python3 packaging/windows/sign.py` with the same public settings. Publish the versioned installer from `artifacts/release` and matching receiver sources first, then replace `latest.json`. The update signature authenticates the installer and version. Windows Authenticode requires a separate certificate.
+
+Configured builds check on launch. Use **Connection help → Check for updates** to retry. Choose **Install and restart** from the idle screen. Nearside rechecks the offered version and verifies the download before running Setup. Stop the receiver and finish recordings first.
+
 ## Licenses
 
 Nearside uses the [MIT license](LICENSE). Its HID descriptor adapts [IceScreenTouch](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/docs/ARCHITECTURE.md) by Shin-plaster ([notice](THIRD-PARTY-NOTICES.txt)). The touch sequence follows [TouchPlayer](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/src/IceScreenTouch.Core/TouchPlayer.cs) and [TouchGestureEngine](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/src/IceScreenTouch.Core/TouchGestureEngine.cs). It uses contact 0, lifts at the final position and clears all contacts. Normal taps have a 70 ms minimum hold and 25 ms minimum gap. Cancellation releases immediately. The [iOS 27 hardware report](https://github.com/onehumanbeing/esp32-iphone-agent/issues/277) used different hardware. Zoom acceptance can change with iOS.
