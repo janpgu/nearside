@@ -87,6 +87,8 @@ Section "Uninstall"
   !insertmacro PrepareUpdate
   Delete "$SMPROGRAMS\Nearside.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Nearside"
+  ; A reinstall must require a fresh opt-in before advertising at launch.
+  DeleteRegValue HKCU "Software\Nearside" "Standby"
   DeleteRegKey HKCU "${NOTIFYKEY}"
   DeleteRegKey HKCU "${REGKEY}"
   !include "${MANIFEST}"

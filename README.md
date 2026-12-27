@@ -6,7 +6,7 @@ A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in on
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
-**Hardware status** — On the Windows 11 test PC, **Precise** clicks and scrolling worked on the iPhone Duo with AssistiveTouch on. Clicks worked folded and unfolded. **Zoom tap** worked only on the outer display. The 0.13 capture tools, audio isolation, floating window, physical sizing and latency still need device tests.
+**Hardware status** — On the Windows 11 test PC, **Precise** clicks and scrolling worked on the iPhone Duo with AssistiveTouch on. Clicks worked folded and unfolded. **Zoom tap** worked only on the outer display. Standby, wake recovery, switching devices, full screen and side buttons in 0.14 still need Windows device tests, along with recording, audio isolation, physical sizing and latency.
 
 ## Try it on Windows
 
@@ -93,7 +93,7 @@ The installed app sizes the picture from the AirPlay frame and keeps its proport
 
 Test a new mirroring session, audio, a tap and typing with the old receiver closed. A new firewall prompt or AirPlay PIN is expected. The installed receiver keeps its key and plugin cache in `%LOCALAPPDATA%\Nearside\Receiver`. Setup does not import old keys or change firewall rules.
 
-If you installed MSYS2 only for Nearside, back up anything you want to keep under `C:\msys64`, especially `home`, then uninstall MSYS2 through **Settings → Apps → Installed apps**. The UCRT64 tools and packages from the manual build live inside that installation. Keep shared developer tools if other projects use them. To remove Nearside itself, choose **Forget control** if you want to clear approval, close the app and uninstall it from the same page. Local data survives reinstalls.
+If you installed MSYS2 only for Nearside, back up anything you want to keep under `C:\msys64`, especially `home`, then uninstall MSYS2 through **Settings → Apps → Installed apps**. The UCRT64 tools and packages from the manual build live inside that installation. Keep shared developer tools if other projects use them. To remove Nearside itself, clear approvals in **Connection help** if desired, quit the app and uninstall it from the same page. Uninstall clears launch at sign-in and AirPlay standby. Other local settings, saved approvals, receiver keys and captures survive reinstalls.
 
 ## Performance checks
 
@@ -104,6 +104,8 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 ## Hardware checks
 
 - **Duo inner display.** Precise sends position, press, drag and release through one absolute Bluetooth mouse report. The separate Zoom tap digitizer has no display selector. A [physical Duo report](https://github.com/RayrenSX/iPhoneMirror/issues/97#issuecomment-7066222567) describes selecting a touch surface through Apple's developer services. Nearside uses Bluetooth and requires no developer services.
+- With **Launch at sign-in** and standby enabled, sign in and select Nearside on the phone. Check that control requires approval. Stop mirroring on the phone and verify the target returns. Stop the receiver on the PC and verify sleep and wake do not restart it.
+- Reconnect, put Windows to sleep, then wake it. Repeat with a network switch and a Bluetooth interruption. Check that there is only one receiver, that no old input repeats and that control stays off until enabled. Test full screen on two monitors at different scales and try both side buttons in a non-sensitive app.
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Approve a second device with different control settings. Switch back to the first and check its calibration. Forget one device and verify that only that device needs approval again. A new combination of sender and Bluetooth subscriber must always need approval. Confirm that disconnecting stops the receiver.
 - Scroll continuously and press **Esc**. Verify that input stops and stays off after switching windows. Enable control again and choose **Disconnect** during a scroll. Confirm UxPlay exits and the next connection starts normally.
 - Press **F10**, resize the small window and exit with **F10**. Verify your regular placement returns. Enter again, enable **Click through** and verify a click reaches the window behind the mirror. Click the tray icon and check that control stays off until you enable it.
