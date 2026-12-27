@@ -2,7 +2,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { fitFrame, record } from "./recording";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    constructor(public onmessage: () => void) {}
+  },
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -86,6 +91,10 @@ it.each([true, false])(
     stop();
     await vi.advanceTimersByTimeAsync(10);
     expect(track).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenLastCalledWith("finish_recording", {
+      id: "id",
+      failed: fail,
+    });
     expect(events).toEqual([
       "start_recording",
       "recording_chunk1",
@@ -147,4 +156,61 @@ it("rejects oversized encoder output before copying it into the write queue", as
     "start_recording",
     "finish_recording",
   ]);
+});
+
+function closeWindow() {
+  const args = vi.mocked(invoke).mock.calls[0][1] as {
+    stop: { onmessage: () => void };
+  };
+  args.stop.onmessage();
+}
+
+it("waits for the final IPC write on window close, even after a second stop", async () => {
+  const { canvas, track } = setup();
+  const done = vi.fn();
+  const saving = vi.fn();
+  let unblock!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (args instanceof ArrayBuffer && args.byteLength === 2) await blocked;
+    return name === "start_recording" ? "id" : "clip.webm";
+  });
+  const stop = record(canvas, 4, done, saving);
+  await vi.advanceTimersByTimeAsync(10);
+  closeWindow();
+  stop();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(track).toHaveBeenCalledOnce();
+  expect(saving).toHaveBeenCalledOnce();
+  expect(done).not.toHaveBeenCalled();
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
+    "start_recording",
+    "recording_chunk",
+    "recording_chunk",
+  ]);
+  unblock();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(invoke).toHaveBeenLastCalledWith("finish_recording", {
+    id: "id",
+    failed: false,
+  });
+  expect(done).toHaveBeenCalledOnce();
+});
+
+it("honors a native close signal before the start reply arrives", async () => {
+  const { canvas, track } = setup();
+  vi.mocked(invoke).mockResolvedValueOnce("id");
+  const done = vi.fn();
+  record(canvas, 1, done);
+  closeWindow();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(track).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenLastCalledWith("finish_recording", {
+    id: "id",
+    failed: false,
+  });
+  expect(done).toHaveBeenCalledOnce();
 });

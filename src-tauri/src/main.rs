@@ -7,6 +7,8 @@ mod controller;
 #[cfg(windows)]
 mod receiver;
 #[cfg(windows)]
+mod recording;
+#[cfg(windows)]
 mod window_size;
 
 #[cfg(windows)]
@@ -151,14 +153,12 @@ async fn screenshot(
 }
 
 #[cfg(windows)]
-type Recorder = std::sync::Mutex<nearside::capture::Recorder>;
-
-#[cfg(windows)]
 #[tauri::command]
 fn start_recording(
     app: tauri::AppHandle,
     controller: State<'_, Controller>,
-    recorder: State<'_, Recorder>,
+    recorder: State<'_, recording::Recordings>,
+    stop: tauri::ipc::Channel<()>,
     stream: u64,
 ) -> Result<String, &'static str> {
     if controller.live_stream() != Some(stream) {
@@ -169,42 +169,7 @@ fn start_recording(
         .video_dir()
         .map_err(|_| "Cannot find Videos.")?
         .join("Nearside");
-    recorder
-        .lock()
-        .map_err(|_| "Recorder unavailable.")?
-        .begin(dir)
-}
-
-#[cfg(windows)]
-#[tauri::command]
-async fn recording_chunk(
-    recorder: State<'_, Recorder>,
-    request: tauri::ipc::Request<'_>,
-) -> Result<(), &'static str> {
-    let id = request
-        .headers()
-        .get("x-nearside-recording")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("Missing recording ID.")?;
-    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
-        return Err("Missing recording data.");
-    };
-    recorder
-        .lock()
-        .map_err(|_| "Recorder unavailable.")?
-        .append(id, data)
-}
-
-#[cfg(windows)]
-#[tauri::command]
-async fn finish_recording(
-    recorder: State<'_, Recorder>,
-    id: String,
-) -> Result<Option<String>, &'static str> {
-    recorder
-        .lock()
-        .map_err(|_| "Recorder unavailable.")?
-        .finish(&id)
+    recorder.begin(dir, stop)
 }
 
 #[cfg(windows)]
@@ -217,14 +182,22 @@ fn main() {
             if cfg!(feature = "bundled-receiver") {
                 window_size::install(window.hwnd()?)?;
             }
-            app.manage(Recorder::default());
+            app.manage(recording::Recordings::default());
             app.manage(Controller::start(window.hwnd()?));
             Ok(())
         })
         .on_window_event(|window, event| {
             if let Some(controller) = window.try_state::<Controller>() {
                 match event {
-                    WindowEvent::CloseRequested { .. } => controller.shutdown(),
+                    WindowEvent::CloseRequested { api, .. } => {
+                        controller.revoke();
+                        if window.state::<recording::Recordings>().allow_close(window) {
+                            controller.shutdown();
+                        } else {
+                            api.prevent_close();
+                            let _ = controller.dispatch(Request::Disable);
+                        }
+                    }
                     WindowEvent::Focused(false) => controller.pause(),
                     WindowEvent::Resized(_) if cfg!(feature = "bundled-receiver") => {
                         controller.pause()
@@ -244,8 +217,8 @@ fn main() {
             drag_mirror,
             screenshot,
             start_recording,
-            recording_chunk,
-            finish_recording
+            recording::recording_chunk,
+            recording::finish_recording
         ])
         .run(tauri::generate_context!())
         .expect("Nearside could not start");

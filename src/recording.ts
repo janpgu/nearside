@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 // Keep the encoder size constant through changes in AirPlay resolution and
 // orientation. The canvas contains no desktop pixels or Nearside controls.
@@ -28,6 +28,7 @@ export function record(
   source: HTMLCanvasElement,
   stream: number,
   done: (message: string) => void,
+  saving?: () => void,
 ) {
   const target = document.createElement("canvas");
   const context = target.getContext("2d", { alpha: false });
@@ -57,13 +58,17 @@ export function record(
   function stop() {
     if (stopped) return;
     stopped = true;
+    saving?.();
     if (recorder?.state === "recording") recorder.stop();
     release();
   }
   async function start() {
     let id: string;
     try {
-      id = await invoke<string>("start_recording", { stream });
+      id = await invoke<string>("start_recording", {
+        stream,
+        stop: new Channel<void>(stop),
+      });
     } catch (e) {
       release();
       done(String(e));
@@ -77,7 +82,10 @@ export function record(
         failure = String(e);
       }
       try {
-        const file = await invoke<string | null>("finish_recording", { id });
+        const file = await invoke<string | null>("finish_recording", {
+          id,
+          failed: Boolean(failure),
+        });
         done(
           failure ||
             (file

@@ -22,15 +22,19 @@ export function RecordButton({
   );
   function toggle() {
     if (recording.current) {
-      setState("saving");
       recording.current();
     } else if (canvas.current) {
       try {
-        recording.current = record(canvas.current, stream, (message) => {
-          recording.current = null;
-          setState("ready");
-          notify(message);
-        });
+        recording.current = record(
+          canvas.current,
+          stream,
+          (message) => {
+            recording.current = null;
+            setState("ready");
+            notify(message);
+          },
+          () => setState("saving"),
+        );
         setState("recording");
       } catch (e) {
         notify(String(e));
