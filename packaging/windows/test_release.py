@@ -8,7 +8,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 import authenticode
+import package
 import sign
+
+
+class Installer(unittest.TestCase):
+    def test_metadata_matches_release_version(self):
+        package.check_versions(package.REPO, package.VERSION)
+        with self.assertRaisesRegex(ValueError, "versions disagree"):
+            package.check_versions(package.REPO, "0.0.0")
 
 
 class Publication(unittest.TestCase):
