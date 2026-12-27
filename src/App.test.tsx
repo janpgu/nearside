@@ -623,7 +623,7 @@ it("stops a bundled session if video decoding is unavailable", async () => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   await render();
   expect(calls).toHaveBeenCalledWith("request", {
-    request: { type: "stopReceiver" },
+    request: { type: "videoFailed", stream: 1 },
   });
   expect(document.body.textContent).toContain("WebView2");
   press("Escape", "Escape");
@@ -1433,5 +1433,21 @@ it("checks local readiness while keeping the receiver and code intact", async ()
   expect(help.textContent).toContain("Turn on Bluetooth");
   expect(help.textContent).toContain("mirror without control");
   expect(stage().querySelector("output")?.textContent).toBe("4321");
+  expect(calls).not.toHaveBeenCalledWith("launch");
+});
+
+it("offers an explicit stop throughout recovery without issuing a new connect", async () => {
+  status.bundled = true;
+  status.recovering = true;
+  await render();
+  expect(stage().textContent).toContain("Reconnecting");
+  expect(button("Connect iPhone")).toBeUndefined();
+  status.receiverPin = "0012";
+  await tick();
+  expect(stage().textContent).toContain("Reconnect your iPhone");
+  await act(async () => button("Stop receiver").click());
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
   expect(calls).not.toHaveBeenCalledWith("launch");
 });

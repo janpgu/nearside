@@ -12,6 +12,7 @@ import { Guide } from "./Setup";
 import devices from "../assets/devices.svg";
 
 interface Props {
+  recovering?: boolean;
   help: () => void;
   update: import("react").ReactNode;
   bundled: boolean;
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export function Welcome({
+  recovering,
   help,
   update,
   bundled,
@@ -35,12 +37,23 @@ export function Welcome({
   return (
     <section className="setup">
       <div className="intro">
-        {pin ? (
+        {recovering && !pin ? (
+          <>
+            <div className="signal">
+              <LoaderCircle className="spin" />
+            </div>
+            <h1>Reconnecting…</h1>
+            <p>
+              Waiting for the local network and receiver. Choose Stop receiver
+              to cancel.
+            </p>
+          </>
+        ) : pin ? (
           <>
             <div className="signal">
               <Copy aria-hidden="true" />
             </div>
-            <h1>On your iPhone</h1>
+            <h1>{recovering ? "Reconnect your iPhone" : "On your iPhone"}</h1>
             <ol className="steps">
               <li>
                 Open <b>Control Center</b>.
@@ -108,7 +121,7 @@ export function Welcome({
             )}
           </>
         )}
-        {bundled && !pin && <OutputPicker />}
+        {bundled && !pin && !recovering && <OutputPicker />}
         {update}
         {problem && (
           <p role="alert" className="error">

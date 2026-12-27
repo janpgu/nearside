@@ -70,6 +70,7 @@ pub fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 if restore(app).is_ok()
                     && let Some(controller) = app.try_state::<Controller>()
                     && controller.status().stream.is_none()
+                    && !controller.status().recovering
                 {
                     let _ = controller.dispatch(Request::StartReceiver);
                 }
