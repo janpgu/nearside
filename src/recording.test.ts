@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { defaults, encoding } from "./recordOptions";
 import { fitFrame, record } from "./recording";
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -232,6 +233,37 @@ it("waits for encoder startup even when the writer takes over 600 ms", async () 
   open();
   await vi.advanceTimersByTimeAsync(1);
   expect(ready).toHaveBeenCalledOnce();
+  stop();
+  await vi.advanceTimersByTimeAsync(1);
+});
+
+it("checks requested codecs and never silently substitutes WebM for MP4", () => {
+  setup();
+  expect(
+    encoding({ ...defaults, format: "mp4", quality: "high", audio: true }),
+  ).toMatchObject({
+    mimeType: expect.stringContaining("mp4a"),
+    videoBitsPerSecond: 12000000,
+  });
+  vi.spyOn(MediaRecorder, "isTypeSupported").mockImplementation((type) =>
+    type.startsWith("video/webm"),
+  );
+  expect(() => encoding({ ...defaults, format: "mp4" })).toThrow(
+    "MP4 unavailable",
+  );
+  expect(encoding(defaults).videoBitsPerSecond).toBe(6000000);
+});
+it("defaults to video only with no loopback requests", async () => {
+  const { canvas } = setup();
+  const stop = record(canvas, 4, vi.fn());
+  await vi.advanceTimersByTimeAsync(1);
+  expect(invoke).toHaveBeenCalledWith(
+    "start_recording",
+    expect.objectContaining({ audio: false }),
+  );
+  expect(
+    vi.mocked(invoke).mock.calls.some(([call]) => call === "audio_chunk"),
+  ).toBe(false);
   stop();
   await vi.advanceTimersByTimeAsync(1);
 });

@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Square, Video } from "lucide-react";
+import type { RecordingOptions } from "./recordOptions";
 import { record } from "./recording";
 
 export function RecordButton({
   stream,
   canvas,
   notify,
+  options,
 }: {
   stream: number;
+  options: RecordingOptions;
   canvas: RefObject<HTMLCanvasElement | null>;
   notify: (message: string) => void;
 }) {
@@ -34,6 +37,8 @@ export function RecordButton({
             notify(message);
           },
           () => setState("saving"),
+          undefined,
+          options,
         );
         setState("recording");
       } catch (e) {
@@ -56,7 +61,10 @@ export function RecordButton({
           : state === "saving"
             ? "Saving…"
             : "Stop recording"}
-        <kbd>Video only</kbd>
+        <kbd>
+          {options.format.toUpperCase()}
+          {options.audio ? " + audio" : ""}
+        </kbd>
       </button>
       {state !== "ready" &&
         createPortal(

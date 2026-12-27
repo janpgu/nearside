@@ -1,3 +1,5 @@
+import { defaults, encoding } from "./recordOptions";
+import { MirrorAudio } from "./recordAudio";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 // Keep the encoder size constant through changes in AirPlay resolution and
@@ -30,17 +32,17 @@ export function record(
   done: (message: string) => void,
   saving?: () => void,
   started?: () => void,
+  options = defaults,
 ) {
   const target = document.createElement("canvas");
   const context = target.getContext("2d", { alpha: false });
   if (!context || !target.captureStream || typeof MediaRecorder === "undefined")
     throw new Error("Recording requires a newer WebView2 runtime.");
-  const mimeType = ["video/webm;codecs=vp8", "video/webm"].find((type) =>
-    MediaRecorder.isTypeSupported(type),
-  );
-  if (!mimeType) throw new Error("This WebView2 runtime cannot encode WebM.");
-  target.width = source.width;
-  target.height = source.height;
+  const settings = encoding(options);
+  // H.264 encoders can require even dimensions.
+  target.width = source.width + (source.width % 2);
+  target.height = source.height + (source.height % 2);
+  let sound: MirrorAudio | undefined;
   const media = target.captureStream(30);
   const draw = () => fitFrame(source, target, context);
   let timer: number | undefined;
@@ -53,6 +55,7 @@ export function record(
   function release() {
     if (released) return;
     released = true;
+    sound?.close();
     window.clearInterval(timer);
     media.getTracks().forEach((track) => track.stop());
   }
@@ -68,6 +71,7 @@ export function record(
     try {
       id = await invoke<string>("start_recording", {
         stream,
+        audio: options.audio,
         stop: new Channel<void>(stop),
       });
     } catch (e) {
@@ -102,10 +106,18 @@ export function record(
       return;
     }
     try {
-      recorder = new MediaRecorder(media, {
-        mimeType,
-        videoBitsPerSecond: 6_000_000,
-      });
+      if (options.audio) {
+        sound = new MirrorAudio();
+        await sound.attach(id, media, (message) => {
+          if (message !== "Audio recording ended.") failure = message;
+          stop();
+        });
+        if (stopped) {
+          await finish();
+          return;
+        }
+      }
+      recorder = new MediaRecorder(media, settings);
       recorder.ondataavailable = ({ data }) => {
         if (!data.size || failure) return;
         // Serialize writes and cap the queue if storage or IPC stalls.

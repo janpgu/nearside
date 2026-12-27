@@ -1,6 +1,7 @@
 import { useState, useEffect, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
+import type { RecordingOptions } from "./recordOptions";
 import { OutputPicker } from "./AudioControls";
 
 const key = "nearside.gestures";
@@ -47,11 +48,15 @@ export function Preferences({
   panel,
   live,
   gestures,
+  recording,
+  changeRecording,
   restoreFocus,
 }: {
   panel: RefObject<HTMLDialogElement | null>;
   live: boolean;
   gestures: ReturnType<typeof useGestures>;
+  recording: RecordingOptions;
+  changeRecording: (next: RecordingOptions) => void;
   restoreFocus: () => void;
 }) {
   const { values, change, problem } = gestures;
@@ -116,6 +121,53 @@ export function Preferences({
       </section>
       <p>Speed applies to Precise and Pointer. Swipe in Precise or Zoom tap.</p>
       {problem && <p role="alert">{problem}</p>}
+      <h2>Recording</h2>
+      <section>
+        <label>
+          Format
+          <select
+            value={recording.format}
+            onChange={(event) =>
+              changeRecording({
+                ...recording,
+                format: event.target.value === "mp4" ? "mp4" : "webm",
+              })
+            }
+          >
+            <option value="webm">WebM</option>
+            <option value="mp4">MP4</option>
+          </select>
+        </label>
+        <label>
+          Quality
+          <select
+            value={recording.quality}
+            onChange={(event) =>
+              changeRecording({
+                ...recording,
+                quality: event.target.value as RecordingOptions["quality"],
+              })
+            }
+          >
+            <option value="compact">Compact · 2 Mbps</option>
+            <option value="standard">Standard · 6 Mbps</option>
+            <option value="high">High · 12 Mbps</option>
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={recording.audio}
+            onChange={(e) =>
+              changeRecording({ ...recording, audio: e.target.checked })
+            }
+          />
+          Include mirror audio
+        </label>
+      </section>
+      <p>
+        Applies to new recordings until you quit. Audio follows mirror playback.
+      </p>
       <h2>Sound</h2>
       <section>
         <OutputPicker live={live} />

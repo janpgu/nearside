@@ -15,6 +15,7 @@ import {
 import { EdgeControl } from "./EdgeControl";
 import { Preferences, useGestures } from "./Preferences";
 import { AudioControls } from "./AudioControls";
+import { defaults as recordingDefaults } from "./recordOptions";
 import { RecordButton } from "./RecordButton";
 import { AgentButton, AgentSession } from "./Agent";
 import { screenshot } from "./capture";
@@ -48,6 +49,7 @@ export function App() {
   } = useConnection();
   const preferences = useRef<HTMLDialogElement>(null);
   const gestures = useGestures();
+  const [recording, setRecording] = useState(recordingDefaults);
   const { stage, armed, paused, precise, bindings, send, input, focusMirror } =
     useMirrorInput(status, settings, dispatch, gestures.values);
   const updates = useUpdates(status.updates === true);
@@ -246,6 +248,7 @@ export function App() {
                     Screenshot<kbd>F8</kbd>
                   </button>
                   <RecordButton
+                    options={recording}
                     key={status.stream}
                     stream={status.stream}
                     canvas={canvas}
@@ -376,6 +379,8 @@ export function App() {
           panel={preferences}
           live={live}
           gestures={gestures}
+          recording={recording}
+          changeRecording={setRecording}
           restoreFocus={focusMirror}
         />
       )}

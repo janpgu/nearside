@@ -62,6 +62,7 @@ pub struct Status {
 struct Snapshot {
     status: Status,
     video: Option<Arc<Video>>,
+    receiver_pid: Option<u32>,
 }
 
 #[derive(Default)]
@@ -155,6 +156,15 @@ impl Controller {
             return None;
         }
         snapshot.video.clone()
+    }
+
+    pub fn audio_source(&self, stream: u64) -> Option<u32> {
+        let snapshot = self.shared.snapshot.lock().unwrap();
+        if snapshot.status.stream != Some(stream) || !snapshot.status.attached {
+            return None;
+        }
+        snapshot.video.as_ref()?.sender()?;
+        snapshot.receiver_pid
     }
 
     pub fn live_stream(&self) -> Option<u64> {
@@ -877,6 +887,7 @@ impl Worker {
         self.status.token = self.session.as_ref().map(|s| s.stamp.token);
         let mut snapshot = shared.snapshot.lock().unwrap();
         snapshot.status.clone_from(&self.status);
+        snapshot.receiver_pid = self.receiver.as_ref().map(ReceiverProcess::pid);
         snapshot.video = self.receiver.as_ref().map(|r| r.video.clone());
     }
 }

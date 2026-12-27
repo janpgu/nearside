@@ -16,6 +16,8 @@ mod diagnostics;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
+mod loopback;
+#[cfg(windows)]
 mod notifications;
 #[cfg(windows)]
 mod pipe;
@@ -198,6 +200,8 @@ fn start_recording(
     controller: State<'_, Controller>,
     recorder: State<'_, recording::Recordings>,
     stop: tauri::ipc::Channel<()>,
+    audio: Option<bool>,
+    sound: State<'_, loopback::Audio>,
     stream: u64,
 ) -> Result<String, &'static str> {
     if controller.live_stream() != Some(stream) {
@@ -208,7 +212,20 @@ fn start_recording(
         .video_dir()
         .map_err(|_| "Cannot find Videos.")?
         .join("Nearside");
-    recorder.begin(dir, stop)
+    let pid = if audio.unwrap_or(false) {
+        Some(
+            controller
+                .audio_source(stream)
+                .ok_or("Mirror audio unavailable.")?,
+        )
+    } else {
+        None
+    };
+    let id = recorder.begin(dir, stop)?;
+    if let Some(pid) = pid {
+        sound.start(id.clone(), stream, pid);
+    }
+    Ok(id)
 }
 
 #[cfg(all(
@@ -230,6 +247,7 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                 window_size::install(window.hwnd()?)?;
             }
             app.manage(recording::Recordings::default());
+            app.manage(loopback::Audio::default());
             app.manage(Controller::start(window.hwnd()?));
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
             if !tray_ready
@@ -309,6 +327,7 @@ fn main() {
             agent::stop_agent,
             agent::agent_frame,
             start_recording,
+            loopback::audio_chunk,
             recording::recording_chunk,
             recording::finish_recording
         ])
