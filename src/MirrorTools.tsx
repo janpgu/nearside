@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { Ellipsis, GripHorizontal, Minimize2, Pin, X } from "lucide-react";
+import { Ellipsis, Minimize2, Pin, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 
 export interface WindowMode {
@@ -44,9 +44,7 @@ export function MirrorTools({
             pause();
             void invoke("drag_mirror").catch((e) => onError(String(e)));
           }}
-        >
-          <GripHorizontal />
-        </button>
+        />
       )}
       <button
         className="icon tools-button"
@@ -95,8 +93,8 @@ export function MirrorTools({
           </div>
           {children}
           <p>
-            In borderless mode, move to the top or bottom to show controls. Drag
-            the top grip to move.
+            In borderless mode, hover at the top or bottom edge to show
+            controls. Drag the grip to move the mirror.
           </p>
         </div>
       </dialog>

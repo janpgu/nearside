@@ -31,6 +31,7 @@ const presets = [
 ];
 
 interface Props {
+  layout: "standard" | "borderless" | "agent";
   stream: number;
   display: Display;
   monitor: Monitor;
@@ -49,6 +50,7 @@ function readPreference(key: string) {
 }
 
 export function MirrorSize({
+  layout,
   stream,
   display,
   monitor,
@@ -84,7 +86,7 @@ export function MirrorSize({
   const autoSize = useEffectEvent(() => apply(false));
   useEffect(() => {
     autoSize();
-  }, [stream, width, height, dpr]);
+  }, [stream, width, height, dpr, layout]);
 
   useEffect(() => {
     const el = stage.current;

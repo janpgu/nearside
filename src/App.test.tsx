@@ -938,6 +938,63 @@ it("toggles borderless independently of pinning and restores the normal window o
   });
 });
 
+it("reveals one borderless toolbar after a hover and cancels on press or blur", async () => {
+  await liveMirror();
+  await act(async () => press("F11", "F11"));
+  const revealed = () => document.querySelector("main")!.dataset.reveal;
+  const move = (clientY: number, buttons = 0) =>
+    act(() => {
+      stage().dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientY,
+          buttons,
+          pointerType: "mouse",
+        }),
+      );
+    });
+  move(8);
+  expect(revealed()).toBeUndefined();
+  move(70);
+  await tick();
+  expect(revealed()).toBeUndefined();
+  move(8);
+  await tick();
+  expect(revealed()).toBe("top");
+  move(32);
+  expect(revealed()).toBe("top");
+  move(window.innerHeight - 4);
+  await tick();
+  expect(revealed()).toBe("bottom");
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(revealed()).toBeUndefined();
+  move(5);
+  act(() => {
+    stage().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  });
+  move(5, 1);
+  await tick();
+  expect(revealed()).toBeUndefined();
+});
+
+it("keeps Stop MCP and the drag grip available in borderless mode", async () => {
+  await liveMirror();
+  status.agent = { id: 9, code: null, access: "control", frame: null };
+  await tick();
+  await act(async () => press("F11", "F11"));
+  const grip = document.querySelector('[aria-label="Drag mirror"]')!;
+  act(() => {
+    grip.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+  });
+  expect(calls).toHaveBeenCalledWith("drag_mirror");
+  await act(async () => button("Stop MCP · Control").click());
+  expect(calls).toHaveBeenCalledWith("stop_agent");
+});
+
 function mockScreenshot() {
   const data = new ArrayBuffer(16);
   const blob = { arrayBuffer: async () => data } as Blob;

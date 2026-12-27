@@ -773,57 +773,150 @@ main.compact {
   grid-template-rows: minmax(0, 1fr);
   background: #030405;
 }
-.compact header,
-.compact footer {
+.compact :is(header, footer) {
   position: absolute;
   z-index: 2;
-  left: 0;
-  right: 0;
-  background: #111318f2;
-  backdrop-filter: blur(16px);
-  transition: transform 0.16s ease-out;
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  height: 40px;
+  padding: 3px 6px;
+  gap: 2px;
+  border-radius: 22px;
+  border: 1px solid #ffffff26;
+  background: #15171ce8;
+  box-shadow:
+    0 4px 18px #0004,
+    0 1px 3px #0003;
+  backdrop-filter: blur(20px);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.14s,
+    transform 0.16s ease-out;
 }
 .compact header {
-  height: 44px;
-  top: 0;
-  transform: translateY(calc(-100% + 6px));
-  border-bottom: 1px solid var(--border);
+  top: 8px;
+  transform: translateY(-8px);
 }
 .compact footer {
-  height: 48px;
-  bottom: 0;
-  transform: translateY(calc(100% - 6px));
-  border-top: 1px solid var(--border);
+  bottom: 8px;
+  transform: translateY(8px);
 }
-.compact :is(header, footer):is(:hover, :has(:focus-visible, dialog[open])) {
+.compact[data-reveal="top"] header,
+.compact[data-reveal="bottom"] footer,
+.compact :is(header, footer):has(button:focus-visible, dialog[open]),
+.compact header:has(.agent-stop) {
   transform: none;
+  pointer-events: auto;
+  opacity: 1;
+}
+.compact :is(header, footer) > button,
+.compact .size-actions button {
+  height: 30px;
+  border-radius: 16px;
+  padding-inline: 6px;
 }
 .compact .grab {
-  cursor: move;
-  flex: 1;
+  cursor: grab;
+  color: var(--muted);
+  min-width: 30px;
 }
-.compact .size-actions {
+.compact .grab:before {
+  content: "";
+  width: 23px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.75;
+}
+.compact .grab:active {
+  cursor: grabbing;
+}
+.compact .size-actions,
+.compact footer .switch {
   margin-left: 0;
 }
-.compact header:after,
-.compact footer:after {
-  content: "";
-  position: absolute;
-  left: 45%;
-  width: 10%;
-  height: 2px;
-  border-radius: 8px;
-  background: #ffffff60;
+.compact .disconnect span,
+.compact .size-actions span,
+.compact .keys,
+.compact .connection {
+  display: none;
 }
-.compact header:after {
-  bottom: 2px;
+.compact header .badge {
+  font-size: 0;
+  gap: 0;
+  padding-inline: 6px 2px;
 }
-.compact footer:after {
-  top: 2px;
+.compact .badge i {
+  flex: none;
 }
-@media (max-width: 365px) {
-  .compact header .reset-size,
-  .compact header .size-actions span {
+.compact .switch {
+  border-inline: 1px solid var(--border);
+  border-radius: 0;
+  padding-inline: 10px;
+}
+/* Keep Stop reachable for the full grant without covering phone pixels. */
+.compact:has(.agent-stop) {
+  grid-template-rows: 28px minmax(0, 1fr);
+}
+.compact header:has(.agent-stop) {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: none;
+  height: 28px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 0;
+  background: #101115;
+  box-shadow: none;
+  backdrop-filter: none;
+  transition: none;
+}
+.compact header:has(.agent-stop) > button,
+.compact header:has(.agent-stop) .size-actions button {
+  height: 24px;
+}
+.compact .agent-stop {
+  gap: 6px;
+  margin: 0;
+  background: transparent;
+  border: none;
+  font-size: 11px;
+  color: #ffe3de;
+}
+.compact .agent-stop svg {
+  color: #ff7468;
+  width: 10px;
+}
+.compact .agent-stop:hover:enabled {
+  background: #ff746825;
+}
+.compact .agent-stop,
+.compact .agent-stop ~ .grab {
+  order: -1;
+}
+.compact .agent-stop ~ .grab {
+  flex: 1;
+}
+@media (max-width: 380px) {
+  .compact .agent-stop ~ .size-actions .reset-size {
+    display: none;
+  }
+}
+@media (max-width: 310px) {
+  .compact header .reset-size {
+    display: none;
+  }
+}
+@media (max-width: 270px) {
+  .compact .agent-stop {
+    font-size: 10px;
+    gap: 4px;
+  }
+  .compact .agent-stop ~ .size-actions {
     display: none;
   }
 }
@@ -945,11 +1038,8 @@ main.compact {
   width: 12px;
   fill: currentColor;
 }
-.compact header:has(.agent-stop) {
-  transform: none;
-}
 @media (max-width: 380px) {
-  header:has(.agent-stop) :is(.size-actions, .grab) {
+  .connected:not(.compact) header:has(.agent-stop) .size-actions {
     display: none;
   }
 }

@@ -24,11 +24,17 @@ it("sizes on frame changes, preserves manual zoom across polls and applies calib
   main.getBoundingClientRect = () => new DOMRect(0, 0, 500, 680);
   stage.current.getBoundingClientRect = () => new DOMRect(0, 46, 500, 520);
   const pause = vi.fn();
-  const render = async (width: number, height: number, id = "desk") =>
+  const render = async (
+    width: number,
+    height: number,
+    id = "desk",
+    layout: "standard" | "borderless" | "agent" = "standard",
+  ) =>
     act(async () => {
       root.render(
         <MirrorSize
           key={id}
+          layout={layout}
           stream={2}
           monitor={{ id, ppi: 100 }}
           display={{ key: "phone", width, height }}
@@ -105,6 +111,25 @@ it("sizes on frame changes, preserves manual zoom across polls and applies calib
       frame: { width: 2670, height: 1878, controls: 240, diagonal: 1443 },
       reset: true,
     });
+    for (const [layout, controls] of [
+      ["borderless", 0],
+      ["agent", 28],
+      ["borderless", 0],
+    ] as const) {
+      stage.current.getBoundingClientRect = () =>
+        new DOMRect(0, controls, 500, 680 - controls);
+      await render(2670, 1878, "desk", layout);
+      expect(commands).toHaveBeenLastCalledWith("size_window", {
+        stream: 2,
+        frame: {
+          width: 2670,
+          height: 1878,
+          controls: controls * 1.5,
+          diagonal: 1443,
+        },
+        reset: false,
+      });
+    }
   } finally {
     act(() => root.unmount());
     localStorage.clear();

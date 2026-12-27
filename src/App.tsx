@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { area } from "./bridge";
 import { useConnection } from "./useConnection";
+import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
 import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
@@ -45,6 +46,9 @@ export function App() {
   const [mode, setMode] = useState(standardWindow);
   const changing = useRef(false);
   const live = status.bundled && status.attached && status.stream !== null;
+  const compact = live && mode.compact;
+  const agentBar = compact && !!status.agent?.access;
+  const edge = useBorderlessControls(compact, agentBar);
   const simple = status.bundled && !status.attached;
   const takeShot = useCallback(async () => {
     if (shooting.current || !live || status.stream === null || !canvas.current)
@@ -72,13 +76,15 @@ export function App() {
       try {
         await setWindowMode(next);
         setMode(next);
+        if (next.compact && !mode.compact)
+          stage.current?.focus({ preventScroll: true });
       } catch (e) {
         setError(String(e));
       } finally {
         changing.current = false;
       }
     },
-    [live, send, setError],
+    [live, send, setError, mode.compact, stage],
   );
   useEffect(() => {
     if (!live && (mode.compact || mode.pinned)) {
@@ -138,12 +144,9 @@ export function App() {
   return (
     <main
       className={
-        simple
-          ? "simple"
-          : live && mode.compact
-            ? "connected compact"
-            : "connected"
+        simple ? "simple" : compact ? "connected compact" : "connected"
       }
+      data-reveal={edge}
       onContextMenu={(e) => e.preventDefault()}
     >
       <header>
@@ -175,7 +178,10 @@ export function App() {
             )}
             {status.display && status.monitor && status.stream !== null && (
               <MirrorSize
-                key={status.display.key + status.monitor.id + mode.compact}
+                key={status.display.key + status.monitor.id}
+                layout={
+                  agentBar ? "agent" : compact ? "borderless" : "standard"
+                }
                 stream={status.stream}
                 display={status.display}
                 monitor={status.monitor}
