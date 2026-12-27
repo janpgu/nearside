@@ -12,6 +12,8 @@ mod bluetooth;
 #[cfg(windows)]
 mod controller;
 #[cfg(windows)]
+mod diagnostics;
+#[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
 mod pipe;
@@ -276,6 +278,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            diagnostics::check_connection,
             updates::check_update,
             updates::install_update,
             status,
