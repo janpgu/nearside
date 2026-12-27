@@ -35,3 +35,7 @@ strip = true
 [profile.release.package.windows]
 opt-level = 0
 codegen-units = 256
+
+[[test]]
+name = "receiver_process"
+harness = false
