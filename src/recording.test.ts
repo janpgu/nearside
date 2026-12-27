@@ -29,7 +29,7 @@ it("centers a rotated picture without stretching it", () => {
   expect(context.drawImage).toHaveBeenCalledWith(source, 0, 300, 400, 200);
 });
 
-function setup() {
+function setup(firstChunk = 1) {
   vi.useFakeTimers();
   const track = vi.fn();
   const canvas = document.createElement("canvas");
@@ -53,7 +53,7 @@ function setup() {
     onstop!: () => void;
     start() {
       this.state = "recording";
-      this.chunk(1);
+      this.chunk(firstChunk);
     }
     chunk(size: number) {
       this.ondataavailable({
@@ -67,7 +67,7 @@ function setup() {
     }
   }
   vi.stubGlobal("MediaRecorder", Recorder);
-  return { track, canvas };
+  return { track, canvas, context };
 }
 it.each([true, false])(
   "drains the last chunk in order and cleans up on write failure (%s)",
@@ -85,7 +85,7 @@ it.each([true, false])(
     stop();
     stop();
     await vi.advanceTimersByTimeAsync(10);
-    expect(track).toHaveBeenCalled();
+    expect(track).toHaveBeenCalledOnce();
     expect(events).toEqual([
       "start_recording",
       "recording_chunk1",
@@ -108,4 +108,43 @@ it("does not capture a replacement stream if disconnected during startup", async
     "finish_recording",
   ]);
   expect(done).toHaveBeenCalledOnce();
+});
+
+it("finishes once and releases the encoder if a later frame cannot be drawn", async () => {
+  const { track, canvas, context } = setup();
+  const done = vi.fn();
+  const stop = record(canvas, 4, done);
+  await vi.advanceTimersByTimeAsync(10);
+  vi.mocked(context.drawImage).mockImplementation(() => {
+    throw new Error("context lost");
+  });
+  await vi.advanceTimersByTimeAsync(200);
+  stop();
+  expect(context.drawImage).toHaveBeenCalledTimes(2);
+  expect(track).toHaveBeenCalledOnce();
+  expect(done).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("Cannot draw"),
+  );
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
+    "start_recording",
+    "recording_chunk",
+    "finish_recording",
+  ]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects oversized encoder output before copying it into the write queue", async () => {
+  const { track, canvas } = setup(16 * 1024 * 1024 + 1);
+  const done = vi.fn();
+  record(canvas, 4, done);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(track).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(done).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("Storage could not keep up"),
+  );
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
+    "start_recording",
+    "finish_recording",
+  ]);
 });

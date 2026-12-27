@@ -44,10 +44,13 @@ export function record(
   let timer: number | undefined;
   let recorder: MediaRecorder | undefined;
   let stopped = false;
+  let released = false;
   let failure = "";
   let pending = 0;
   let writes = Promise.resolve();
   function release() {
+    if (released) return;
+    released = true;
     window.clearInterval(timer);
     media.getTracks().forEach((track) => track.stop());
   }
@@ -124,8 +127,16 @@ export function record(
       };
       recorder.onstop = () => void finish();
       recorder.start(1000);
+      if (stopped) return;
       draw();
-      timer = window.setInterval(draw, 1000 / 30);
+      timer = window.setInterval(() => {
+        try {
+          draw();
+        } catch {
+          failure = "Recording interrupted. Cannot draw the mirror.";
+          stop();
+        }
+      }, 1000 / 30);
     } catch (e) {
       failure = String(e);
       if (recorder?.state === "recording") stop();
