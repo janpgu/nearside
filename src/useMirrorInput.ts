@@ -1,0 +1,276 @@
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
+import {
+  area,
+  point,
+  type Status,
+  type Settings,
+  type Input,
+  type Request,
+} from "./bridge";
+import { PreciseWheel } from "./wheel";
+
+export function useMirrorInput(
+  status: Status,
+  settings: Settings,
+  dispatch: (command: Request) => void,
+) {
+  const [focused, setFocused] = useState(true);
+  const stage = useRef<HTMLDivElement>(null);
+  const lastMove = useRef(-Infinity);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const lastScroll = useRef(-Infinity);
+  const preciseWheel = useRef(new PreciseWheel());
+  const rightAlt = useRef(false);
+  const armed = status.token !== null;
+  const paused = armed && (!focused || status.layoutPending);
+  const keyboard = status.available[3];
+  const precise = settings.mode === "precise";
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+  }, []);
+  useEffect(() => {
+    const wheel = preciseWheel.current;
+    return () => {
+      cancelHover();
+      wheel.reset();
+    };
+  }, [
+    cancelHover,
+    status.token,
+    status.display?.revision,
+    status.layoutPending,
+    settings.mode,
+  ]);
+
+  const send = useCallback(
+    (command: Request) => {
+      if (command.type !== "input" || command.input.type !== "wheel")
+        preciseWheel.current.reset();
+      if (command.type !== "input" || command.input.type !== "move")
+        cancelHover();
+      dispatch(command);
+    },
+    [cancelHover, dispatch],
+  );
+  function input(input: Input) {
+    if (
+      status.token === null ||
+      status.layoutPending ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    // Activation can deliver pointerdown before React renders the focus event.
+    // Windows checks the actual foreground window on every request.
+    if (!focused && input.type !== "down" && input.type !== "up") return;
+    send({
+      type: "input",
+      revision: status.display?.revision,
+      token: status.token,
+      input,
+    });
+  }
+
+  const measure = useEffectEvent(() => {
+    const el = stage.current;
+    if (el?.parentElement && document.visibilityState === "visible")
+      send({
+        type: "layout",
+        revision: status.display?.revision,
+        area: area(el),
+        viewport: area(el.parentElement),
+      });
+  });
+
+  // Re-measure after the live controls mount and retry on subsequent status
+  // polls if Windows was still resizing when it received the last bounds.
+  useEffect(() => {
+    if (status.layoutPending) measure();
+  }, [status]);
+
+  useEffect(() => {
+    if (!status.attached) return;
+    let timer: number;
+    const schedule = () => {
+      cancelHover();
+      preciseWheel.current.reset();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 60);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(stage.current!);
+    window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [status.attached, cancelHover]);
+
+  useEffect(() => {
+    const disable = () => send({ type: "disable" });
+    const pause = () => {
+      rightAlt.current = false;
+      setFocused(false);
+      send({ type: "pause" });
+    };
+    const resume = () => setFocused(true);
+    window.addEventListener("blur", pause);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pagehide", disable);
+    return () => {
+      window.removeEventListener("blur", pause);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pagehide", disable);
+    };
+  }, [send]);
+
+  useEffect(() => {
+    rightAlt.current = false;
+    if (status.token === null && status.stream === null) return;
+    if (status.token !== null) stage.current?.focus({ preventScroll: true });
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+        send({ type: "disable" });
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [send, status.token, status.stream]);
+
+  const canReverse = status.bundled && armed && settings.mode !== "pointer";
+  function reverse() {
+    if (canReverse && !paused && !document.querySelector("dialog[open]"))
+      send({ type: "reverse", ticket: status.ticket });
+  }
+  function key(event: KeyboardEvent) {
+    if (!armed || paused || event.metaKey || event.nativeEvent.isComposing)
+      return;
+
+    // Windows can expose AltGr as Ctrl+Alt. Only use that fallback when we
+    // actually saw right Alt go down in this mirror.
+    if (event.code === "AltRight") {
+      rightAlt.current = true;
+      return;
+    }
+    const altGr =
+      event.getModifierState("AltGraph") || (event.altKey && rightAlt.current);
+    if (event.ctrlKey && !altGr) {
+      if (event.shiftKey || event.altKey) return;
+      if (canReverse && event.code === "KeyR") {
+        event.preventDefault();
+        if (!event.repeat) reverse();
+      } else if (
+        status.bundled &&
+        keyboard &&
+        (event.code === "KeyC" || event.code === "KeyV")
+      ) {
+        event.preventDefault();
+        if (!event.repeat)
+          input({ type: "edit", paste: event.code === "KeyV" });
+      }
+      return;
+    }
+    if (!keyboard) return;
+    const alt = altGr ? "right" : event.altKey ? "left" : undefined;
+    const editing =
+      event.code === "Enter" ||
+      event.code === "Backspace" ||
+      event.code.startsWith("Arrow");
+    const typing = event.key.length === 1 || event.key === "Dead";
+    if (!typing && (alt || !editing)) return;
+    event.preventDefault();
+    input({ type: "key", code: event.code, shift: event.shiftKey, alt });
+  }
+
+  function down(event: PointerEvent<HTMLDivElement>) {
+    if (!armed || !event.isPrimary || event.button !== 0) return;
+    event.currentTarget.focus();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    input({ type: "down", point: point(event) });
+  }
+  function move(event: PointerEvent<HTMLDivElement>) {
+    if (
+      !armed ||
+      !event.isPrimary ||
+      (settings.mode === "touch" && !(event.buttons & 1))
+    )
+      return;
+    const elapsed = event.timeStamp - lastMove.current;
+    const position = point(event);
+    if (precise) {
+      preciseWheel.current.reset();
+      // Send the final hover even when the mouse stops between BLE updates.
+      cancelHover();
+      if (paused) return;
+      if (elapsed < 30) {
+        const timestamp = event.timeStamp;
+        hoverTimer.current = window.setTimeout(() => {
+          hoverTimer.current = undefined;
+          lastMove.current = timestamp;
+          input({ type: "move", point: position });
+        }, 30 - elapsed);
+        return;
+      }
+    } else if (elapsed < 16) return;
+    lastMove.current = event.timeStamp;
+    input({ type: "move", point: position });
+  }
+
+  function focusMirror() {
+    if (armed) stage.current?.focus({ preventScroll: true });
+  }
+
+  const bindings: HTMLAttributes<HTMLDivElement> = {
+    onKeyDown: key,
+    onKeyUp(event) {
+      if (event.code === "AltRight") rightAlt.current = false;
+    },
+    onBlur() {
+      rightAlt.current = false;
+    },
+    onPointerDown: down,
+    onPointerMove: move,
+    onPointerUp(e) {
+      if (!e.isPrimary || e.button !== 0) return;
+      if (precise && hoverTimer.current !== undefined)
+        input({ type: "move", point: point(e) });
+      input({ type: "up" });
+    },
+    onPointerCancel: () => input({ type: "leave" }),
+    onLostPointerCapture: () => input({ type: "up" }),
+    onPointerLeave: () => input({ type: "leave" }),
+    onWheel(e) {
+      if (!armed || paused || e.ctrlKey || e.buttons & 1 || !e.deltaY) return;
+      const position = point(e);
+      if (precise) {
+        cancelHover();
+        preciseWheel.current.push(e.deltaY, e.deltaMode, (down) =>
+          input({ type: "wheel", point: position, down }),
+        );
+        return;
+      }
+      if (
+        e.timeStamp - lastScroll.current <
+        (settings.mode === "touch" ? 170 : 40)
+      )
+        return;
+      lastScroll.current = e.timeStamp;
+      input({ type: "wheel", point: position, down: e.deltaY > 0 });
+    },
+  };
+  return { stage, armed, paused, precise, bindings, send, input, focusMirror };
+}

@@ -154,6 +154,49 @@ it("keeps local shortcuts local and stops on Esc", async () => {
   expect(button("Enable input").getAttribute("aria-checked")).toBe("false");
 });
 
+it("keeps external input settings through Esc and resets them for a new attachment", async () => {
+  status.attached = status.bluetooth = true;
+  status.available = [true, true, true, true, false];
+  status.activeSettings = {
+    mode: "pointer",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  status.token = 4;
+  await render();
+  act(() => press("Escape", "Escape"));
+  status.token = status.activeSettings = null;
+  await tick();
+  clickLabel("Control settings");
+  const mode = () =>
+    document.querySelector<HTMLSelectElement>('[aria-label="Input mode"]')!
+      .value;
+  expect(mode()).toBe("pointer");
+  status.ticket++;
+  await tick();
+  expect(mode()).toBe("touch");
+});
+
+it("uses the current phone settings even if the attachment ticket hasn't changed", async () => {
+  status.attached = status.bundled = true;
+  await render();
+  clickLabel("Control settings");
+  const mode = () =>
+    document.querySelector<HTMLSelectElement>('[aria-label="Input mode"]')!
+      .value;
+  expect(mode()).toBe("precise");
+  status.savedSettings = {
+    mode: "touch",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  await tick();
+  expect(mode()).toBe("touch");
+  status.savedSettings = null;
+  await tick();
+  expect(mode()).toBe("precise");
+});
+
 it("keeps copy and paste on the focused phone and ignores transfer chords", async () => {
   status.bundled = status.attached = status.bluetooth = true;
   status.available[3] = true;
