@@ -5,6 +5,9 @@ Icon "../../src-tauri/icons/icon.ico"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 AutoCloseWindow true
+!ifdef SIGN_WINDOWS
+  !uninstfinalize 'python3 "authenticode.py" "%1"' = 0
+!endif
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles

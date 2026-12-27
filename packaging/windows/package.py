@@ -10,6 +10,8 @@ import tomllib
 import zipfile
 from pathlib import Path, PureWindowsPath
 
+import authenticode
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 OUT = REPO / "artifacts"
@@ -188,6 +190,8 @@ def stage_app():
     shutil.copyfile(
         app / "target" / TARGET / "release/nearside.exe", STAGE / "Nearside.exe"
     )
+    if authenticode.identity():
+        authenticode.sign_executable(STAGE / "Nearside.exe")
     for path in (STAGE / "Nearside.exe", STAGE / "WebView2Loader.dll"):
         for dll in imports(path):
             if dll != "webview2loader.dll":
@@ -244,6 +248,7 @@ def source_archive():
             "inputs.sha256",
             "build.sh",
             "package.py",
+            "authenticode.py",
             "Nearside.nsi",
             "StopMcp.ps1",
             "uxplay.patch",
@@ -267,6 +272,7 @@ def installer():
         [
             "makensis",
             "-V2",
+            *(["-DSIGN_WINDOWS"] if authenticode.identity() else []),
             f"-DSTAGE={STAGE}",
             f"-DOUTPUT={setup}",
             f"-DMANIFEST={manifest}",
@@ -275,6 +281,8 @@ def installer():
         ],
         check=True,
     )
+    if authenticode.identity():
+        authenticode.sign_executable(setup)
     unpack = STAGE.parent / "extracted"
     subprocess.run([os.getenv("SEVENZIP", "7z"), "x", setup, f"-o{unpack}"], check=True)
     contents = {p.relative_to(unpack) for p in unpack.rglob("*") if p.is_file()}
@@ -283,13 +291,23 @@ def installer():
     for path in files:
         if (unpack / path).read_bytes() != (STAGE / path).read_bytes():
             raise ValueError(f"Incorrect installer payload: {path}")
+    if leaf := authenticode.identity():
+        authenticode.verify(unpack / "Uninstall.exe", leaf)
     shutil.copy(setup, OUT)
-    (OUT / "installer.json").write_text(json.dumps({
-        "version": VERSION,
-        "sha256": hashlib.sha256(setup.read_bytes()).hexdigest(),
-        "feed": os.getenv("NEARSIDE_UPDATE_URL"),
-        "key": os.getenv("NEARSIDE_UPDATE_PUBKEY"),
-    }))
+    with (OUT / "Nearside-Receiver-Sources.zip").open("rb") as file:
+        sources_hash = hashlib.file_digest(file, "sha256").hexdigest()
+    (OUT / "installer.json").write_text(
+        json.dumps(
+            {
+                "version": VERSION,
+                "sha256": hashlib.sha256(setup.read_bytes()).hexdigest(),
+                "sources_sha256": sources_hash,
+                "authenticode": authenticode.identity(),
+                "feed": os.getenv("NEARSIDE_UPDATE_URL"),
+                "key": os.getenv("NEARSIDE_UPDATE_PUBKEY"),
+            }
+        )
+    )
     print(f"Verified {len(files)} files in {setup.name}")
 
 
@@ -298,5 +316,5 @@ if __name__ == "__main__":
     stage_app()
     stage_receiver()
     stage_notices()
-    installer()
     source_archive()
+    installer()
