@@ -2,6 +2,7 @@ import { useState, useEffect, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import type { RecordingOptions } from "./recordOptions";
+import { ShortcutSettings, type useShortcuts } from "./Shortcuts";
 import { OutputPicker } from "./AudioControls";
 
 const key = "nearside.gestures";
@@ -48,12 +49,14 @@ export function Preferences({
   panel,
   live,
   gestures,
+  shortcuts,
   recording,
   changeRecording,
   restoreFocus,
 }: {
   panel: RefObject<HTMLDialogElement | null>;
   live: boolean;
+  shortcuts: ReturnType<typeof useShortcuts>;
   gestures: ReturnType<typeof useGestures>;
   recording: RecordingOptions;
   changeRecording: (next: RecordingOptions) => void;
@@ -121,6 +124,7 @@ export function Preferences({
       </section>
       <p>Speed applies to Precise and Pointer. Swipe in Precise or Zoom tap.</p>
       {problem && <p role="alert">{problem}</p>}
+      <ShortcutSettings shortcuts={shortcuts} />
       <h2>Recording</h2>
       <section>
         <label>

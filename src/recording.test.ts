@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { defaults, encoding } from "./recordOptions";
+import { FrameStats } from "./video";
 import { fitFrame, record } from "./recording";
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -77,6 +78,32 @@ function setup(firstChunk = 1) {
   vi.stubGlobal("MediaRecorder", Recorder);
   return { track, canvas, context };
 }
+it("skips duplicate draws but refreshes a still recording and captures new frames immediately", async () => {
+  const { canvas, context } = setup();
+  const stats = new FrameStats();
+  vi.mocked(invoke).mockResolvedValue("id");
+  const stop = record(
+    canvas,
+    4,
+    vi.fn(),
+    undefined,
+    undefined,
+    defaults,
+    stats,
+  );
+  await vi.advanceTimersByTimeAsync(200);
+  expect(context.drawImage).toHaveBeenCalledTimes(1);
+  stats.record(201, 200000, 0);
+  await vi.advanceTimersByTimeAsync(35);
+  expect(context.drawImage).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(context.drawImage).toHaveBeenCalledTimes(3);
+  expect(context.fillRect).not.toHaveBeenCalled();
+  stop();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(context.drawImage).toHaveBeenCalledTimes(3);
+});
+
 it.each([true, false])(
   "drains the last chunk in order and cleans up on write failure (%s)",
   async (fail) => {

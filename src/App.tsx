@@ -5,7 +5,6 @@ import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
 import {
   Settings as Gear,
-  ScanText,
   Camera,
   CircleHelp,
   Link2,
@@ -13,8 +12,8 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { ExtractText } from "./ExtractText";
 import { EdgeControl } from "./EdgeControl";
+import { useShortcuts } from "./Shortcuts";
 import { Preferences, useGestures } from "./Preferences";
 import { AudioControls } from "./AudioControls";
 import { defaults as recordingDefaults } from "./recordOptions";
@@ -30,6 +29,7 @@ import logo from "../assets/icon.svg";
 import {
   MirrorTools,
   borderless,
+  pictureInPicture,
   standardWindow,
   setWindowMode,
   type WindowMode,
@@ -58,7 +58,6 @@ export function App() {
   const updates = useUpdates(status.updates === true);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
-  const [extract, setExtract] = useState<number>();
   const shooting = useRef(false);
   useEffect(() => {
     if (!notice) return;
@@ -119,29 +118,28 @@ export function App() {
         });
     }
   }, [live, mode, setError]);
-  useEffect(() => {
-    if (!live || status.clickThrough) return;
-    function toggle(e: globalThis.KeyboardEvent) {
-      if (
-        e.key === "F8" &&
-        !e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.shiftKey
-      ) {
-        e.preventDefault();
-        if (!e.repeat && !document.querySelector("dialog[open]"))
-          void takeShot();
-        return;
-      }
-      if (e.key !== "F11") return;
-      e.preventDefault();
-      if (!e.repeat && !document.querySelector("dialog[open]"))
+  const recordButton = useRef<HTMLButtonElement>(null);
+  const shortcuts = useShortcuts(live && !status.clickThrough, (action) => {
+    switch (action) {
+      case "screenshot":
+        void takeShot();
+        break;
+      case "borderless":
         void changeMode(borderless(mode));
+        break;
+      case "floating":
+        void changeMode(pictureInPicture(mode));
+        break;
+      case "record":
+        recordButton.current?.click();
+        break;
+      case "home":
+      case "switcher":
+        if (status.available[2])
+          input({ type: "home", twice: action === "switcher" });
+        break;
     }
-    window.addEventListener("keydown", toggle);
-    return () => window.removeEventListener("keydown", toggle);
-  }, [live, mode, changeMode, takeShot, status.clickThrough]);
+  });
 
   function attach() {
     send(
@@ -218,6 +216,7 @@ export function App() {
               <MirrorTools
                 mode={mode}
                 agent={!!status.agent}
+                shortcuts={shortcuts.values}
                 notify={setNotice}
                 change={changeMode}
                 pause={() => send({ type: "pause" })}
@@ -252,18 +251,14 @@ export function App() {
                     }}
                   >
                     <Camera />
-                    Screenshot<kbd>F8</kbd>
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.currentTarget.closest("dialog")?.close();
-                      if (status.stream !== null) setExtract(status.stream);
-                    }}
-                  >
-                    <ScanText />
-                    Extract text
+                    Screenshot
+                    {shortcuts.values.screenshot && (
+                      <kbd>{shortcuts.values.screenshot}</kbd>
+                    )}
                   </button>
                   <RecordButton
+                    stats={stats}
+                    ref={recordButton}
                     options={recording}
                     key={status.stream}
                     stream={status.stream}
@@ -394,19 +389,11 @@ export function App() {
           key={live ? "live" : "idle"}
           panel={preferences}
           live={live}
+          shortcuts={shortcuts}
           gestures={gestures}
           recording={recording}
           changeRecording={setRecording}
           restoreFocus={focusMirror}
-        />
-      )}
-      {live && extract === status.stream && (
-        <ExtractText
-          source={canvas}
-          close={() => {
-            setExtract(undefined);
-            focusMirror();
-          }}
         />
       )}
       {simple && status.bundled && (
