@@ -148,6 +148,7 @@ pub fn start_bundled() -> Result<runtime::ReceiverProcess, String> {
     let mut command = command(&path)?;
     command.creation_flags(CREATE_NO_WINDOW.0);
     runtime::configure(&mut command, &path, &data)?;
+    crate::audio::route(&mut command)?;
     runtime::ReceiverProcess::start(&mut command)
 }
 

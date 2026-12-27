@@ -6,6 +6,8 @@
 #[cfg(windows)]
 mod agent;
 #[cfg(windows)]
+mod audio;
+#[cfg(windows)]
 mod bluetooth;
 #[cfg(windows)]
 mod controller;
@@ -277,6 +279,8 @@ fn main() {
             mirror_window,
             drag_mirror,
             screenshot,
+            audio::audio_outputs,
+            audio::choose_output,
             agent::start_agent,
             agent::approve_agent,
             agent::stop_agent,

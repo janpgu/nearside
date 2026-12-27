@@ -1325,3 +1325,27 @@ it("returns one in-memory image per MCP request and rejects stale dimensions", a
   });
   expect(calls.mock.calls.some(([cmd]) => cmd === "screenshot")).toBe(false);
 });
+
+it("selects an audio endpoint for the next connection without restarting", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  calls.mockImplementation(async (command) =>
+    command === "audio_outputs"
+      ? ["", [{ name: "Desk speakers", id: "desk" }]]
+      : undefined,
+  );
+  const details = document.querySelector<HTMLDetailsElement>(".output-picker")!;
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  const select = details.querySelector("select")!;
+  expect(select.textContent).toContain("Desk speakers");
+  await act(async () => {
+    select.value = "desk";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(calls).toHaveBeenLastCalledWith("choose_output", { id: "desk" });
+  expect(select.value).toBe("desk");
+  expect(details.textContent).toContain("next connection");
+});

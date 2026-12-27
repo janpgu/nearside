@@ -6,6 +6,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+// UxPlay interpolates the sink into a GStreamer pipeline. Restrict its grammar
+// even for device IDs supplied by Windows and never accept a pipeline from IPC.
+pub fn audio_sink(id: &str) -> Option<String> {
+    (!id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"{}.-_".contains(&b)))
+    .then(|| format!(r#"wasapi2sink device="{id}" continue-on-error=true"#))
+}
+
+#[test]
+fn sink_accepts_windows_endpoints_but_rejects_pipeline_syntax() {
+    let id = "{0.0.0.00000000}.{01234567-89ab-cdef-0123-456789abcdef}";
+    assert!(audio_sink(id).unwrap().contains(id));
+    for invalid in ["", "a ! fakesink", "a\"", "a\\", "a\nb", "id=true"] {
+        assert!(audio_sink(invalid).is_none());
+    }
+}
+
 fn new_pin() -> Result<String, String> {
     loop {
         // Rejection sampling gives each of UxPlay's 9999 valid codes equal weight.

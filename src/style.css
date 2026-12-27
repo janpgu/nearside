@@ -942,6 +942,28 @@ main.compact {
   background: #101a1afa;
   z-index: 3;
 }
+.output-picker {
+  width: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+.output-picker summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.output-picker select {
+  width: 100%;
+  min-width: 0;
+  background: #22262c;
+  color: inherit;
+  padding: 7px;
+  border-radius: 8px;
+  border: 1px solid #ffffff20;
+}
+.intro .output-picker {
+  max-width: 260px;
+  margin-top: 8px;
+}
 .audio {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 40px;

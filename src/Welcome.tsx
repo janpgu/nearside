@@ -7,6 +7,7 @@ import {
   LockKeyhole,
   Wifi,
 } from "lucide-react";
+import { OutputPicker } from "./AudioControls";
 import devices from "../assets/devices.svg";
 
 interface Props {
@@ -95,6 +96,7 @@ export function Welcome({
             )}
           </>
         )}
+        {bundled && !pin && <OutputPicker />}
         {problem && (
           <p role="alert" className="error">
             {problem}
