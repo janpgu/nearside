@@ -1,7 +1,7 @@
 use crate::{controller::Controller, pipe};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nearside::{
-    agent_session::CLOSED,
+    agent_session::{CLOSED, Grant},
     automation::{Call, Job},
     input::Mode,
     mcp::text,
@@ -25,9 +25,11 @@ pub async fn start_agent(
     tauri::async_runtime::spawn(async move {
         let state = app.state::<Controller>();
         let c = state.inner();
-        let server = pipe::serve(&mut pipe, |request| async move {
-            run(c, id, request).await.unwrap_or_else(|e| text(e, true))
-        });
+        let server = pipe::serve(
+            &mut pipe,
+            |pid| c.agent.connected(id, crate::launcher::identify(pid)),
+            |request| async move { run(c, id, request).await.unwrap_or_else(|e| text(e, true)) },
+        );
         tokio::select! {
             _=server=>{},
             _=async {
@@ -47,6 +49,7 @@ pub fn approve_agent(
     id: u64,
     code: String,
     control: bool,
+    minutes: u16,
 ) -> Result<(), &'static str> {
     if !controller.focused() {
         return Err("Focus Nearside to approve.");
@@ -55,7 +58,7 @@ pub fn approve_agent(
     controller.agent.approve(
         id,
         &code,
-        control,
+        Grant { control, minutes },
         controller.live_stream(),
         token,
         controller.status().token == Some(token),
@@ -113,6 +116,7 @@ async fn run(c: &Controller, id: u64, call: Call) -> Result<Value, &'static str>
             Ok(text(&capabilities.to_string(), false))
         }
         Call::Screenshot {} => {
+            c.agent.activity(id, &call);
             let frame = c
                 .agent
                 .capture(id, revision, display.width, display.height)?
@@ -137,6 +141,7 @@ async fn run(c: &Controller, id: u64, call: Call) -> Result<Value, &'static str>
                     "Approve control, enable phone input and keep Nearside open without minimizing it.",
                 );
             }
+            c.agent.activity(id, &call);
             let (done, result) = oneshot::channel();
             c.automate(
                 stamp,

@@ -25,7 +25,7 @@ const NAME: &str = r"\\.\pipe\Nearside.MCP.v1";
 const MAX_CALL: usize = 32 * 1024;
 const MAX_REPLY: usize = 12 * 1024 * 1024;
 
-fn image(process: HANDLE) -> windows::core::Result<Vec<u16>> {
+pub fn image(process: HANDLE) -> windows::core::Result<Vec<u16>> {
     let mut buffer = vec![0; 32768];
     let mut len = buffer.len() as u32;
     unsafe {
@@ -40,7 +40,7 @@ fn image(process: HANDLE) -> windows::core::Result<Vec<u16>> {
     Ok(buffer)
 }
 
-fn verify(pipe: &impl AsRawHandle, server: bool) -> io::Result<()> {
+fn verify(pipe: &impl AsRawHandle, server: bool) -> io::Result<u32> {
     let handle = HANDLE(pipe.as_raw_handle());
     let mut pid = 0;
     unsafe {
@@ -60,7 +60,7 @@ fn verify(pipe: &impl AsRawHandle, server: bool) -> io::Result<()> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
-    Ok(())
+    Ok(pid)
 }
 
 pub fn listen() -> io::Result<NamedPipeServer> {
@@ -75,7 +75,7 @@ fn create(name: &str) -> io::Result<NamedPipeServer> {
         .create(name)
 }
 
-async fn accept(pipe: &NamedPipeServer) -> io::Result<()> {
+async fn accept(pipe: &NamedPipeServer) -> io::Result<u32> {
     pipe.connect().await?;
     verify(pipe, true)
 }
@@ -106,12 +106,16 @@ async fn read<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-pub async fn serve<F, Fut>(pipe: &mut NamedPipeServer, call: F) -> io::Result<()>
+pub async fn serve<F, Fut>(
+    pipe: &mut NamedPipeServer,
+    connected: impl FnOnce(u32),
+    call: F,
+) -> io::Result<()>
 where
     F: Fn(Call) -> Fut,
     Fut: std::future::Future<Output = Value>,
 {
-    accept(pipe).await?;
+    connected(accept(pipe).await?);
     loop {
         let request = read(pipe, MAX_CALL).await?;
         // This bridge is serial. Drop pending work on EOF or unexpected pipelining.
@@ -185,13 +189,17 @@ mod tests {
         let mut server = create(&name).unwrap();
         assert!(create(&name).is_err());
         let worker = tokio::spawn(async move {
-            serve(&mut server, |request| async move {
-                match request {
-                    Call::GetStatus {} => json!({"view":true}),
-                    Call::Screenshot {} => json!({"data":"a".repeat(512*1024)}),
-                    _ => panic!(),
-                }
-            })
+            serve(
+                &mut server,
+                |_| {},
+                |request| async move {
+                    match request {
+                        Call::GetStatus {} => json!({"view":true}),
+                        Call::Screenshot {} => json!({"data":"a".repeat(512*1024)}),
+                        _ => panic!(),
+                    }
+                },
+            )
             .await
         });
         timeout(Duration::from_secs(5), async {

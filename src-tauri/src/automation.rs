@@ -58,14 +58,19 @@ pub struct Permit {
 }
 
 impl Permit {
-    pub fn new(stream: u64, token: u64, control: bool) -> Self {
+    pub fn new(stream: u64, token: u64, control: bool, duration: Duration) -> Self {
         Self {
             stream,
             token,
             control,
-            until: Instant::now() + Duration::from_secs(600),
+            until: Instant::now() + duration,
             revoked: AtomicBool::new(false),
         }
+    }
+    pub fn remaining(&self) -> u64 {
+        self.until
+            .saturating_duration_since(Instant::now())
+            .as_secs()
     }
     pub fn valid(&self, stream: Option<u64>, token: u64) -> bool {
         stream == Some(self.stream)
@@ -383,7 +388,7 @@ mod tests {
 
     #[test]
     fn expired_permit_stops_existing_jobs() {
-        let mut permit = Permit::new(1, 2, true);
+        let mut permit = Permit::new(1, 2, true, Duration::from_secs(600));
         permit.until = Instant::now();
         assert!(!permit.valid(Some(1), 2));
     }

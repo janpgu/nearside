@@ -40,7 +40,7 @@ export function AgentSession({
   onError: (message: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [problem, setProblem] = useState("");
+
   const { id, code, access, frame } = agent;
   const shot = frame?.id;
   const width = frame?.width;
@@ -83,15 +83,15 @@ export function AgentSession({
   function stop() {
     void invoke("stop_agent").catch((error) => onError(String(error)));
   }
-  function approve(control: boolean) {
-    void invoke("approve_agent", { id, code, control }).catch((error) =>
-      setProblem(String(error)),
-    );
-  }
   if (access)
     return (
-      <button className="agent-stop" title="Stop MCP access" onClick={stop}>
-        <Square /> Stop MCP · {access === "view" ? "View" : "Control"}
+      <button
+        className="agent-stop"
+        title={`Stop MCP access · ${agent.remaining ?? 0}s remaining`}
+        onClick={stop}
+      >
+        <Square /> Stop MCP ·{" "}
+        {agent.activity ?? (access === "view" ? "View" : "Control")}
       </button>
     );
 
@@ -105,34 +105,7 @@ export function AgentSession({
           <Bot />
         </div>
         {code ? (
-          <>
-            <p>Only approve if your agent shows this same code.</p>
-            <strong className="agent-code">{code}</strong>
-            <p>
-              For 10 minutes, the agent can request screenshots even when
-              Nearside is in the background. Images may reach your AI provider.
-            </p>
-            <p>
-              Control lets the agent tap, swipe and type even while you use
-              other apps. Minimize Nearside to pause agent input. Press Esc in
-              Nearside to stop.
-            </p>
-            {problem && (
-              <p role="alert" className="error">
-                {problem}
-              </p>
-            )}
-            <button onClick={stop}>Cancel</button>
-            <button className="primary" onClick={() => approve(false)}>
-              Allow viewing only
-            </button>
-            <button disabled={!armed} onClick={() => approve(true)}>
-              Allow viewing and control
-            </button>
-            {!armed && (
-              <p>Enable phone control before starting MCP to allow input.</p>
-            )}
-          </>
+          <Approval key={id} agent={agent} armed={armed} stop={stop} />
         ) : (
           <>
             <p>
@@ -148,5 +121,106 @@ export function AgentSession({
         )}
       </div>
     </dialog>
+  );
+}
+
+const durations = [10, 30, 60, 120];
+const preference = "nearside.mcp.launcher";
+function preferredDuration(digest?: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(preference) ?? "null");
+    if (digest && saved?.digest === digest && durations.includes(saved.minutes))
+      return Number(saved.minutes);
+  } catch {
+    /* Preferences are optional. */
+  }
+  return null;
+}
+
+function Approval({
+  agent,
+  armed,
+  stop,
+}: {
+  agent: Access;
+  armed: boolean;
+  stop: () => void;
+}) {
+  const { launcher, id, code } = agent;
+  const [known] = useState(() => preferredDuration(launcher?.digest));
+  const [remember, setRemember] = useState(known !== null);
+  const [minutes, setMinutes] = useState(known ?? 10);
+  const [problem, setProblem] = useState("");
+  function approve(control: boolean) {
+    void invoke("approve_agent", { id, code, control, minutes })
+      .then(() => {
+        if (!launcher) return;
+        if (remember)
+          localStorage.setItem(
+            preference,
+            JSON.stringify({ digest: launcher.digest, minutes }),
+          );
+        else if (known) localStorage.removeItem(preference);
+      })
+      .catch((error) => setProblem(String(error)));
+  }
+  return (
+    <>
+      {launcher && (
+        <p>
+          Launcher · {launcher.name}
+          {known && " (remembered)"}
+        </p>
+      )}
+      <p>Only approve if your agent shows this same code.</p>
+      <strong className="agent-code">{code}</strong>
+      <p>
+        The agent can request screenshots even when Nearside is in the
+        background. Images may reach your AI provider.
+      </p>
+      <p>
+        Control lets the agent tap, swipe and type even while you use other
+        apps. Minimize Nearside to pause agent input. Press Esc in Nearside to
+        stop.
+      </p>
+      <label>
+        Session length{" "}
+        <select
+          value={minutes}
+          onChange={(e) => setMinutes(Number(e.target.value))}
+        >
+          {durations.map((n) => (
+            <option key={n} value={n}>
+              {n} minutes
+            </option>
+          ))}
+        </select>
+      </label>
+      {launcher && (
+        <label>
+          <input
+            type="checkbox"
+            checked={remember}
+            onChange={(e) => setRemember(e.target.checked)}
+          />{" "}
+          Remember this launcher’s duration on this PC. Always ask for access.
+        </label>
+      )}
+      {problem && (
+        <p role="alert" className="error">
+          {problem}
+        </p>
+      )}
+      <button onClick={stop}>Cancel</button>
+      <button className="primary" onClick={() => approve(false)}>
+        Allow viewing only
+      </button>
+      <button disabled={!armed} onClick={() => approve(true)}>
+        Allow viewing and control
+      </button>
+      {!armed && (
+        <p>Enable phone control before starting MCP to allow input.</p>
+      )}
+    </>
   );
 }
