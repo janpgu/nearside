@@ -66,6 +66,7 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 
 - **Duo inner display.** Precise sends position, press, drag and release through one absolute Bluetooth mouse report. The separate Zoom tap digitizer has no display selector. A [physical Duo report](https://github.com/RayrenSX/iPhoneMirror/issues/97#issuecomment-7066222567) describes selecting a touch surface through Apple's developer services. Nearside uses Bluetooth and requires no developer services.
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Try another sender or another Bluetooth subscriber, then repeat after **Forget control**. Each should require explicit approval. Confirm that disconnecting stops the receiver.
+- Scroll continuously and press **Esc**. Verify that input stops and stays off after switching windows. Enable control again and choose **Disconnect** during a scroll. Confirm UxPlay exits and the next connection starts normally.
 - Press **F11**, reveal both toolbars and drag the grip. Pin the mirror, switch apps and verify that typing and pointer entry pause. Press **Esc** with the picture focused and verify that pointer entry resets. Disconnect and check that the title bar returns and the window unpins.
 - Mute and restore mirror volume while another Windows app plays sound. Capture a PNG with **F8** and record a short rotation or fold. Play the WebM and check that it is silent, keeps the picture in proportion and excludes the desktop and toolbars.
 - Click **7**, **9** and **÷** in Calculator, then test Shift, arrows, space, Enter and Backspace in a blank note. On a Swiss German keyboard, check Y/Z, äöü, accented letters and AltGr symbols. Switch windows while holding AltGr, release it and check that typing resumes normally. Try a long press, a drag and scrolling in both directions. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
@@ -103,6 +104,18 @@ Use **Start UxPlay…** in an unbundled build and select `uxplay.exe`. This deve
 UxPlay manages its own pairing key and terminal output.
 
 </details>
+
+## Architecture
+
+| Responsibility | Owner |
+| --- | --- |
+| Connection and playback | [useConnection](src/useConnection.ts) follows the Rust session, owns the decoder and asks for one frame at a time. Disconnect closes the decoder after Rust accepts the request. |
+| Desktop input | [useMirrorInput](src/useMirrorInput.ts) handles focus, layout, physical keys, pointer events and scroll timing. [Controls](src/Controls.tsx) keeps unsaved settings local to the current connection. |
+| Consent and device state | The [Windows worker](src-tauri/src/controller.rs) owns the receiver, Bluetooth peripheral and active input session. It publishes the video handle and status together. [Approval](src-tauri/src/approval.rs) binds one AirPlay sender to one paired Bluetooth device. |
+| Input delivery | The [queue](src-tauri/src/inbox.rs) accepts Esc and Disconnect even when busy. [Focus checks](src-tauri/src/safety.rs) invalidate old gestures immediately. [Bluetooth](src-tauri/src/bluetooth.rs) checks the paired subscriber again before sending. Only releases can be retried. |
+| Capture | [Recording](src/recording.ts) encodes the mirror canvas. [Rust](src-tauri/src/capture.rs) chooses the destination and checks recording IDs before writing. |
+
+Keep blocking Windows operations outside the snapshot lock. A queued command has been accepted for processing. Read the next session status to confirm its effect. The worker serializes Bluetooth operations, so a slow driver can delay the final release or shutdown even after new input has been disabled.
 
 ## Development
 
