@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { area } from "./bridge";
+import { useConnection } from "./useConnection";
+import { useBorderlessControls } from "./useBorderlessControls";
+import { useMirrorInput } from "./useMirrorInput";
+import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import { EdgeControl } from "./EdgeControl";
+import { AudioControls } from "./AudioControls";
+import { RecordButton } from "./RecordButton";
+import { AgentButton, AgentSession } from "./Agent";
+import { screenshot } from "./capture";
+import { Controls } from "./Controls";
+import { Welcome } from "./Welcome";
+import logo from "../assets/icon.svg";
+import {
+  MirrorTools,
+  standardWindow,
+  setWindowMode,
+  type WindowMode,
+} from "./MirrorTools";
+import { MirrorSize } from "./MirrorSize";
+import "./style.css";
+
+export function App() {
+  const {
+    status,
+    settings,
+    canvas,
+    starting,
+    pending,
+    error,
+    setError,
+    dispatch,
+    connect,
+  } = useConnection();
+  const { stage, armed, paused, precise, bindings, send, input, focusMirror } =
+    useMirrorInput(status, settings, dispatch);
+  const help = useRef<HTMLDialogElement>(null);
+  const [notice, setNotice] = useState("");
+  const shooting = useRef(false);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const [mode, setMode] = useState(standardWindow);
+  const changing = useRef(false);
+  const live = status.bundled && status.attached && status.stream !== null;
+  const compact = live && mode.compact;
+  const agentBar = compact && !!status.agent?.access;
+  const edge = useBorderlessControls(compact, agentBar);
+  const simple = status.bundled && !status.attached;
+  const takeShot = useCallback(async () => {
+    if (shooting.current || !live || status.stream === null || !canvas.current)
+      return;
+    shooting.current = true;
+    try {
+      const { file, copied } = await screenshot(canvas.current, status.stream);
+      const saved = "Saved to Pictures → Nearside → " + file;
+      setNotice(
+        copied
+          ? `Copied to clipboard. ${saved}`
+          : `${saved}. Couldn’t copy to clipboard.`,
+      );
+    } catch (e) {
+      setNotice(String(e));
+    } finally {
+      shooting.current = false;
+    }
+  }, [live, status.stream, canvas]);
+  const changeMode = useCallback(
+    async (next: WindowMode) => {
+      if (!live || changing.current) return;
+      changing.current = true;
+      send({ type: "pause" });
+      try {
+        await setWindowMode(next);
+        setMode(next);
+        if (next.compact && !mode.compact)
+          stage.current?.focus({ preventScroll: true });
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        changing.current = false;
+      }
+    },
+    [live, send, setError, mode.compact, stage],
+  );
+  useEffect(() => {
+    if (!live && (mode.compact || mode.pinned)) {
+      changing.current = true;
+      void setWindowMode(standardWindow)
+        .then(() => setMode(standardWindow))
+        .catch((e) => setError(String(e)))
+        .finally(() => {
+          changing.current = false;
+        });
+    }
+  }, [live, mode, setError]);
+  useEffect(() => {
+    if (!live) return;
+    function toggle(e: globalThis.KeyboardEvent) {
+      if (
+        e.key === "F8" &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault();
+        if (!e.repeat && !document.querySelector("dialog[open]"))
+          void takeShot();
+        return;
+      }
+      if (e.key !== "F11") return;
+      e.preventDefault();
+      if (!e.repeat && !document.querySelector("dialog[open]"))
+        void changeMode({ ...mode, compact: !mode.compact });
+    }
+    window.addEventListener("keydown", toggle);
+    return () => window.removeEventListener("keydown", toggle);
+  }, [live, mode, changeMode, takeShot]);
+
+  function attach() {
+    send(
+      status.attached
+        ? { type: "detach" }
+        : { type: "attach", area: area(stage.current!) },
+    );
+  }
+  const problem = error || status.error || "";
+  const waiting = status.receiverPin !== null || status.stream !== null;
+  const stateLabel = paused
+    ? "Input paused"
+    : armed
+      ? "Input active"
+      : "Mirroring";
+  const feedback =
+    armed && !paused && status.sentMode === settings.mode
+      ? settings.mode === "touch"
+        ? "Touch sequence sent"
+        : "Pointer release sent"
+      : "";
+  return (
+    <main
+      className={
+        simple ? "simple" : compact ? "connected compact" : "connected"
+      }
+      data-reveal={edge}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <header>
+        {status.attached ? (
+          <>
+            {status.agent && (
+              <AgentSession
+                key={status.agent.id}
+                agent={status.agent}
+                canvas={canvas}
+                armed={armed}
+                revision={status.display?.revision}
+                onError={setError}
+              />
+            )}
+            {!status.agent?.access && (
+              <span
+                className={
+                  "badge" + (paused ? " paused" : armed ? " active" : "")
+                }
+                role="status"
+                title={
+                  paused ? "Click the mirror to resume" : feedback || stateLabel
+                }
+              >
+                <i />
+                {stateLabel}
+              </span>
+            )}
+            {status.display && status.monitor && status.stream !== null && (
+              <MirrorSize
+                key={status.display.key + status.monitor.id}
+                layout={
+                  agentBar ? "agent" : compact ? "borderless" : "standard"
+                }
+                stream={status.stream}
+                display={status.display}
+                monitor={status.monitor}
+                stage={stage}
+                pause={() => send({ type: "pause" })}
+                onError={setError}
+              />
+            )}
+            {live && status.stream !== null && (
+              <MirrorTools
+                mode={mode}
+                change={changeMode}
+                pause={() => send({ type: "pause" })}
+                restoreFocus={focusMirror}
+                onError={setError}
+              >
+                <AudioControls
+                  key={status.stream}
+                  stream={status.stream}
+                  send={send}
+                />
+                <div className="tool-group">
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.closest("dialog")?.close();
+                      void takeShot();
+                    }}
+                  >
+                    <Camera />
+                    Screenshot<kbd>F8</kbd>
+                  </button>
+                  <RecordButton
+                    key={status.stream}
+                    stream={status.stream}
+                    canvas={canvas}
+                    notify={setNotice}
+                  />
+                </div>
+                {!status.agent && (
+                  <div className="tool-group">
+                    <AgentButton stream={status.stream} onError={setError} />
+                  </div>
+                )}
+                {precise && status.token !== null && status.display && (
+                  <EdgeControl
+                    key={"edge-" + status.token}
+                    token={status.token}
+                    revision={status.display.revision}
+                    paused={paused}
+                    onError={setError}
+                  />
+                )}
+              </MirrorTools>
+            )}
+          </>
+        ) : (
+          <>
+            <img src={logo} width={26} height={26} alt="" />
+            <strong>Nearside</strong>
+            {status.bundled && !waiting && (
+              <button
+                className="icon end"
+                title="Connection help"
+                aria-label="Connection help"
+                onClick={() => help.current?.showModal()}
+              >
+                <CircleHelp />
+              </button>
+            )}
+          </>
+        )}
+        {status.bundled ? (
+          waiting && (
+            <button
+              className="disconnect icon"
+              aria-label={status.attached ? "Disconnect" : "Stop receiver"}
+              title={status.attached ? "Disconnect" : "Stop receiver"}
+              onClick={() => send({ type: "stopReceiver" })}
+            >
+              <Square />
+              <span>{status.attached ? "Disconnect" : "Stop receiver"}</span>
+            </button>
+          )
+        ) : (
+          <button className="end" disabled={armed} onClick={attach}>
+            {status.attached ? <Unlink /> : <Link2 />}
+            {status.attached ? "Detach" : "Attach UxPlay"}
+          </button>
+        )}
+      </header>
+      <div
+        className={"stage" + (armed && !paused ? " armed" : "")}
+        ref={stage}
+        role="application"
+        aria-label="iPhone mirror"
+        tabIndex={armed ? 0 : -1}
+        {...bindings}
+      >
+        {status.stream !== null && (
+          <canvas
+            hidden={!status.attached}
+            key={status.stream}
+            ref={canvas}
+            aria-label="Live iPhone display"
+          />
+        )}
+        {!status.attached && (
+          <Welcome
+            bundled={status.bundled}
+            pin={status.receiverPin}
+            remembered={status.remembered}
+            starting={starting || waiting}
+            problem={problem}
+            connect={connect}
+          />
+        )}
+      </div>
+      {!simple && (
+        <Controls
+          key={status.token}
+          status={status}
+          settings={settings}
+          pending={pending}
+          problem={problem}
+          paused={paused}
+          send={send}
+          input={input}
+          restoreFocus={focusMirror}
+        />
+      )}
+      {notice && !problem && (
+        <div role="status" className="notice capture-feedback">
+          {notice}
+        </div>
+      )}
+      {status.attached && problem && (
+        <div role="alert" className="notice">
+          {problem}
+        </div>
+      )}
+      {status.attached && feedback && (
+        <span className="sr-only">{feedback}</span>
+      )}
+      {simple && !waiting && (
+        <dialog ref={help} aria-label="Connection help">
+          <div className="help">
+            <div className="size-title">
+              <strong>Connection help</strong>
+              <button
+                className="icon"
+                aria-label="Close help"
+                onClick={() => help.current?.close()}
+              >
+                <X />
+              </button>
+            </div>
+            <h2>Mirror your screen</h2>
+            <p>
+              Connect both devices to the same trusted network. Ethernet works
+              too. Choose Connect iPhone, then open Control Center on your
+              iPhone and select Screen Mirroring → Nearside.
+            </p>
+            <h2>Use your mouse and keyboard</h2>
+            <p>
+              Keep Bluetooth on. On iPhone, enable Settings → Accessibility →
+              Touch → AssistiveTouch. Select Set up control after the picture
+              appears.
+            </p>
+            {status.remembered && (
+              <>
+                <h2>Approved phone</h2>
+                <p>
+                  Forget control to ask for permission next time. Bluetooth
+                  pairing stays in place.
+                </p>
+                <button
+                  className="quiet"
+                  onClick={() => {
+                    send({ type: "forget" });
+                    help.current?.close();
+                  }}
+                >
+                  Forget control
+                </button>
+              </>
+            )}
+          </div>
+        </dialog>
+      )}
+    </main>
+  );
+}

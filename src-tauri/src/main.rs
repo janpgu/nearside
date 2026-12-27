@@ -1,0 +1,272 @@
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
+
+#[cfg(windows)]
+mod agent;
+#[cfg(windows)]
+mod bluetooth;
+#[cfg(windows)]
+mod controller;
+#[cfg(windows)]
+mod pipe;
+#[cfg(windows)]
+mod receiver;
+#[cfg(windows)]
+mod recording;
+#[cfg(windows)]
+mod window_size;
+
+#[cfg(windows)]
+use controller::{Controller, Status};
+#[cfg(windows)]
+use nearside::control::Request;
+#[cfg(windows)]
+use tauri::{Manager, State, WebviewWindow, WindowEvent};
+
+#[cfg(windows)]
+#[tauri::command]
+fn status(controller: State<'_, Controller>) -> DesktopStatus {
+    DesktopStatus {
+        phone: controller.status(),
+        agent: controller.agent.status(),
+    }
+}
+
+#[cfg(windows)]
+#[derive(serde::Serialize)]
+struct DesktopStatus {
+    #[serde(flatten)]
+    phone: Status,
+    agent: Option<nearside::agent_session::Status>,
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn request(controller: State<'_, Controller>, request: Request) -> Result<(), String> {
+    controller.dispatch(request)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn size_window(
+    window: WebviewWindow,
+    controller: State<'_, Controller>,
+    stream: Option<u64>,
+    frame: Option<nearside::sizing::Frame>,
+    reset: bool,
+) -> Result<(), String> {
+    if !cfg!(feature = "bundled-receiver")
+        || frame.is_some_and(|f| !f.valid())
+        || frame.is_some() != stream.is_some()
+    {
+        return Err("Invalid mirror dimensions.".into());
+    }
+    if let Some(id) = stream
+        && controller.stream(id).is_none()
+    {
+        return Ok(());
+    }
+    let (send, mut recv) = tauri::async_runtime::channel(1);
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    window
+        .run_on_main_thread(move || {
+            let _ = send.try_send(window_size::update(
+                windows::Win32::Foundation::HWND(handle as *mut _),
+                frame,
+                reset,
+            ));
+        })
+        .map_err(|e| e.to_string())?;
+    recv.recv().await.ok_or("Window was closed.")?
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn launch(window: WebviewWindow, controller: State<'_, Controller>) -> Result<(), String> {
+    controller.revoke();
+    if cfg!(feature = "bundled-receiver") {
+        controller.dispatch(Request::StartReceiver)
+    } else {
+        receiver::launch_external(window.hwnd().map_err(|e| e.to_string())?)
+    }
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn frame(
+    stream: u64,
+    controller: State<'_, Controller>,
+) -> Result<tauri::ipc::Response, String> {
+    let Some(video) = controller.stream(stream) else {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    };
+    tauri::async_runtime::spawn_blocking(move || video.next_frame())
+        .await
+        .map_err(|_| "Video worker stopped.")?
+        .map(tauri::ipc::Response::new)
+        .map_err(|_| "Receiver video ended unexpectedly.".into())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn mirror_window(
+    window: WebviewWindow,
+    controller: State<'_, Controller>,
+    compact: bool,
+    pinned: bool,
+) -> Result<(), String> {
+    if (compact || pinned) && controller.live_stream().is_none() {
+        return Err("Connect your iPhone first.".into());
+    }
+    let decorated = window.is_decorated().map_err(|e| e.to_string())?;
+    if decorated == compact {
+        window
+            .set_decorations(!compact)
+            .map_err(|e| e.to_string())?;
+    }
+    if let Err(e) = window.set_always_on_top(pinned) {
+        if decorated == compact {
+            window
+                .set_decorations(decorated)
+                .map_err(|e| e.to_string())?;
+        }
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn drag_mirror(window: WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn screenshot(
+    app: tauri::AppHandle,
+    controller: State<'_, Controller>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, &'static str> {
+    let stream = request
+        .headers()
+        .get("x-nearside-stream")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or("Missing video source.")?;
+    if controller.live_stream() != Some(stream) {
+        return Err("The mirror disconnected.");
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Missing frame.");
+    };
+    let dir = app
+        .path()
+        .picture_dir()
+        .map_err(|_| "Cannot find Pictures.")?
+        .join("Nearside");
+    nearside::capture::screenshot(&dir, bytes)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn start_recording(
+    app: tauri::AppHandle,
+    controller: State<'_, Controller>,
+    recorder: State<'_, recording::Recordings>,
+    stop: tauri::ipc::Channel<()>,
+    stream: u64,
+) -> Result<String, &'static str> {
+    if controller.live_stream() != Some(stream) {
+        return Err("Connect a live mirror first.");
+    }
+    let dir = app
+        .path()
+        .video_dir()
+        .map_err(|_| "Cannot find Videos.")?
+        .join("Nearside");
+    recorder.begin(dir, stop)
+}
+
+#[cfg(all(
+    test,
+    windows,
+    feature = "custom-protocol",
+    feature = "bundled-receiver"
+))]
+mod windows_tests;
+
+#[cfg(windows)]
+fn desktop() -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default()
+        .setup(|app| {
+            let window = app
+                .get_webview_window("main")
+                .ok_or("Missing main window")?;
+            if cfg!(feature = "bundled-receiver") {
+                window_size::install(window.hwnd()?)?;
+            }
+            app.manage(recording::Recordings::default());
+            app.manage(Controller::start(window.hwnd()?));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let Some(controller) = window.try_state::<Controller>() {
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        controller.revoke();
+                        if recording::allow_close(&window.state::<recording::Recordings>(), window)
+                        {
+                            controller.shutdown();
+                        } else {
+                            api.prevent_close();
+                            let _ = controller.dispatch(Request::Disable);
+                        }
+                    }
+                    WindowEvent::Focused(false) => controller.blur(),
+                    WindowEvent::Resized(_) if cfg!(feature = "bundled-receiver") => {
+                        controller.pause()
+                    }
+                    WindowEvent::Resized(_) => controller.revoke(),
+                    _ => {}
+                }
+            }
+        })
+}
+
+#[cfg(windows)]
+fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        if pipe::stdio().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    desktop()
+        .invoke_handler(tauri::generate_handler![
+            status,
+            request,
+            launch,
+            frame,
+            size_window,
+            mirror_window,
+            drag_mirror,
+            screenshot,
+            agent::start_agent,
+            agent::approve_agent,
+            agent::stop_agent,
+            agent::agent_frame,
+            start_recording,
+            recording::recording_chunk,
+            recording::finish_recording
+        ])
+        .run(tauri::generate_context!())
+        .expect("Nearside could not start");
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("Nearside requires Windows 11 and WebView2.");
+}

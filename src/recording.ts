@@ -1,0 +1,156 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+// Keep the encoder size constant through changes in AirPlay resolution and
+// orientation. The canvas contains no desktop pixels or Nearside controls.
+export function fitFrame(
+  source: HTMLCanvasElement,
+  output: HTMLCanvasElement,
+  context: CanvasRenderingContext2D,
+) {
+  const scale = Math.min(
+    output.width / source.width,
+    output.height / source.height,
+  );
+  const w = source.width * scale,
+    h = source.height * scale;
+  context.fillStyle = "black";
+  context.fillRect(0, 0, output.width, output.height);
+  context.drawImage(
+    source,
+    (output.width - w) / 2,
+    (output.height - h) / 2,
+    w,
+    h,
+  );
+}
+
+export function record(
+  source: HTMLCanvasElement,
+  stream: number,
+  done: (message: string) => void,
+  saving?: () => void,
+) {
+  const target = document.createElement("canvas");
+  const context = target.getContext("2d", { alpha: false });
+  if (!context || !target.captureStream || typeof MediaRecorder === "undefined")
+    throw new Error("Recording requires a newer WebView2 runtime.");
+  const mimeType = ["video/webm;codecs=vp8", "video/webm"].find((type) =>
+    MediaRecorder.isTypeSupported(type),
+  );
+  if (!mimeType) throw new Error("This WebView2 runtime cannot encode WebM.");
+  target.width = source.width;
+  target.height = source.height;
+  const media = target.captureStream(30);
+  const draw = () => fitFrame(source, target, context);
+  let timer: number | undefined;
+  let recorder: MediaRecorder | undefined;
+  let stopped = false;
+  let released = false;
+  let failure = "";
+  let pending = 0;
+  let writes = Promise.resolve();
+  function release() {
+    if (released) return;
+    released = true;
+    window.clearInterval(timer);
+    media.getTracks().forEach((track) => track.stop());
+  }
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    saving?.();
+    if (recorder?.state === "recording") recorder.stop();
+    release();
+  }
+  async function start() {
+    let id: string;
+    try {
+      id = await invoke<string>("start_recording", {
+        stream,
+        stop: new Channel<void>(stop),
+      });
+    } catch (e) {
+      release();
+      done(String(e));
+      return;
+    }
+    async function finish() {
+      release();
+      try {
+        await writes;
+      } catch (e) {
+        failure = String(e);
+      }
+      try {
+        const file = await invoke<string | null>("finish_recording", {
+          id,
+          failed: Boolean(failure),
+        });
+        done(
+          failure ||
+            (file
+              ? "Saved to Videos → Nearside → " + file
+              : "Recording stopped before the first frame."),
+        );
+      } catch (e) {
+        done(String(e));
+      }
+    }
+    if (stopped) {
+      await finish();
+      return;
+    }
+    try {
+      recorder = new MediaRecorder(media, {
+        mimeType,
+        videoBitsPerSecond: 6_000_000,
+      });
+      recorder.ondataavailable = ({ data }) => {
+        if (!data.size || failure) return;
+        // Serialize writes and cap the queue if storage or IPC stalls.
+        if (pending + data.size > 16 * 1024 * 1024) {
+          failure = "Recording stopped. Storage could not keep up.";
+          stop();
+          return;
+        }
+        pending += data.size;
+        writes = writes
+          .then(async () => {
+            const bytes = await data.arrayBuffer();
+            await invoke("recording_chunk", bytes, {
+              headers: { "x-nearside-recording": id },
+            });
+          })
+          .finally(() => {
+            pending -= data.size;
+          });
+        void writes.catch((e) => {
+          failure = String(e);
+          stop();
+        });
+      };
+      recorder.onerror = () => {
+        failure = "Recording interrupted by the video encoder.";
+        stop();
+      };
+      recorder.onstop = () => void finish();
+      recorder.start(1000);
+      if (stopped) return;
+      draw();
+      timer = window.setInterval(() => {
+        try {
+          draw();
+        } catch {
+          failure = "Recording interrupted. Cannot draw the mirror.";
+          stop();
+        }
+      }, 1000 / 30);
+    } catch (e) {
+      failure = String(e);
+      if (recorder?.state === "recording") stop();
+      else await finish();
+    }
+  }
+  void start();
+  return stop;
+}

@@ -1,0 +1,1298 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { App } from "./App";
+import type { Status } from "./bridge";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+let root: Root;
+let status: Status;
+const calls = vi.mocked(invoke);
+const button = (text: string) =>
+  Array.from(document.querySelectorAll("button")).find((el) =>
+    el.textContent?.includes(text),
+  )!;
+function clickLabel(name: string) {
+  act(() =>
+    document
+      .querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+      .click(),
+  );
+}
+const stage = () =>
+  document.querySelector<HTMLElement>('[role="application"]')!;
+const render = async () =>
+  act(async () => {
+    root.render(<App />);
+  });
+const tick = async () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+function press(key: string, code: string, ctrlKey = false) {
+  stage().dispatchEvent(
+    new KeyboardEvent("keydown", { key, code, ctrlKey, bubbles: true }),
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+        this.dispatchEvent(new Event("close"));
+      },
+    },
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("devicePixelRatio", 1.5);
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.querySelector("#root")!);
+  status = {
+    bundled: false,
+    stream: null,
+    display: null,
+    monitor: null,
+    remembered: false,
+    activeSettings: null,
+    savedSettings: null,
+    receiverPin: null,
+    attached: false,
+    layoutPending: false,
+    bluetooth: false,
+    connection: "",
+    sentMode: null,
+    available: [false, false, false, false, false],
+    token: null,
+    ticket: 1,
+    error: null,
+  };
+  calls.mockImplementation(async (command) =>
+    command === "status" ? structuredClone(status) : undefined,
+  );
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it("requires a mirror and a matching report before offering control", async () => {
+  await render();
+  expect(button("Enable input").disabled).toBe(true);
+  status.attached = true;
+  status.bluetooth = true;
+  status.available[3] = true;
+  await tick();
+  expect(button("Enable input").disabled).toBe(true);
+  status.available[1] = true;
+  await tick();
+  expect(button("Enable input").disabled).toBe(false);
+  button("Enable input").click();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "enable",
+      ticket: 1,
+      settings: { ratio: "full", orientation: "portrait", mode: "touch" },
+    },
+  });
+});
+
+it("keeps local shortcuts local and stops on Esc", async () => {
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true, false];
+  await render();
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalledWith("request", expect.anything());
+  status.token = 3;
+  await tick();
+  expect(document.activeElement).toBe(stage());
+  press("c", "KeyC", true);
+  expect(calls).not.toHaveBeenCalledWith("request", expect.anything());
+  press("a", "KeyA");
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "input",
+      token: 3,
+      input: { type: "key", code: "KeyA", shift: false },
+    },
+  });
+  press("Escape", "Escape");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
+  status.token = null;
+  await tick();
+  calls.mockClear();
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  press("b", "KeyB");
+  expect(calls).not.toHaveBeenCalled();
+  expect(button("Enable input").getAttribute("aria-checked")).toBe("false");
+});
+
+it("keeps external input settings through Esc and resets them for a new attachment", async () => {
+  status.attached = status.bluetooth = true;
+  status.available = [true, true, true, true, false];
+  status.activeSettings = {
+    mode: "pointer",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  status.token = 4;
+  await render();
+  act(() => press("Escape", "Escape"));
+  status.token = status.activeSettings = null;
+  await tick();
+  clickLabel("Control settings");
+  const mode = () =>
+    document.querySelector<HTMLSelectElement>('[aria-label="Input mode"]')!
+      .value;
+  expect(mode()).toBe("pointer");
+  status.ticket++;
+  await tick();
+  expect(mode()).toBe("touch");
+});
+
+it("uses the current phone settings even if the attachment ticket hasn't changed", async () => {
+  status.attached = status.bundled = true;
+  await render();
+  clickLabel("Control settings");
+  const mode = () =>
+    document.querySelector<HTMLSelectElement>('[aria-label="Input mode"]')!
+      .value;
+  expect(mode()).toBe("precise");
+  status.savedSettings = {
+    mode: "touch",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  await tick();
+  expect(mode()).toBe("touch");
+  status.savedSettings = null;
+  await tick();
+  expect(mode()).toBe("precise");
+});
+
+it("keeps copy and paste on the focused phone and ignores transfer chords", async () => {
+  status.bundled = status.attached = status.bluetooth = true;
+  status.available[3] = true;
+  status.token = 8;
+  await render();
+  calls.mockClear();
+  for (const code of ["KeyC", "KeyV"]) {
+    stage().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        code,
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+    press(code.slice(-1).toLowerCase(), code, true);
+  }
+  expect(calls.mock.calls).toEqual(
+    [false, true].map((paste) => [
+      "request",
+      { request: { type: "input", token: 8, input: { type: "edit", paste } } },
+    ]),
+  );
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  press("v", "KeyV", true);
+  expect(calls).not.toHaveBeenCalled();
+});
+
+it("pauses on blur and sends the activating click before the next status poll", async () => {
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true, false];
+  status.token = 4;
+  await render();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "blur" },
+  });
+  expect(document.body.textContent).toContain("Input paused");
+  expect(button("Disable input").getAttribute("aria-checked")).toBe("true");
+  calls.mockClear();
+  press("a", "KeyA");
+  stage().dispatchEvent(new WheelEvent("wheel", { deltaY: 30, bubbles: true }));
+  expect(calls).not.toHaveBeenCalled();
+  stage().setPointerCapture = vi.fn();
+  const event = {
+    clientX: 40,
+    clientY: 120,
+    isPrimary: true,
+    button: 0,
+    bubbles: true,
+  };
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+    stage().dispatchEvent(new PointerEvent("pointerdown", event));
+    stage().dispatchEvent(new PointerEvent("pointerup", event));
+  });
+  expect(calls.mock.calls).toEqual([
+    [
+      "request",
+      {
+        request: {
+          type: "input",
+          token: 4,
+          input: { type: "down", point: { x: 60, y: 180 } },
+        },
+      },
+    ],
+    [
+      "request",
+      { request: { type: "input", token: 4, input: { type: "up" } } },
+    ],
+  ]);
+  expect(document.body.textContent).toContain("Input active");
+  press("b", "KeyB");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "input",
+      token: 4,
+      input: { type: "key", code: "KeyB", shift: false },
+    },
+  });
+});
+
+it("shows which input method the current display actually uses", async () => {
+  status.bundled = true;
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true, false];
+  status.token = 4;
+  status.activeSettings = {
+    ratio: "full",
+    orientation: "portrait",
+    mode: "touch",
+  };
+  await render();
+  expect(document.querySelector(".keys")?.textContent).toBe("Zoom tap");
+  status.activeSettings = {
+    ratio: "full",
+    orientation: "topRight",
+    mode: "pointer",
+  };
+  status.ticket++;
+  await tick();
+  expect(document.querySelector(".keys")?.textContent).toBe("Pointer");
+  expect(document.querySelector('[aria-label="Keyboard on"]')).toBeTruthy();
+});
+
+it("never restores a session lost while paused", async () => {
+  status.attached = true;
+  status.bluetooth = true;
+  status.token = 8;
+  await render();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  status.token = null;
+  status.bluetooth = false;
+  await tick();
+  calls.mockClear();
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalled();
+  expect(button("Enable input").disabled).toBe(true);
+});
+
+it("uses physical pixels for the DWM destination and click", async () => {
+  await render();
+  stage().getBoundingClientRect = () => new DOMRect(0, 58, 580, 600);
+  button("Attach UxPlay").click();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "attach", area: { x: 0, y: 87, width: 870, height: 900 } },
+  });
+  status.attached = true;
+  status.token = 7;
+  await tick();
+  stage().setPointerCapture = vi.fn();
+  stage().dispatchEvent(
+    new PointerEvent("pointerdown", {
+      clientX: 24,
+      clientY: 100,
+      isPrimary: true,
+      button: 0,
+      bubbles: true,
+    }),
+  );
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "input",
+      token: 7,
+      input: { type: "down", point: { x: 36, y: 150 } },
+    },
+  });
+});
+
+it("starts the packaged receiver without asking for an executable path", async () => {
+  status.bundled = true;
+  await render();
+  act(() => button("Connect iPhone").click());
+  expect(calls).toHaveBeenLastCalledWith("launch");
+  expect(document.body.textContent).not.toContain("Start UxPlay…");
+});
+
+it("keeps the receiver code across retries, hides it on attach and clears it on exit", async () => {
+  status.bundled = true;
+  status.receiverPin = "0042";
+  await render();
+  expect(stage().querySelector("output")?.textContent).toBe("0042");
+  expect(button("Connect iPhone")).toBeUndefined();
+  status.error = "Start Screen Mirroring first.";
+  await tick();
+  expect(stage().querySelector("output")?.textContent).toBe("0042");
+  status.attached = true;
+  await tick();
+  expect(document.body.textContent).not.toContain("0042");
+  status.attached = false;
+  await tick();
+  button("Stop receiver").click();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+  status.receiverPin = null;
+  status.error = "Receiver stopped. Start it again.";
+  await tick();
+  expect(button("Connect iPhone")).toBeDefined();
+  expect(document.body.textContent).not.toContain("0042");
+  expect(document.body.textContent).toContain(status.error);
+});
+
+it("offers one connection action and lets the user forget saved control", async () => {
+  status.bundled = true;
+  status.remembered = true;
+  await render();
+  expect(button("Attach UxPlay")).toBeUndefined();
+  expect(button("Start Bluetooth")).toBeUndefined();
+  expect(button("Enable input")).toBeUndefined();
+  clickLabel("Connection help");
+  expect(document.querySelector("dialog[open]")).toBeTruthy();
+  act(() => button("Forget control").click());
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "forget" },
+  });
+});
+
+it("shows the first decoded picture without attaching or sending input", async () => {
+  status.bundled = true;
+  status.stream = 11;
+  status.receiverPin = "1234";
+  status.bluetooth = true;
+  const drawImage = vi.fn();
+  const closeFrame = vi.fn();
+  const configure = vi.fn();
+  const closeDecoder = vi.fn();
+  let decodeFrame: (width: number, height: number) => void;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage,
+  } as unknown as CanvasRenderingContext2D);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  vi.stubGlobal(
+    "VideoDecoder",
+    class {
+      configure = configure;
+      close = closeDecoder;
+      decodeQueueSize = 0;
+      constructor(init: VideoDecoderInit) {
+        decodeFrame = (displayWidth, displayHeight) =>
+          init.output({
+            displayWidth,
+            displayHeight,
+            close: closeFrame,
+          } as unknown as VideoFrame);
+      }
+      decode() {
+        decodeFrame(1100, 1600);
+      }
+    },
+  );
+  const packet = new Uint8Array([
+    0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x65, 1,
+  ]).buffer;
+  let received = false;
+  let rejectRead: (error: Error) => void = () => {};
+  calls.mockImplementation(async (command) => {
+    if (command === "status") return structuredClone(status);
+    if (command === "frame") {
+      if (received)
+        return new Promise((_, reject) => {
+          rejectRead = reject;
+        });
+      received = true;
+      return packet;
+    }
+  });
+  await render();
+  expect(calls).toHaveBeenCalledWith("frame", { stream: 11 });
+  expect(configure).toHaveBeenCalledWith({
+    codec: "avc1.640028",
+    optimizeForLatency: true,
+  });
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect(stage().querySelector("canvas")?.hidden).toBe(true);
+  expect(closeFrame).toHaveBeenCalledOnce();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "picture",
+      inner: false,
+      stream: 11,
+      width: 1100,
+      height: 1600,
+    },
+  });
+  expect(button("Attach UxPlay")).toBeUndefined();
+  status.attached = true;
+  status.display = { width: 1100, height: 1600, key: "phone", revision: 12 };
+  status.receiverPin = null;
+  status.available = [true, true, true, true, true];
+  await tick();
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "input" }),
+  });
+  act(() => button("Set up control").click());
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    "AssistiveTouch",
+  );
+  expect(document.querySelector("select")).toBeNull();
+  act(() => button("Allow & remember").click());
+  const initial = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  } as const;
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "enable", ticket: status.ticket, settings: initial },
+  });
+  status.activeSettings = initial;
+  status.token = 9;
+  await tick();
+  expect(button("Allow & remember")).toBeUndefined();
+  expect(document.activeElement).toBe(stage());
+  const live = stage().querySelector("canvas");
+  expect(live?.hidden).toBe(false);
+  stage().getBoundingClientRect = () => new DOMRect(0, 58, 580, 600);
+  stage().parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 0, 580, 796);
+  decodeFrame!(1080, 760);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "picture",
+      stream: 11,
+      inner: true,
+      width: 1080,
+      height: 760,
+    },
+  });
+  status.layoutPending = true;
+  status.ticket = 13;
+  status.display = { width: 1080, height: 760, key: "phone", revision: 13 };
+  status.activeSettings = {
+    orientation: "topRight",
+    ratio: "full",
+    mode: "touch",
+  };
+  status.savedSettings = status.activeSettings;
+  calls.mockClear();
+  await tick();
+  expect(stage().querySelector("canvas")).toBe(live);
+  expect(stage().querySelector("output")).toBeNull();
+  expect(document.body.textContent).toContain("Input paused");
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "layout",
+      revision: 13,
+      area: { x: 0, y: 87, width: 870, height: 900 },
+      viewport: { x: 0, y: 0, width: 870, height: 1194 },
+    },
+  });
+  press("a", "KeyA");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "input" }),
+  });
+  stage().getBoundingClientRect = () => new DOMRect(0, 58, 500, 500);
+  stage().parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 0, 500, 696);
+  await tick();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: {
+      type: "layout",
+      revision: 13,
+      area: { x: 0, y: 87, width: 750, height: 750 },
+      viewport: { x: 0, y: 0, width: 750, height: 1044 },
+    },
+  });
+  status.layoutPending = false;
+  await tick();
+  expect(document.body.textContent).toContain("Input active");
+  expect(stage().querySelector("canvas")).toBe(live);
+  expect(closeDecoder).not.toHaveBeenCalled();
+  expect(button("Allow & remember")).toBeUndefined();
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+  press("r", "KeyR", true);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "reverse", ticket: 13 },
+  });
+  press("a", "KeyA");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: expect.objectContaining({ type: "input", token: 9, revision: 13 }),
+  });
+  status.sentMode = "touch";
+  await tick();
+  expect(document.body.textContent).toContain("Touch sequence sent");
+  press("Escape", "Escape");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
+  decodeFrame!(1100, 1600);
+  status.token = null;
+  status.activeSettings = null;
+  status.ticket = 14;
+  status.display = { width: 1100, height: 1600, key: "phone", revision: 14 };
+  status.savedSettings = {
+    orientation: "portrait",
+    ratio: "full",
+    mode: "touch",
+  };
+  await tick();
+  expect(button("Allow & remember")).toBeUndefined();
+  expect(button("Enable input").disabled).toBe(false);
+  clickLabel("Control settings");
+  expect(
+    document.querySelector<HTMLSelectElement>('[aria-label="Orientation"]')
+      ?.value,
+  ).toBe("portrait");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+  clickLabel("Close settings");
+  calls.mockRejectedValueOnce(new Error("Disconnect unavailable"));
+  await act(async () => button("Disconnect").click());
+  expect(closeDecoder).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Disconnect unavailable");
+  await act(async () => button("Disconnect").click());
+  expect(closeDecoder).toHaveBeenCalledOnce();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+  await act(async () => rejectRead(new Error("stopped")));
+  expect(document.body.textContent).not.toContain("interrupted");
+});
+
+it("stops a bundled session if video decoding is unavailable", async () => {
+  status.bundled = true;
+  status.receiverPin = "1234";
+  status.stream = 1;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  await render();
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+  expect(document.body.textContent).toContain("WebView2");
+  press("Escape", "Escape");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
+});
+
+it("coalesces resize events and measures the final bounds without restarting input", async () => {
+  status.bundled = true;
+  status.attached = true;
+  status.bluetooth = true;
+  status.available = [true, true, true, true, false];
+  await render();
+  calls.mockClear();
+  const el = stage();
+  for (const width of [650, 625, 501]) {
+    el.getBoundingClientRect = () => new DOMRect(0, 58, width, 600);
+    el.parentElement!.getBoundingClientRect = () =>
+      new DOMRect(0, 0, width, 796);
+    window.dispatchEvent(new Event("resize"));
+  }
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(80);
+  });
+  expect(calls.mock.calls).toEqual([
+    [
+      "request",
+      {
+        request: {
+          type: "layout",
+          area: { x: 0, y: 87, width: 752, height: 900 },
+          viewport: { x: 0, y: 0, width: 752, height: 1194 },
+        },
+      },
+    ],
+  ]);
+  expect(button("Pair iPhone")).toBeDefined();
+  expect(document.querySelector('[aria-checked="true"]')).toBeNull();
+  expect(button("Allow & remember").disabled).toBe(true);
+});
+
+it("requires the absolute mouse and aims in screen coordinates on a wide display", async () => {
+  status.bundled = status.bluetooth = status.attached = true;
+  status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
+  status.available = [true, true, true, true, false];
+  await render();
+  clickLabel("Control settings");
+  const mode = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Input mode"]',
+  )!;
+  expect(mode.value).toBe("precise");
+  expect(button("Allow & remember").disabled).toBe(true);
+  expect(document.body.textContent).toContain("Re-pair Bluetooth");
+  status.available = [false, false, false, false, true];
+  await tick();
+  const settings = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  } as const;
+  act(() => button("Allow & remember").click());
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "enable", ticket: 1, settings },
+  });
+  status.activeSettings = settings;
+  status.token = 4;
+  await tick();
+  expect(document.querySelector(".keys")?.textContent).toBe("Precise");
+  press("r", "KeyR", true);
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "reverse", ticket: 1 },
+  });
+
+  calls.mockClear();
+  function hover(x: number) {
+    stage().dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: x,
+        clientY: 10,
+        isPrimary: true,
+        bubbles: true,
+      }),
+    );
+  }
+  hover(20);
+  hover(22);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(35);
+  });
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "input",
+      token: 4,
+      revision: 8,
+      input: { type: "move", point: { x: 33, y: 15 } },
+    },
+  });
+  hover(23);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(35);
+  });
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "blur" },
+  });
+});
+
+it.each(["precise", "pointer"] as const)(
+  "shows a sent release only for the active %s mode",
+  async (mode) => {
+    status.bundled = status.bluetooth = status.attached = true;
+    status.available = [true, true, true, true, true];
+    status.token = 4;
+    status.activeSettings = { mode, orientation: "portrait", ratio: "full" };
+    status.sentMode = "touch";
+    await render();
+    expect(document.body.textContent).not.toContain("Touch sequence sent");
+    expect(document.body.textContent).not.toContain("Pointer release sent");
+    status.sentMode = mode;
+    await tick();
+    expect(document.body.textContent).toContain("Pointer release sent");
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(document.body.textContent).not.toContain("Pointer release sent");
+  },
+);
+
+it("sends a precise wheel turn at the scaled cursor position only while active", async () => {
+  status.bundled = status.bluetooth = status.attached = true;
+  status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
+  status.available = [false, false, false, false, true];
+  status.activeSettings = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  };
+  status.token = 4;
+  await render();
+  calls.mockClear();
+  const wheel = (options: WheelEventInit = {}) =>
+    stage().dispatchEvent(
+      new WheelEvent("wheel", {
+        bubbles: true,
+        clientX: 20,
+        clientY: 40,
+        deltaY: 100,
+        ...options,
+      }),
+    );
+  wheel({ ctrlKey: true });
+  wheel({ buttons: 1 });
+  wheel({ deltaX: 90, deltaY: 0 });
+  expect(calls).not.toHaveBeenCalled();
+  wheel();
+  expect(calls).toHaveBeenCalledExactlyOnceWith("request", {
+    request: {
+      type: "input",
+      revision: 8,
+      token: 4,
+      input: { type: "wheel", point: { x: 30, y: 60 }, down: true },
+    },
+  });
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  await tick();
+  calls.mockClear();
+  wheel({ deltaY: -100 });
+  expect(calls).not.toHaveBeenCalled();
+});
+
+it.each(["blur", "Escape", "leave", "resize", "click"])(
+  "cancels a queued Precise scroll on %s",
+  async (action) => {
+    status.bundled = status.bluetooth = status.attached = true;
+    status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
+    status.available = [false, false, false, false, true];
+    status.activeSettings = {
+      mode: "precise",
+      orientation: "portrait",
+      ratio: "full",
+    };
+    status.token = 4;
+    await render();
+    calls.mockClear();
+    stage().dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, deltaY: 400 }),
+    );
+    expect(calls).toHaveBeenCalledTimes(1);
+    act(() => {
+      if (action === "Escape") press("Escape", "Escape");
+      else if (action === "leave")
+        stage().dispatchEvent(
+          new PointerEvent("pointerout", { bubbles: true }),
+        );
+      else if (action === "click") {
+        stage().setPointerCapture = vi.fn();
+        stage().dispatchEvent(
+          new PointerEvent("pointerdown", {
+            button: 0,
+            isPrimary: true,
+            bubbles: true,
+          }),
+        );
+      } else window.dispatchEvent(new Event(action));
+    });
+    calls.mockClear();
+    await tick();
+    expect(calls).not.toHaveBeenCalledWith("request", {
+      request: expect.objectContaining({
+        input: expect.objectContaining({ type: "wheel" }),
+      }),
+    });
+  },
+);
+
+it("pauses gestures while editing and applies settings to the active session only", async () => {
+  status.bundled = status.bluetooth = status.attached = true;
+  status.available = [true, true, true, true, true];
+  status.token = 9;
+  status.activeSettings = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  };
+  await render();
+  calls.mockClear();
+  clickLabel("Control settings");
+  press("a", "KeyA");
+  press("r", "KeyR", true);
+  expect(calls.mock.calls).toEqual([
+    ["request", { request: { type: "pause" } }],
+  ]);
+  const mode = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Input mode"]',
+  )!;
+  act(() => {
+    mode.value = "pointer";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  act(() => button("Apply changes").click());
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: {
+      type: "configure",
+      ticket: 1,
+      token: 9,
+      settings: { mode: "pointer", orientation: "portrait", ratio: "full" },
+    },
+  });
+  expect(document.activeElement).toBe(stage());
+  clickLabel("Control settings");
+  press("Escape", "Escape");
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "disable" },
+  });
+  clickLabel("Control settings");
+  status.token = null;
+  status.activeSettings = null;
+  status.ticket++;
+  await tick();
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+});
+
+async function liveMirror() {
+  status.bundled = status.attached = true;
+  status.stream = 12;
+  status.token = 8;
+  status.available = [true, true, true, true, true];
+  vi.stubGlobal(
+    "VideoDecoder",
+    class {
+      close() {}
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    {} as CanvasRenderingContext2D,
+  );
+  await render();
+  calls.mockClear();
+}
+
+it("toggles borderless independently of pinning and restores the normal window on disconnect", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  await act(async () => button("Always on top").click());
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: false,
+    pinned: true,
+  });
+  await act(async () => button("Borderless").click());
+  expect(document.querySelector("main.compact")).toBeTruthy();
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: true,
+    pinned: true,
+  });
+  await act(async () => press("F11", "F11"));
+  expect(document.querySelector("main.compact")).toBeNull();
+  status.stream = status.token = null;
+  status.attached = false;
+  await tick();
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: false,
+    pinned: false,
+  });
+});
+
+it("reveals one borderless toolbar after a hover and cancels on press or blur", async () => {
+  await liveMirror();
+  await act(async () => press("F11", "F11"));
+  const revealed = () => document.querySelector("main")!.dataset.reveal;
+  const move = (clientY: number, buttons = 0) =>
+    act(() => {
+      stage().dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientY,
+          buttons,
+          pointerType: "mouse",
+        }),
+      );
+    });
+  move(8);
+  expect(revealed()).toBeUndefined();
+  move(70);
+  await tick();
+  expect(revealed()).toBeUndefined();
+  move(8);
+  await tick();
+  expect(revealed()).toBe("top");
+  move(32);
+  expect(revealed()).toBe("top");
+  move(window.innerHeight - 4);
+  await tick();
+  expect(revealed()).toBe("bottom");
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(revealed()).toBeUndefined();
+  move(5);
+  act(() => {
+    stage().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  });
+  move(5, 1);
+  await tick();
+  expect(revealed()).toBeUndefined();
+});
+
+it("keeps Stop MCP and the drag grip available in borderless mode", async () => {
+  await liveMirror();
+  status.agent = { id: 9, code: null, access: "control", frame: null };
+  await tick();
+  await act(async () => press("F11", "F11"));
+  const grip = document.querySelector('[aria-label="Drag mirror"]')!;
+  act(() => {
+    grip.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+  });
+  expect(calls).toHaveBeenCalledWith("drag_mirror");
+  await act(async () => button("Stop MCP · Control").click());
+  expect(calls).toHaveBeenCalledWith("stop_agent");
+});
+
+function mockScreenshot() {
+  const data = new ArrayBuffer(16);
+  const blob = { arrayBuffer: async () => data } as Blob;
+  const encode = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementation((callback) => callback(blob));
+  const write = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  vi.stubGlobal(
+    "ClipboardItem",
+    class {
+      constructor(readonly items: Record<string, Blob>) {}
+    },
+  );
+  calls.mockClear();
+  calls.mockResolvedValue("shot.png");
+  return { data, blob, encode, write };
+}
+
+it("saves and copies the same PNG with F8 without requiring Bluetooth control", async () => {
+  await liveMirror();
+  status.token = null;
+  await tick();
+  const { data, blob, encode, write } = mockScreenshot();
+  await act(async () => press("F8", "F8"));
+  expect(encode).toHaveBeenCalledTimes(1);
+  expect(encode).toHaveBeenCalledWith(expect.any(Function), "image/png");
+  expect(calls.mock.calls).toEqual([
+    ["screenshot", data, { headers: { "x-nearside-stream": "12" } }],
+  ]);
+  expect(write).toHaveBeenCalledExactlyOnceWith([
+    { items: { "image/png": blob } },
+  ]);
+  expect(document.body.textContent).toContain(
+    "Copied to clipboard. Saved to Pictures → Nearside → shot.png",
+  );
+});
+
+it("reports the saved screenshot when clipboard access fails in Mirror tools", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  const { write } = mockScreenshot();
+  write.mockRejectedValue(
+    new DOMException("Clipboard busy", "NotAllowedError"),
+  );
+  await act(async () => button("Screenshot").click());
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toContain(
+    "Saved to Pictures → Nearside → shot.png. Couldn’t copy to clipboard.",
+  );
+});
+
+it("leaves the clipboard untouched when the mirror rejects a stale screenshot", async () => {
+  await liveMirror();
+  const { write } = mockScreenshot();
+  calls.mockRejectedValueOnce("The mirror disconnected.");
+  await act(async () => press("F8", "F8"));
+  expect(write).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("The mirror disconnected.");
+});
+
+it("mutes just the current stream and restores the last slider level", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  const slider = document.querySelector<HTMLInputElement>(
+    '[aria-label="Mirror volume"]',
+  )!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(slider, "37");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  calls.mockClear();
+  clickLabel("Mute mirror");
+  clickLabel("Unmute mirror");
+  await act(async () => vi.advanceTimersByTimeAsync(80));
+  expect(calls.mock.calls).toEqual(
+    [0, 37].map((percent) => [
+      "request",
+      { request: { type: "volume", stream: 12, percent } },
+    ]),
+  );
+});
+
+function keyboardInputs() {
+  return calls.mock.calls.map(
+    ([, args]) => (args as { request: { input: unknown } }).request.input,
+  );
+}
+
+function chord(key: string, code: string, modifiers: KeyboardEventInit) {
+  stage().dispatchEvent(
+    new KeyboardEvent("keydown", { key, code, bubbles: true, ...modifiers }),
+  );
+}
+
+it("sends physical positions even after upgrading with translation enabled", async () => {
+  localStorage.setItem("keyboard", "qwertz");
+  try {
+    await liveMirror();
+    expect(button("Swiss German")).toBeUndefined();
+    press("z", "KeyY");
+    press("ü", "BracketLeft");
+    press("Dead", "Equal");
+    chord(">", "IntlBackslash", { shiftKey: true });
+    press("k", "KeyK", true);
+    press("ArrowUp", "ArrowUp");
+    expect(keyboardInputs()).toEqual([
+      { type: "key", code: "KeyY", shift: false },
+      { type: "key", code: "BracketLeft", shift: false },
+      { type: "key", code: "Equal", shift: false },
+      { type: "key", code: "IntlBackslash", shift: true },
+      { type: "key", code: "ArrowUp", shift: false },
+    ]);
+  } finally {
+    localStorage.removeItem("keyboard");
+  }
+});
+
+it("keeps Shift and the Alt side without treating AltGraph as a Ctrl shortcut", async () => {
+  await liveMirror();
+  chord("a", "KeyA", { altKey: true });
+  chord("@", "Digit2", { modifierAltGraph: true });
+  chord("€", "KeyE", { modifierAltGraph: true, altKey: true, ctrlKey: true });
+  chord("Dead", "KeyV", { modifierAltGraph: true, ctrlKey: true });
+  chord("|", "IntlBackslash", { modifierAltGraph: true, shiftKey: true });
+  expect(keyboardInputs()).toEqual([
+    { type: "key", code: "KeyA", shift: false, alt: "left" },
+    { type: "key", code: "Digit2", shift: false, alt: "right" },
+    { type: "key", code: "KeyE", shift: false, alt: "right" },
+    { type: "key", code: "KeyV", shift: false, alt: "right" },
+    { type: "key", code: "IntlBackslash", shift: true, alt: "right" },
+  ]);
+});
+
+it("recognizes Ctrl+Alt as AltGr only while right Alt is held in the mirror", async () => {
+  await liveMirror();
+  const ctrlAlt = { ctrlKey: true, altKey: true };
+  chord("r", "KeyR", ctrlAlt);
+  chord("Alt", "AltRight", ctrlAlt);
+  chord("@", "Digit2", ctrlAlt);
+  stage().dispatchEvent(
+    new KeyboardEvent("keyup", { code: "AltRight", bubbles: true }),
+  );
+  chord("r", "KeyR", ctrlAlt);
+  chord("Alt", "AltRight", ctrlAlt);
+  expect(keyboardInputs()).toEqual([
+    { type: "key", code: "Digit2", shift: false, alt: "right" },
+  ]);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  chord("@", "Digit2", { modifierAltGraph: true });
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  chord("v", "KeyV", ctrlAlt);
+  chord("ArrowLeft", "ArrowLeft", { altKey: true });
+  chord("a", "KeyA", { metaKey: true });
+  chord("a", "KeyA", { isComposing: true });
+  expect(calls).not.toHaveBeenCalled();
+});
+
+it("samples the chosen edge only with focused Precise control outside dialogs", async () => {
+  status.display = { key: "phone", revision: 4, width: 600, height: 900 };
+  status.activeSettings = {
+    mode: "precise",
+    ratio: "full",
+    orientation: "portrait",
+  };
+  await liveMirror();
+  const samples = () =>
+    calls.mock.calls.filter(
+      ([name, args]) =>
+        name === "request" &&
+        (args as { request: { type: string } }).request.type === "edge",
+    );
+  await tick();
+  expect(samples()).toHaveLength(0);
+  clickLabel("Mirror tools");
+  act(() =>
+    document
+      .querySelectorAll<HTMLButtonElement>(".edge-control button")[2]
+      .click(),
+  );
+  await tick();
+  expect(samples()).toHaveLength(0);
+  clickLabel("Close mirror tools");
+  await tick();
+  expect(samples()[0]).toEqual([
+    "request",
+    { request: { type: "edge", token: 8, revision: 4, side: "right" } },
+  ]);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  await tick();
+  expect(samples()).toHaveLength(0);
+  status.token = null;
+  await tick();
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  status.token = 10;
+  await tick();
+  await tick();
+  expect(samples()).toHaveLength(0);
+});
+
+it("starts MCP only on request and asks before allowing control", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  await act(async () => button("Start MCP").click());
+  expect(calls).toHaveBeenCalledWith("start_agent", { stream: 12 });
+  status.agent = { id: 5, code: null, access: null, frame: null };
+  await tick();
+  expect(
+    document.querySelector('dialog[aria-label="MCP access"][open]'),
+  ).toBeTruthy();
+  expect(button("Allow viewing only")).toBeUndefined();
+  status.agent.code = "012345";
+  status.token = null;
+  await tick();
+  expect(button("Allow viewing and control").disabled).toBe(true);
+  expect(document.body.textContent).toContain("012345");
+  await act(async () => button("Allow viewing only").click());
+  expect(calls).toHaveBeenCalledWith("approve_agent", {
+    id: 5,
+    code: "012345",
+    control: false,
+  });
+  status.agent.access = "view";
+  status.agent.code = null;
+  await tick();
+  await act(async () => button("Stop MCP").click());
+  expect(calls).toHaveBeenCalledWith("stop_agent");
+});
+
+it("keeps approved MCP control on blur while ignoring manual keystrokes", async () => {
+  await liveMirror();
+  status.agent = { id: 5, code: null, access: "control", frame: null };
+  await tick();
+  calls.mockClear();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  press("a", "KeyA");
+  expect(calls.mock.calls).toEqual([
+    ["request", { request: { type: "blur" } }],
+  ]);
+  await act(async () => button("Stop MCP · Control").click());
+  expect(calls).toHaveBeenLastCalledWith("stop_agent");
+});
+
+it("returns one in-memory image per MCP request and rejects stale dimensions", async () => {
+  await liveMirror();
+  const data = new ArrayBuffer(16);
+  const encode = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementation((cb) =>
+      cb({ arrayBuffer: async () => data, size: data.byteLength } as Blob),
+    );
+  const canvas = document.querySelector("canvas")!;
+  status.display = {
+    key: "test",
+    width: canvas.width,
+    height: canvas.height,
+    revision: 7,
+  };
+  status.agent = { id: 5, code: null, access: "control", frame: null };
+  await tick();
+  expect(encode).not.toHaveBeenCalled();
+  status.agent.frame = {
+    id: 19,
+    width: canvas.width,
+    height: canvas.height,
+    revision: 7,
+  };
+  await tick();
+  await tick();
+  expect(encode).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Function),
+    "image/jpeg",
+    0.93,
+  );
+  expect(calls).toHaveBeenCalledWith("agent_frame", data, {
+    headers: { "x-nearside-frame": "19" },
+  });
+  status.agent.frame.id = 20;
+  status.agent.frame.width++;
+  await tick();
+  expect(encode).toHaveBeenCalledTimes(1);
+  expect(calls).toHaveBeenCalledWith("agent_frame", new ArrayBuffer(0), {
+    headers: { "x-nearside-frame": "20" },
+  });
+  expect(calls.mock.calls.some(([cmd]) => cmd === "screenshot")).toBe(false);
+});

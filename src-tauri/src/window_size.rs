@@ -1,0 +1,357 @@
+use nearside::{
+    geometry::Rect,
+    sizing::{Frame, Placement, Sizing},
+};
+use std::{cell::Cell, fs, mem::size_of, path::PathBuf};
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromRect,
+        MonitorFromWindow,
+    },
+    UI::{
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_RAW_DPI},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
+};
+
+#[derive(Clone, serde::Serialize)]
+pub struct Monitor {
+    id: String,
+    ppi: Option<u32>,
+}
+
+pub fn monitor(hwnd: HWND) -> Option<Monitor> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let handle = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    unsafe {
+        GetMonitorInfoW(handle, std::ptr::from_mut(&mut info).cast())
+            .ok()
+            .ok()?;
+    }
+    let name = String::from_utf16_lossy(&info.szDevice);
+    let bounds = rect(info.monitorInfo.rcMonitor);
+    let id = format!(
+        "{}-{}x{}",
+        name.trim_end_matches('\0'),
+        bounds.width,
+        bounds.height
+    );
+    // Raw density is an estimate from the monitor. Windows UI scale is
+    // unrelated to physical size, so allow a user-calibrated value per display.
+    let (mut x, mut y) = (0, 0);
+    let ppi = unsafe { GetDpiForMonitor(handle, MDT_RAW_DPI, &mut x, &mut y) }
+        .ok()
+        .filter(|_| (30..=600).contains(&x))
+        .map(|_| x);
+    Some(Monitor { id, ppi })
+}
+
+#[derive(Clone, Copy)]
+struct Live {
+    frame: Frame,
+    previous_size: (i32, i32),
+}
+
+// Nearside has one top-level window. The subclass and all size changes run
+// on its owning thread, with no locks held across synchronous window messages.
+thread_local! {
+    static LIVE: Cell<Option<Live>> = const { Cell::new(None) };
+    static PLACEMENT: Cell<Placement> = Cell::new(Placement::default());
+    static DRAG_RESIZE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn rect(r: RECT) -> Rect {
+    Rect {
+        x: r.left,
+        y: r.top,
+        width: r.right - r.left,
+        height: r.bottom - r.top,
+    }
+}
+
+fn bounds(hwnd: HWND, frame: Frame) -> Option<(Rect, Sizing)> {
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetWindowRect(hwnd, &mut outer).ok()?;
+        GetClientRect(hwnd, &mut client).ok()?;
+        let handle = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(handle, &mut monitor).ok().ok()?;
+    }
+    let outer = rect(outer);
+    let work = rect(monitor.rcWork);
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as i32;
+    if dpi == 0 || work.width <= 0 || work.height <= 0 {
+        return None;
+    }
+    let px = |logical: i32| (logical * dpi + 48) / 96;
+    Some((
+        outer,
+        Sizing {
+            frame,
+            borders: (outer.width - client.right, outer.height - client.bottom),
+            minimum_client: (px(220), px(320)),
+            work,
+        },
+    ))
+}
+
+fn preferences_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nearside/window.json"))
+}
+
+fn save(placement: Placement) {
+    PLACEMENT.set(placement);
+    let Some(path) = preferences_path() else {
+        return;
+    };
+    let result = fs::create_dir_all(path.parent().unwrap())
+        .and_then(|_| fs::write(path, serde_json::to_vec(&placement)?));
+    if result.is_err() {
+        eprintln!("Could not save window preferences.");
+    }
+}
+
+fn remember(hwnd: HWND) {
+    if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
+        return;
+    }
+    let mut saved = PLACEMENT.get();
+    if let Some(live) = LIVE.get() {
+        let Some((current, sizing)) = bounds(hwnd, live.frame) else {
+            return;
+        };
+        saved.mirror = Some(current);
+        if DRAG_RESIZE.get() {
+            saved.zoom = Some(sizing.zoom(current));
+        }
+    } else {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+            return;
+        }
+        saved.home = Some(rect(r));
+        saved.mirror = None;
+    }
+    save(saved);
+}
+
+fn restore_home(hwnd: HWND, saved: Placement) -> windows::core::Result<()> {
+    let Some(anchor) = saved.mirror.or(saved.home) else {
+        return Ok(());
+    };
+    let region = RECT {
+        left: anchor.x,
+        top: anchor.y,
+        right: anchor.x + anchor.width,
+        bottom: anchor.y + anchor.height,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut current = RECT::default();
+    unsafe {
+        let monitor = MonitorFromRect(&region, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok()?;
+        GetWindowRect(hwnd, &mut current)?;
+    }
+    let home = saved.home.unwrap_or(rect(current));
+    let target = rect(info.rcWork).centered(anchor, (home.width, home.height));
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            target.x,
+            target.y,
+            target.width,
+            target.height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    }
+}
+
+unsafe extern "system" fn sizing_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    match msg {
+        WM_ENTERSIZEMOVE => DRAG_RESIZE.set(false),
+        WM_EXITSIZEMOVE => remember(hwnd),
+        WM_SIZING if l.0 != 0 => {
+            DRAG_RESIZE.set(true);
+            if let Some(live) = LIVE.get()
+                && let Some((current, sizing)) = bounds(hwnd, live.frame)
+            {
+                // WM_SIZING supplies a writable screen-space RECT for this call.
+                let proposal = unsafe { &mut *(l.0 as *mut RECT) };
+                let next = sizing.drag(current, rect(*proposal), w.0 as u32);
+                *proposal = RECT {
+                    left: next.x,
+                    top: next.y,
+                    right: next.x + next.width,
+                    bottom: next.y + next.height,
+                };
+                return LRESULT(1);
+            }
+        }
+        WM_NCDESTROY => {
+            LIVE.set(None);
+            let _ = unsafe { RemoveWindowSubclass(hwnd, Some(sizing_proc), id) };
+        }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, w, l) }
+}
+
+pub fn install(hwnd: HWND) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    // Ask Windows to retain rounded corners even without the title bar.
+    // The compositor can decline this hint, e.g. on a remote desktop.
+    let corners = DWMWCP_ROUND;
+    if unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            std::ptr::from_ref(&corners).cast(),
+            size_of_val(&corners) as u32,
+        )
+    }
+    .is_err()
+    {
+        eprintln!("Windows could not apply the mirror corner preference.");
+    }
+    if let Some(data) = preferences_path().and_then(|p| fs::read(p).ok()) {
+        let saved = Placement::decode(&data);
+        PLACEMENT.set(saved);
+        if restore_home(hwnd, saved).is_err() {
+            eprintln!("Could not restore the last window position.");
+        }
+    }
+    unsafe { SetWindowSubclass(hwnd, Some(sizing_proc), 1, 0).ok() }
+}
+
+pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), String> {
+    let previous = LIVE.get();
+    let Some(source) = frame.or_else(|| previous.map(|s| s.frame)) else {
+        return Ok(());
+    };
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        if frame.is_none() {
+            LIVE.set(None);
+        }
+        return Ok(());
+    }
+    if reset && unsafe { IsZoomed(hwnd) }.as_bool() {
+        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+    }
+    let (current, sizing) = bounds(hwnd, source).ok_or("Cannot measure the Nearside window.")?;
+    let previous_size = previous.map_or((current.width, current.height), |s| s.previous_size);
+    LIVE.set(frame.map(|frame| Live {
+        frame,
+        previous_size,
+    }));
+    if unsafe { IsZoomed(hwnd) }.as_bool() {
+        return Ok(());
+    }
+    let mut saved = PLACEMENT.get();
+    if reset {
+        saved.zoom = None;
+        save(saved);
+    }
+    let target = if frame.is_some() {
+        let anchor = if previous.is_none() {
+            saved.mirror.unwrap_or(current)
+        } else {
+            current
+        };
+        sizing.scaled(anchor, saved.zoom.unwrap_or(1.0))
+    } else {
+        sizing.work.centered(current, previous_size)
+    };
+    if target != current {
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                target.x,
+                target.y,
+                target.width,
+                target.height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        }
+        .map_err(|e| format!("Cannot size the mirror: {e}"))?;
+    }
+    Ok(())
+}
+
+pub fn cross_edge(
+    hwnd: HWND,
+    tracker: &mut nearside::edge::Crossing,
+    side: nearside::edge::Edge,
+    mut picture: Rect,
+    still_active: impl FnOnce() -> bool,
+) -> windows::core::Result<()> {
+    use windows::Win32::{Foundation::POINT, Graphics::Gdi::ClientToScreen};
+    let mut origin = POINT::default();
+    let mut cursor = POINT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetGUIThreadInfo(0, &mut gui)?;
+        if gui.hwndActive != hwnd
+            || !gui.hwndCapture.is_invalid()
+            || !gui.hwndMenuOwner.is_invalid()
+            || !gui.hwndMoveSize.is_invalid()
+        {
+            *tracker = Default::default();
+            return Ok(());
+        }
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).ok()?;
+        ClientToScreen(hwnd, &mut origin).ok()?;
+        picture.x += origin.x;
+        picture.y += origin.y;
+        GetCursorPos(&mut cursor)?;
+        let Some(target) = tracker.sample(
+            side,
+            rect(info.rcMonitor),
+            picture,
+            nearside::geometry::Point {
+                x: cursor.x,
+                y: cursor.y,
+            },
+            std::time::Instant::now(),
+        ) else {
+            return Ok(());
+        };
+        // Never warp into a different window, even if it covers our client area.
+        let hit = WindowFromPoint(POINT {
+            x: target.x,
+            y: target.y,
+        });
+        if GetAncestor(hit, GA_ROOT) == hwnd && still_active() {
+            SetCursorPos(target.x, target.y)?;
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,116 @@
+import {
+  Airplay,
+  ArrowRight,
+  Bluetooth,
+  Copy,
+  LoaderCircle,
+  LockKeyhole,
+  Wifi,
+} from "lucide-react";
+import devices from "../assets/devices.svg";
+
+interface Props {
+  bundled: boolean;
+  pin: string | null;
+  remembered: boolean;
+  starting: boolean;
+  problem: string;
+  connect: () => void;
+}
+
+export function Welcome({
+  bundled,
+  pin,
+  remembered,
+  starting,
+  problem,
+  connect,
+}: Props) {
+  return (
+    <section className="setup">
+      <div className="intro">
+        {pin ? (
+          <>
+            <div className="signal">
+              <Copy aria-hidden="true" />
+            </div>
+            <h1>On your iPhone</h1>
+            <ol className="steps">
+              <li>
+                Open <b>Control Center</b>.
+              </li>
+              <li>
+                Tap <b>Screen Mirroring</b> <Copy aria-hidden="true" /> and
+                choose <b>Nearside</b>.
+              </li>
+            </ol>
+            <div className="code-card">
+              <span>AirPlay code</span>
+              <output aria-label="AirPlay code">
+                {Array.from(pin, (digit, i) => (
+                  <span key={i}>{digit}</span>
+                ))}
+              </output>
+              <p>Enter this code if your iPhone asks.</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <img className="devices" alt="" src={devices} />
+            <h1>Mirror your iPhone</h1>
+            <p>
+              {bundled
+                ? "See your screen here and use your mouse and keyboard to control it."
+                : "Start UxPlay, then attach the video window."}
+            </p>
+            <button
+              className="primary connect"
+              disabled={starting}
+              onClick={connect}
+            >
+              {starting ? (
+                <>
+                  <LoaderCircle className="spin" />
+                  Connecting…
+                </>
+              ) : (
+                <>
+                  <Airplay />
+                  {bundled ? "Connect iPhone" : "Start UxPlay…"}
+                  <ArrowRight />
+                </>
+              )}
+            </button>
+            {bundled && (
+              <div className="requirements">
+                <span>
+                  <Wifi />
+                  Same network
+                </span>
+                <span>
+                  <Bluetooth />
+                  Bluetooth on
+                </span>
+              </div>
+            )}
+          </>
+        )}
+        {problem && (
+          <p role="alert" className="error">
+            {problem}
+          </p>
+        )}
+      </div>
+      {bundled && (
+        <div className="privacy">
+          <LockKeyhole />
+          {pin
+            ? "Waiting for your iPhone"
+            : remembered
+              ? "Control resumes for your approved phone."
+              : "You choose whether to allow control."}
+        </div>
+      )}
+    </section>
+  );
+}
