@@ -57,9 +57,34 @@ impl Recovery {
     }
 }
 
+// An extra adapter (e.g. a VPN) need not interrupt a live stream.
+#[derive(Default)]
+pub struct Addresses(Vec<std::net::Ipv4Addr>);
+impl Addresses {
+    pub fn replaced(&mut self, next: Vec<std::net::Ipv4Addr>) -> bool {
+        let changed = !self.0.is_empty() && !self.0.iter().any(|ip| next.contains(ip));
+        self.0 = next;
+        changed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_between_networks_invalidates_bindings_once() {
+        let mut a = Addresses::default();
+        let wired = [192, 168, 0, 1].into();
+        let vpn = [10, 0, 0, 1].into();
+        assert!(!a.replaced(vec![wired]));
+        assert!(!a.replaced(vec![wired, vpn]));
+        assert!(!a.replaced(vec![wired]));
+        assert!(a.replaced(vec![vpn]));
+        assert!(!a.replaced(vec![vpn]));
+        assert!(a.replaced(vec![]));
+        assert!(!a.replaced(vec![]));
+    }
+
     #[test]
     fn standby_waits_without_bluetooth_and_backs_off_until_cancelled() {
         let start = Instant::now();

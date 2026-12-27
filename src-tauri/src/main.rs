@@ -268,12 +268,15 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
             let window = app
                 .get_webview_window("main")
                 .ok_or("Missing main window")?;
+            app.manage(Controller::start(window.hwnd()?));
             if cfg!(feature = "bundled-receiver") {
-                window_size::install(window.hwnd()?)?;
+                let handle = app.handle().clone();
+                window_size::install(window.hwnd()?, move |resumed| {
+                    handle.state::<Controller>().power_changed(resumed)
+                })?;
             }
             app.manage(recording::Recordings::default());
             app.manage(loopback::Audio::default());
-            app.manage(Controller::start(window.hwnd()?));
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
             if tray_ready && preferences::standby_enabled() {
                 app.state::<Controller>().dispatch(Request::Standby(true))?;

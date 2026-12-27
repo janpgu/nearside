@@ -58,7 +58,9 @@ struct Live {
 
 // Nearside has one top-level window. The subclass and all size changes run
 // on its owning thread, with no locks held across synchronous window messages.
+type PowerHandler = Box<dyn Fn(bool)>;
 thread_local! {
+    static POWER: std::cell::RefCell<Option<PowerHandler>> = const { std::cell::RefCell::new(None) };
     static LIVE: Cell<Option<Live>> = const { Cell::new(None) };
     static PLACEMENT: Cell<Placement> = Cell::new(Placement::default());
     static DRAG_RESIZE: Cell<bool> = const { Cell::new(false) };
@@ -210,7 +212,15 @@ unsafe extern "system" fn sizing_proc(
                 return LRESULT(1);
             }
         }
+        WM_POWERBROADCAST if matches!(w.0 as u32, PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC) => {
+            POWER.with_borrow(|callback| {
+                if let Some(callback) = callback {
+                    callback(w.0 as u32 == PBT_APMRESUMEAUTOMATIC);
+                }
+            });
+        }
         WM_NCDESTROY => {
+            POWER.take();
             LIVE.set(None);
             let _ = unsafe { RemoveWindowSubclass(hwnd, Some(sizing_proc), id) };
         }
@@ -219,7 +229,8 @@ unsafe extern "system" fn sizing_proc(
     unsafe { DefSubclassProc(hwnd, msg, w, l) }
 }
 
-pub fn install(hwnd: HWND) -> windows::core::Result<()> {
+pub fn install(hwnd: HWND, power: impl Fn(bool) + 'static) -> windows::core::Result<()> {
+    POWER.set(Some(Box::new(power)));
     use windows::Win32::Graphics::Dwm::{
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
     };
