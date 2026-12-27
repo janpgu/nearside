@@ -201,6 +201,7 @@ export function App() {
               <MirrorSize
                 key={status.display.key + status.monitor.id}
                 floating={mode.floating}
+                fullscreen={mode.fullscreen}
                 layout={
                   agentBar ? "agent" : compact ? "borderless" : "standard"
                 }
