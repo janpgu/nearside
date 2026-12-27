@@ -7,7 +7,10 @@ export function useUpdates(enabled: boolean) {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const started = useRef(false);
+  const busy = useRef(false);
   const check = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
     setChecking(true);
     setMessage("");
     try {
@@ -17,23 +20,30 @@ export function useUpdates(enabled: boolean) {
     } catch (error) {
       setMessage(String(error));
     } finally {
+      busy.current = false;
       setChecking(false);
     }
   }, []);
   useEffect(() => {
-    if (enabled && !started.current) {
+    if (!enabled) return;
+    if (!started.current) {
       started.current = true;
       void check();
     }
+    const timer = window.setInterval(() => void check(), 6 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
   }, [enabled, check]);
   async function install() {
     setMessage("");
+    if (busy.current || !version) return;
+    busy.current = true;
     setInstalling(true);
     try {
       await invoke("install_update", { version });
     } catch (error) {
       setMessage(String(error));
     } finally {
+      busy.current = false;
       setInstalling(false);
     }
   }

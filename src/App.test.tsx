@@ -1351,7 +1351,7 @@ it("selects an audio endpoint for the next connection without restarting", async
   expect(details.textContent).toContain("next connection");
 });
 
-it("checks configured builds once and waits for consent before installing", async () => {
+it("checks configured builds at launch and periodically but waits for install consent", async () => {
   status.bundled = true;
   status.updates = true;
   calls.mockImplementation(async (command) =>
@@ -1369,6 +1369,10 @@ it("checks configured builds once and waits for consent before installing", asyn
   expect(calls.mock.calls.some(([name]) => name === "install_update")).toBe(
     false,
   );
+  await act(async () => vi.advanceTimersByTime(6 * 60 * 60 * 1000));
+  expect(
+    calls.mock.calls.filter(([name]) => name === "check_update"),
+  ).toHaveLength(2);
   await act(async () => button("Install 1.0.0 and restart").click());
   expect(calls).toHaveBeenCalledWith("install_update", { version: "1.0.0" });
 });
