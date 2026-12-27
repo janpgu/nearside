@@ -99,8 +99,21 @@ impl Settings {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SideAction {
+    Home,
+    Switcher,
+    Back,
+    Forward,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Input {
+    Side {
+        point: Point,
+        action: SideAction,
+    },
     Down {
         point: Point,
     },
@@ -330,6 +343,26 @@ impl Session {
             Input::Edit { paste: true } if self.held.is_none() => paste(out)?,
             Input::Edit { paste: false } if self.held.is_none() => {
                 pulse(out, Report::Keyboard, &[8, 0, 6, 0, 0, 0, 0, 0])?;
+            }
+            Input::Side { point, action } if self.held.is_none() && map(point).is_some() => {
+                let command = match action {
+                    SideAction::Home | SideAction::Switcher => Input::Home {
+                        twice: matches!(action, SideAction::Switcher),
+                    },
+                    SideAction::Back | SideAction::Forward => {
+                        let right = matches!(action, SideAction::Back);
+                        // Swipe clamps the midpoint so the first press lands at the edge.
+                        let x = self.picture.x + if right { 0 } else { self.picture.width - 1 };
+                        Input::Swipe {
+                            point: Point {
+                                x,
+                                y: self.picture.y + self.picture.height / 2,
+                            },
+                            right,
+                        }
+                    }
+                };
+                self.handle(command, out)?;
             }
             Input::Home { twice } if self.held.is_none() => {
                 pulse(out, Report::Consumer, &[0x40, 0])?;
@@ -920,6 +953,39 @@ mod tests {
                 [0; 13],
             ]
         );
+    }
+
+    #[test]
+    fn side_buttons_respect_margins_and_begin_from_opposite_edges() {
+        for (action, start) in [(SideAction::Back, 0), (SideAction::Forward, 32767)] {
+            let out = PointerLog::default();
+            let mut s = session();
+            s.settings.mode = Mode::Precise;
+            s.handle(
+                Input::Side {
+                    point: Point { x: -1, y: 100 },
+                    action: SideAction::Home,
+                },
+                &out,
+            )
+            .unwrap();
+            assert!(out.0.borrow().is_empty());
+            s.handle(
+                Input::Side {
+                    point: Point { x: 20, y: 90 },
+                    action,
+                },
+                &out,
+            )
+            .unwrap();
+            assert!(s.held.is_none());
+            let frames = out.0.borrow();
+            let first = frames.iter().find_map(|e| match e {
+                Event::Frame(Report::Absolute, b, _) => Some(u16::from_le_bytes([b[1], b[2]])),
+                _ => None,
+            });
+            assert_eq!(first, Some(start));
+        }
     }
 
     #[test]
