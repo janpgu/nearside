@@ -86,6 +86,9 @@ async fn size_window(
     {
         return Err("Invalid mirror dimensions.".into());
     }
+    if frame.is_none() && window.is_fullscreen().map_err(|e| e.to_string())? {
+        window.set_fullscreen(false).map_err(|e| e.to_string())?;
+    }
     if let Some(id) = stream
         && controller.stream(id).is_none()
     {
@@ -163,18 +166,33 @@ async fn mirror_window(
     controller: State<'_, Controller>,
     compact: bool,
     pinned: bool,
+    fullscreen: Option<bool>,
 ) -> Result<(), String> {
+    let full = fullscreen.unwrap_or(false);
+    if full && (!compact || pinned) {
+        return Err("Invalid full screen configuration.".into());
+    }
     if (compact || pinned) && controller.live_stream().is_none() {
         return Err("Connect your iPhone first.".into());
     }
     tray::restore_mouse(&window).map_err(|e| e.to_string())?;
+    let was_full = window.is_fullscreen().map_err(|e| e.to_string())?;
+    if was_full && !full {
+        window.set_fullscreen(false).map_err(|e| e.to_string())?;
+    }
     let decorated = window.is_decorated().map_err(|e| e.to_string())?;
     if decorated == compact {
         window
             .set_decorations(!compact)
             .map_err(|e| e.to_string())?;
     }
-    if let Err(e) = window.set_always_on_top(pinned) {
+    if let Err(e) = window.set_always_on_top(pinned).and_then(|_| {
+        if full && !was_full {
+            window.set_fullscreen(true)
+        } else {
+            Ok(())
+        }
+    }) {
         if decorated == compact {
             window
                 .set_decorations(decorated)

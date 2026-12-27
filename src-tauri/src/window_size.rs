@@ -63,6 +63,8 @@ thread_local! {
     static POWER: std::cell::RefCell<Option<PowerHandler>> = const { std::cell::RefCell::new(None) };
     static LIVE: Cell<Option<Live>> = const { Cell::new(None) };
     static PLACEMENT: Cell<Placement> = Cell::new(Placement::default());
+    static MOVING: Cell<bool> = const { Cell::new(false) };
+    static PENDING_FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
     static DRAG_RESIZE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -193,8 +195,19 @@ unsafe extern "system" fn sizing_proc(
     _: usize,
 ) -> LRESULT {
     match msg {
-        WM_ENTERSIZEMOVE => DRAG_RESIZE.set(false),
-        WM_EXITSIZEMOVE => remember(hwnd),
+        WM_ENTERSIZEMOVE => {
+            MOVING.set(true);
+            DRAG_RESIZE.set(false);
+        }
+        WM_EXITSIZEMOVE => {
+            MOVING.set(false);
+            remember(hwnd);
+            if let Some(frame) = PENDING_FRAME.take()
+                && update(hwnd, Some(frame), false).is_err()
+            {
+                eprintln!("Could not refit the mirror after moving.");
+            }
+        }
         WM_SIZING if l.0 != 0 => {
             DRAG_RESIZE.set(true);
             if let Some(live) = LIVE.get()
@@ -260,6 +273,12 @@ pub fn install(hwnd: HWND, power: impl Fn(bool) + 'static) -> windows::core::Res
 }
 
 pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), String> {
+    // Don't fight Windows' interactive move loop as the DPI or phone view changes.
+    if MOVING.get() && frame.is_some() && !reset {
+        PENDING_FRAME.set(frame);
+        return Ok(());
+    }
+    PENDING_FRAME.set(None);
     let previous = LIVE.get();
     let Some(source) = frame.or_else(|| previous.map(|s| s.frame)) else {
         return Ok(());
@@ -290,7 +309,7 @@ pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), Strin
         save(saved);
     }
     let target = if frame.is_some() && source.floating {
-        sizing.floating()
+        sizing.floating(previous.filter(|p| p.frame.floating).map(|_| current))
     } else if frame.is_some() {
         let anchor = if previous.is_none() {
             saved.mirror.unwrap_or(current)

@@ -5,13 +5,29 @@ import type { RecordingOptions } from "./recordOptions";
 import { ShortcutSettings, type useShortcuts } from "./Shortcuts";
 import { OutputPicker } from "./AudioControls";
 
+import { sideActions, type SideAction } from "./bridge";
+
+function sideAction(value: unknown): SideAction {
+  return typeof value === "string" && Object.hasOwn(sideActions, value)
+    ? (value as SideAction)
+    : "off";
+}
+
 const key = "nearside.gestures";
 export interface Gestures {
   speed: number;
   reverse: boolean;
   swipe: boolean;
+  back: SideAction;
+  forward: SideAction;
 }
-const defaults: Gestures = { speed: 1, reverse: false, swipe: true };
+const defaults: Gestures = {
+  speed: 1,
+  reverse: false,
+  swipe: true,
+  back: "off",
+  forward: "off",
+};
 
 function load(): Gestures {
   try {
@@ -22,7 +38,13 @@ function load(): Gestures {
       typeof saved.reverse === "boolean" &&
       typeof saved.swipe === "boolean"
     )
-      return { speed: saved.speed, reverse: saved.reverse, swipe: saved.swipe };
+      return {
+        speed: saved.speed,
+        reverse: saved.reverse,
+        swipe: saved.swipe,
+        back: sideAction(saved.back),
+        forward: sideAction(saved.forward),
+      };
   } catch {
     // The WebView can deny local storage.
   }
@@ -129,6 +151,23 @@ export function Preferences({
           />
           Two-finger horizontal swipes
         </label>
+        {(["back", "forward"] as const).map((button) => (
+          <label key={button}>
+            {button === "back" ? "Mouse back" : "Mouse forward"}
+            <select
+              value={values[button]}
+              onChange={(event) =>
+                change({ [button]: sideAction(event.target.value) })
+              }
+            >
+              {Object.entries(sideActions).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
       </section>
       <p>Speed applies to Precise and Pointer. Swipe in Precise or Zoom tap.</p>
       {problem && <p role="alert">{problem}</p>}

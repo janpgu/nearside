@@ -41,3 +41,10 @@ if ($summary.Count -ne 3 -or $memory.Median -ne 6 -or $memory.P95 -ne 9 -or
     $gpu.Samples -ne 0 -or $null -ne $gpu.Peak) {
     throw 'Unexpected percentiles or missing GPU counters'
 }
+
+$frames = @(1..19) + 60
+$latency = & "$PSScriptRoot/measure.ps1" -CameraFps 240 -ClickFrames $frames
+if ($latency.Metric -ne 'ClickToVisibleMs' -or $latency.Samples -ne 20 -or
+    $latency.Median -ne 41.67 -or $latency.P95 -ne 79.17 -or $latency.Peak -ne 250) {
+    throw 'Unexpected camera-based latency summary'
+}
