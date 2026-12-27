@@ -31,6 +31,7 @@ const presets = [
 ];
 
 interface Props {
+  floating?: boolean;
   layout: "standard" | "borderless" | "agent";
   stream: number;
   display: Display;
@@ -50,6 +51,7 @@ function readPreference(key: string) {
 }
 
 export function MirrorSize({
+  floating,
   layout,
   stream,
   display,
@@ -79,14 +81,19 @@ export function MirrorSize({
 
   function apply(reset: boolean, size = pixels) {
     if (!stage.current) return;
-    void sizeWindow(stream, display, stage.current, size, reset).catch(
-      (e: unknown) => onError(String(e)),
-    );
+    void sizeWindow(
+      stream,
+      display,
+      stage.current,
+      size,
+      reset,
+      floating,
+    ).catch((e: unknown) => onError(String(e)));
   }
   const autoSize = useEffectEvent(() => apply(false));
   useEffect(() => {
     autoSize();
-  }, [stream, width, height, dpr, layout]);
+  }, [stream, width, height, dpr, layout, floating]);
 
   useEffect(() => {
     const el = stage.current;
@@ -127,6 +134,7 @@ export function MirrorSize({
     dialog.current?.close();
   }
   const mm = ppi / dpr > 400 ? 6 : ppi / dpr > 200 ? 10 : 20;
+  if (floating) return null;
   const side = duoScreen(display);
   const label = profile === "duo" && side ? "Duo · " + side : "Mirror";
   return (

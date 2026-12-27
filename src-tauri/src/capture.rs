@@ -76,11 +76,19 @@ impl Recorder {
             return Err("Invalid recording chunk.");
         }
         if run.output.is_none() {
-            if !data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-                return Err("Expected WebM video.");
-            }
-            run.output =
-                Some(create(&run.dir, "webm").map_err(|_| "Cannot create recording in Videos.")?);
+            let extension = if data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+                "webm"
+            } else if data.len() >= 16
+                && &data[4..8] == b"ftyp"
+                && u32::from_be_bytes(data[..4].try_into().unwrap()) >= 16
+            {
+                "mp4"
+            } else {
+                return Err("Expected WebM or MP4 video.");
+            };
+            run.output = Some(
+                create(&run.dir, extension).map_err(|_| "Cannot create recording in Videos.")?,
+            );
         }
         let (file, _) = run.output.as_mut().ok_or("No video file.")?;
         file.write_all(data)
@@ -271,6 +279,19 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn mp4_uses_a_native_file_extension_only_for_a_movie_header() {
+        let dir = std::env::temp_dir().join(format!("nearside-mp4-{}", getrandom::u64().unwrap()));
+        let mut recorder = Recorder::default();
+        let id = recorder.begin(dir.clone()).unwrap();
+        assert!(recorder.append(&id, b"\0\0\0\x10ftyp").is_err());
+        let header = b"\0\0\0\x10ftypisom\0\0\0\0";
+        recorder.append(&id, header).unwrap();
+        let name = recorder.finish(&id).unwrap().unwrap();
+        assert!(name.ends_with(".mp4"));
+        assert_eq!(fs::read(dir.join(name)).unwrap(), header);
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn recorder_keeps_one_stream_and_ignores_stale_writes() {
         let dir =

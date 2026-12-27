@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { defaults, encoding } from "./recordOptions";
+import { FrameStats } from "./video";
 import { fitFrame, record } from "./recording";
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -76,6 +78,32 @@ function setup(firstChunk = 1) {
   vi.stubGlobal("MediaRecorder", Recorder);
   return { track, canvas, context };
 }
+it("skips duplicate draws but refreshes a still recording and captures new frames immediately", async () => {
+  const { canvas, context } = setup();
+  const stats = new FrameStats();
+  vi.mocked(invoke).mockResolvedValue("id");
+  const stop = record(
+    canvas,
+    4,
+    vi.fn(),
+    undefined,
+    undefined,
+    defaults,
+    stats,
+  );
+  await vi.advanceTimersByTimeAsync(200);
+  expect(context.drawImage).toHaveBeenCalledTimes(1);
+  stats.record(201, 200000, 0);
+  await vi.advanceTimersByTimeAsync(35);
+  expect(context.drawImage).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(context.drawImage).toHaveBeenCalledTimes(3);
+  expect(context.fillRect).not.toHaveBeenCalled();
+  stop();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(context.drawImage).toHaveBeenCalledTimes(3);
+});
+
 it.each([true, false])(
   "drains the last chunk in order and cleans up on write failure (%s)",
   async (fail) => {
@@ -232,6 +260,37 @@ it("waits for encoder startup even when the writer takes over 600 ms", async () 
   open();
   await vi.advanceTimersByTimeAsync(1);
   expect(ready).toHaveBeenCalledOnce();
+  stop();
+  await vi.advanceTimersByTimeAsync(1);
+});
+
+it("checks requested codecs and never silently substitutes WebM for MP4", () => {
+  setup();
+  expect(
+    encoding({ ...defaults, format: "mp4", quality: "high", audio: true }),
+  ).toMatchObject({
+    mimeType: expect.stringContaining("mp4a"),
+    videoBitsPerSecond: 12000000,
+  });
+  vi.spyOn(MediaRecorder, "isTypeSupported").mockImplementation((type) =>
+    type.startsWith("video/webm"),
+  );
+  expect(() => encoding({ ...defaults, format: "mp4" })).toThrow(
+    "MP4 unavailable",
+  );
+  expect(encoding(defaults).videoBitsPerSecond).toBe(6000000);
+});
+it("defaults to video only with no loopback requests", async () => {
+  const { canvas } = setup();
+  const stop = record(canvas, 4, vi.fn());
+  await vi.advanceTimersByTimeAsync(1);
+  expect(invoke).toHaveBeenCalledWith(
+    "start_recording",
+    expect.objectContaining({ audio: false }),
+  );
+  expect(
+    vi.mocked(invoke).mock.calls.some(([call]) => call === "audio_chunk"),
+  ).toBe(false);
   stop();
   await vi.advanceTimersByTimeAsync(1);
 });

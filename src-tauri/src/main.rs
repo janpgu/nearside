@@ -16,6 +16,8 @@ mod diagnostics;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
+mod loopback;
+#[cfg(windows)]
 mod notifications;
 #[cfg(windows)]
 mod pipe;
@@ -46,6 +48,9 @@ fn status(controller: State<'_, Controller>) -> DesktopStatus {
         updates: updates::configured(),
         phone: controller.status(),
         agent: controller.agent.status(),
+        click_through: controller
+            .click_through
+            .load(std::sync::atomic::Ordering::Acquire),
     }
 }
 
@@ -53,6 +58,8 @@ fn status(controller: State<'_, Controller>) -> DesktopStatus {
 #[derive(serde::Serialize)]
 struct DesktopStatus {
     updates: bool,
+    #[serde(rename = "clickThrough")]
+    click_through: bool,
     #[serde(flatten)]
     phone: Status,
     agent: Option<nearside::agent_session::Status>,
@@ -132,6 +139,25 @@ async fn frame(
 
 #[cfg(windows)]
 #[tauri::command]
+fn click_through(window: WebviewWindow, controller: State<'_, Controller>) -> Result<(), String> {
+    if controller.live_stream().is_none()
+        || window.app_handle().tray_by_id("nearside").is_none()
+        || controller.agent.status().is_some()
+    {
+        return Err("Click-through needs the tray icon, a live mirror and no MCP session.".into());
+    }
+    controller.dispatch(Request::Disable)?;
+    window
+        .set_ignore_cursor_events(true)
+        .map_err(|e| e.to_string())?;
+    controller
+        .click_through
+        .store(true, std::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tauri::command]
 async fn mirror_window(
     window: WebviewWindow,
     controller: State<'_, Controller>,
@@ -141,6 +167,7 @@ async fn mirror_window(
     if (compact || pinned) && controller.live_stream().is_none() {
         return Err("Connect your iPhone first.".into());
     }
+    tray::restore_mouse(&window).map_err(|e| e.to_string())?;
     let decorated = window.is_decorated().map_err(|e| e.to_string())?;
     if decorated == compact {
         window
@@ -198,6 +225,8 @@ fn start_recording(
     controller: State<'_, Controller>,
     recorder: State<'_, recording::Recordings>,
     stop: tauri::ipc::Channel<()>,
+    audio: Option<bool>,
+    sound: State<'_, loopback::Audio>,
     stream: u64,
 ) -> Result<String, &'static str> {
     if controller.live_stream() != Some(stream) {
@@ -208,7 +237,20 @@ fn start_recording(
         .video_dir()
         .map_err(|_| "Cannot find Videos.")?
         .join("Nearside");
-    recorder.begin(dir, stop)
+    let pid = if audio.unwrap_or(false) {
+        Some(
+            controller
+                .audio_source(stream)
+                .ok_or("Mirror audio unavailable.")?,
+        )
+    } else {
+        None
+    };
+    let id = recorder.begin(dir, stop)?;
+    if let Some(pid) = pid {
+        sound.start(id.clone(), stream, pid);
+    }
+    Ok(id)
 }
 
 #[cfg(all(
@@ -230,6 +272,7 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                 window_size::install(window.hwnd()?)?;
             }
             app.manage(recording::Recordings::default());
+            app.manage(loopback::Audio::default());
             app.manage(Controller::start(window.hwnd()?));
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
             if !tray_ready
@@ -300,6 +343,7 @@ fn main() {
             frame,
             size_window,
             mirror_window,
+            click_through,
             drag_mirror,
             screenshot,
             audio::audio_outputs,
@@ -309,6 +353,7 @@ fn main() {
             agent::stop_agent,
             agent::agent_frame,
             start_recording,
+            loopback::audio_chunk,
             recording::recording_chunk,
             recording::finish_recording
         ])

@@ -65,6 +65,10 @@ impl ReceiverProcess {
         Ok(process)
     }
 
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn volume(&mut self, percent: u8) -> Result<(), String> {
         if percent > 100 {
             return Err("Invalid playback volume.".into());

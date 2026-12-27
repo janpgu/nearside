@@ -53,6 +53,7 @@ pub fn monitor(hwnd: HWND) -> Option<Monitor> {
 struct Live {
     frame: Frame,
     previous_size: (i32, i32),
+    normal: Option<Rect>,
 }
 
 // Nearside has one top-level window. The subclass and all size changes run
@@ -125,6 +126,9 @@ fn remember(hwnd: HWND) {
     }
     let mut saved = PLACEMENT.get();
     if let Some(live) = LIVE.get() {
+        if live.frame.floating {
+            return;
+        }
         let Some((current, sizing)) = bounds(hwnd, live.frame) else {
             return;
         };
@@ -255,12 +259,14 @@ pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), Strin
         }
         return Ok(());
     }
-    if reset && unsafe { IsZoomed(hwnd) }.as_bool() {
+    if (reset || frame.is_some_and(|f| f.floating)) && unsafe { IsZoomed(hwnd) }.as_bool() {
         let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
     }
     let (current, sizing) = bounds(hwnd, source).ok_or("Cannot measure the Nearside window.")?;
     let previous_size = previous.map_or((current.width, current.height), |s| s.previous_size);
+    let normal = previous.and_then(|s| s.normal).unwrap_or(current);
     LIVE.set(frame.map(|frame| Live {
+        normal: frame.floating.then_some(normal),
         frame,
         previous_size,
     }));
@@ -268,19 +274,21 @@ pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), Strin
         return Ok(());
     }
     let mut saved = PLACEMENT.get();
-    if reset {
+    if reset && !source.floating {
         saved.zoom = None;
         save(saved);
     }
-    let target = if frame.is_some() {
+    let target = if frame.is_some() && source.floating {
+        sizing.floating()
+    } else if frame.is_some() {
         let anchor = if previous.is_none() {
             saved.mirror.unwrap_or(current)
         } else {
-            current
+            normal
         };
         sizing.scaled(anchor, saved.zoom.unwrap_or(1.0))
     } else {
-        sizing.work.centered(current, previous_size)
+        sizing.work.centered(normal, previous_size)
     };
     if target != current {
         unsafe {

@@ -45,7 +45,9 @@ pub async fn finish_recording(
     recorder: State<'_, Recordings>,
     id: String,
     failed: bool,
+    sound: State<'_, crate::loopback::Audio>,
 ) -> Result<Option<String>, &'static str> {
+    sound.stop(&id);
     let (file, exit) = recorder.finish(&id, failed)?;
     if exit {
         window
