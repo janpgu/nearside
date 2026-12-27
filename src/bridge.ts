@@ -4,6 +4,7 @@ import type { Display, Monitor } from "./sizing";
 
 export interface Status {
   updates?: boolean;
+  recovering?: boolean;
   agent?: {
     launcher?: { name: string; digest: string } | null;
     remaining?: number | null;
@@ -76,6 +77,7 @@ export type Request =
     }
   | { type: "layout"; revision?: number; area: Area; viewport: Area }
   | { type: "edge"; side: "left" | "right"; token: number; revision: number }
+  | { type: "videoFailed"; stream: number }
   | { type: "volume"; stream: number; percent: number }
   | { type: "attach"; area: Area }
   | {

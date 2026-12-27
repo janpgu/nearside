@@ -134,9 +134,12 @@ export function useConnection() {
       stats,
     );
     function fail(message: string) {
+      if (stream === null) return;
       if (!active) return;
       setError(message);
-      void request({ type: "stopReceiver" }).catch((e) => setError(String(e)));
+      void request({ type: "videoFailed", stream }).catch((e) =>
+        setError(String(e)),
+      );
     }
     stopVideo.current = () => {
       active = false;

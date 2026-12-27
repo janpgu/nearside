@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, Activity } from "lucide-react";
 import type { Status } from "./bridge";
@@ -141,5 +141,38 @@ export function Diagnostics({ status }: { status: Status }) {
         </div>
       )}
     </div>
+  );
+}
+
+export function RecoverySetting() {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    void invoke<boolean>("recovery_enabled")
+      .then(setEnabled)
+      .catch((e) => setProblem(String(e)));
+  }, []);
+  return (
+    <>
+      <label>
+        <input
+          type="checkbox"
+          checked={enabled ?? false}
+          disabled={enabled === undefined}
+          onChange={async (event) => {
+            const next = event.target.checked;
+            try {
+              await invoke("set_recovery", { enabled: next });
+              setEnabled(next);
+              setProblem("");
+            } catch (e) {
+              setProblem(String(e));
+            }
+          }}
+        />
+        Reopen the receiver for 90 seconds after a live mirror ends
+      </label>
+      {problem && <p role="alert">{problem}</p>}
+    </>
   );
 }

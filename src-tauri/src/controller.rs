@@ -8,6 +8,7 @@ use nearside::{
     control::{Display, Request},
     inbox::Inbox,
     input::{Mode, Output, SendError, Session, Settings},
+    recovery::{Action, Recovery},
     reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
     safety::{Gate, Stamp},
@@ -37,6 +38,7 @@ pub struct Status {
     bundled: bool,
     receiver_pin: Option<String>,
     pub stream: Option<u64>,
+    pub recovering: bool,
     pub display: Option<Display>,
     monitor: Option<crate::window_size::Monitor>,
     remembered: bool,
@@ -177,7 +179,8 @@ impl Controller {
             .receiver_start
             .try_lock()
             .map_err(|_| "Receiver busy.")?;
-        if self.status().stream.is_some() {
+        let status = self.status();
+        if status.stream.is_some() || status.recovering {
             return Err("Stop the receiver first.");
         }
         Ok(guard)
@@ -225,6 +228,8 @@ struct Worker {
     approval: Option<Approval>,
     restore: Restore,
     receiver: Option<ReceiverProcess>,
+    recovery: Option<Recovery>,
+    network: crate::diagnostics::Network,
     session: Option<Session>,
     mirror: Option<Mirror>,
     bluetooth: Option<Peripheral>,
@@ -367,6 +372,42 @@ impl Worker {
         Ok(())
     }
 
+    fn start_receiver(&mut self, bluetooth: bool, restore: bool) -> Result<(), String> {
+        self.receiver = Some(receiver::start_bundled()?);
+        self.status.ticket += 1;
+        self.status.stream = Some(self.status.ticket);
+        if restore && self.approval.is_some() {
+            self.restore = Restore::begin(Instant::now());
+        }
+        if bluetooth {
+            self.bluetooth = Some(Peripheral::start().map_err(bluetooth::message)?);
+        }
+        Ok(())
+    }
+
+    fn recover(&mut self, shared: &Shared) {
+        let Some(recovery) = &mut self.recovery else {
+            return;
+        };
+        let bluetooth = recovery.bluetooth;
+        match recovery.tick(
+            Instant::now(),
+            self.receiver.is_some(),
+            !self.network.offline(),
+        ) {
+            Action::Wait => {}
+            Action::Expire => {
+                self.recovery = None;
+                self.disconnect(&shared.gate);
+                self.status.error =
+                    Some("Reconnect timed out. Choose Connect iPhone to try again.".into());
+            }
+            Action::Start => {
+                self.status.error = self.start_receiver(bluetooth, false).err();
+            }
+        }
+    }
+
     fn disconnect(&mut self, gate: &Gate) {
         self.stop(gate);
         self.restore.cancel();
@@ -400,13 +441,14 @@ impl Worker {
 
     fn refresh(&mut self, gate: &Gate) {
         if let Some(receiver) = &mut self.receiver {
-            if receiver.video.ended() {
+            let failure = receiver.check().err();
+            let lost = self.network.offline() && (self.mirror.is_some() || self.recovery.is_some());
+            if lost || receiver.video.ended() || failure.is_some() {
+                if self.mirror.is_some() && crate::preferences::auto_recover() {
+                    self.recovery = Some(Recovery::new(Instant::now(), self.bluetooth.is_some()));
+                }
                 self.disconnect(gate);
-                return;
-            }
-            if let Err(error) = receiver.check() {
-                self.disconnect(gate);
-                self.status.error = Some(error);
+                self.status.error = failure;
                 return;
             }
         }
@@ -545,13 +587,8 @@ impl Worker {
                 if !self.status.bundled || self.mirror.is_some() || self.receiver.is_some() {
                     return Err("Receiver cannot start in this state.".into());
                 }
-                self.receiver = Some(receiver::start_bundled()?);
-                self.status.ticket += 1;
-                self.status.stream = Some(self.status.ticket);
-                if self.approval.is_some() {
-                    self.restore = Restore::begin(Instant::now());
-                }
-                self.bluetooth = Some(Peripheral::start().map_err(bluetooth::message)?);
+                self.recovery = None;
+                self.start_receiver(true, true)?;
             }
             Request::Picture {
                 stream,
@@ -575,6 +612,7 @@ impl Worker {
                     .chain_update(sender)
                     .finalize();
                 self.mirror = Some(Mirror::video(window, video, width, height)?);
+                self.recovery = None;
                 self.status.ticket += 1;
                 self.status.display = Some(Display {
                     revision: self.status.ticket,
@@ -594,7 +632,16 @@ impl Worker {
                     self.stop(gate);
                 }
             }
-            Request::StopReceiver => self.disconnect(gate),
+            Request::VideoFailed { stream } => {
+                if self.status.stream == Some(stream) {
+                    self.recovery = None;
+                    self.disconnect(gate);
+                }
+            }
+            Request::StopReceiver => {
+                self.recovery = None;
+                self.disconnect(gate)
+            }
             Request::Forget => {
                 self.restore.cancel();
                 self.stop(gate);
@@ -742,6 +789,7 @@ impl Worker {
         self.status.bundled = cfg!(feature = "bundled-receiver");
         if self.status.bundled {
             self.approval = Approval::load();
+            self.network.observe();
         }
         let gate = &shared.gate;
         let mut last = Instant::now();
@@ -778,6 +826,7 @@ impl Worker {
             }
             if last.elapsed() >= Duration::from_millis(400) {
                 self.refresh(gate);
+                self.recover(shared);
                 last = Instant::now();
             }
             self.publish(shared);
@@ -787,6 +836,7 @@ impl Worker {
     }
 
     fn publish(&mut self, shared: &Shared) {
+        self.status.recovering = self.recovery.is_some();
         self.status.attached = self.mirror.is_some();
         self.status.layout_pending =
             self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());

@@ -47,7 +47,8 @@ pub async fn install_update(
     controller: State<'_, Controller>,
     recordings: State<'_, Recordings>,
 ) -> Result<(), &'static str> {
-    if !controller.focused() || !recordings.idle() || controller.status().stream.is_some() {
+    let status = controller.status();
+    if !controller.focused() || !recordings.idle() || status.stream.is_some() || status.recovering {
         return Err("Return to the idle Nearside window first.");
     }
     // Never accept a download URL, installer bytes or a signature from the WebView.

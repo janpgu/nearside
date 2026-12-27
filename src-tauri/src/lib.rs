@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod inbox;
 pub mod input;
 pub mod mcp;
+pub mod recovery;
 pub mod reports;
 pub mod runtime;
 pub mod safety;

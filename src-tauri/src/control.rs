@@ -38,6 +38,9 @@ pub enum Request {
     },
     Forget,
     StopReceiver,
+    VideoFailed {
+        stream: u64,
+    },
     Bluetooth {
         start: bool,
     },
@@ -83,7 +86,8 @@ impl Request {
                 gate.pause()
             }
             Self::Layout { .. } if bundled => gate.pause(),
-            Self::Automation(_)
+            Self::VideoFailed { .. }
+            | Self::Automation(_)
             | Self::Input { .. }
             | Self::Edge { .. }
             | Self::Enable { .. }

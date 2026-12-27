@@ -18,6 +18,8 @@ mod launcher;
 #[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
+mod preferences;
+#[cfg(windows)]
 mod receiver;
 #[cfg(windows)]
 mod recording;
@@ -114,11 +116,16 @@ async fn frame(
     let Some(video) = controller.stream(stream) else {
         return Ok(tauri::ipc::Response::new(Vec::new()));
     };
-    tauri::async_runtime::spawn_blocking(move || video.next_frame())
-        .await
-        .map_err(|_| "Video worker stopped.")?
-        .map(tauri::ipc::Response::new)
-        .map_err(|_| "Receiver video ended unexpectedly.".into())
+    // A broken pipe is already terminal in Video. The worker decides whether
+    // to restart it. A late decoder error must not cancel a replacement stream.
+    tauri::async_runtime::spawn_blocking(move || match video.next_frame() {
+        Err(_) if video.ended() => Ok(Vec::new()),
+        result => result,
+    })
+    .await
+    .map_err(|_| "Video worker stopped.")?
+    .map(tauri::ipc::Response::new)
+    .map_err(|_| "Receiver video ended unexpectedly.".into())
 }
 
 #[cfg(windows)]
@@ -279,6 +286,8 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             diagnostics::check_connection,
+            preferences::set_recovery,
+            preferences::recovery_enabled,
             updates::check_update,
             updates::install_update,
             status,

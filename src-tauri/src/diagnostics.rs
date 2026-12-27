@@ -37,3 +37,41 @@ pub async fn check_connection() -> Result<Checks, &'static str> {
     .await
     .map_err(|_| "Device checks interrupted.")?
 }
+
+// WinRT invokes this on a system thread. Defer device work to the receiver worker.
+#[derive(Default)]
+pub struct Network {
+    changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    subscription: Option<i64>,
+    offline: bool,
+}
+impl Network {
+    pub fn observe(&mut self) {
+        use windows::Networking::Connectivity::NetworkStatusChangedEventHandler;
+        let flag = self.changed.clone();
+        self.subscription = NetworkInformation::NetworkStatusChanged(
+            &NetworkStatusChangedEventHandler::new(move |_| {
+                flag.store(true, std::sync::atomic::Ordering::Release);
+                Ok(())
+            }),
+        )
+        .ok();
+    }
+    pub fn offline(&mut self) -> bool {
+        if self
+            .changed
+            .swap(false, std::sync::atomic::Ordering::Acquire)
+            || self.offline
+        {
+            self.offline = matches!(has_network(), Ok(false));
+        }
+        self.offline
+    }
+}
+impl Drop for Network {
+    fn drop(&mut self) {
+        if let Some(token) = self.subscription.take() {
+            let _ = NetworkInformation::RemoveNetworkStatusChanged(token);
+        }
+    }
+}

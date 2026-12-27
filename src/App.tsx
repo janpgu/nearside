@@ -12,7 +12,7 @@ import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { useUpdates } from "./useUpdates";
 import { PerformancePanel } from "./PerformancePanel";
-import { Diagnostics, Guide } from "./Setup";
+import { RecoverySetting, Diagnostics, Guide } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -134,7 +134,8 @@ export function App() {
     );
   }
   const problem = error || status.error || "";
-  const waiting = status.receiverPin !== null || status.stream !== null;
+  const waiting =
+    status.recovering || status.receiverPin !== null || status.stream !== null;
   const stateLabel = paused
     ? "Input paused"
     : armed
@@ -302,6 +303,7 @@ export function App() {
           <Welcome
             help={() => help.current?.showModal()}
             bundled={status.bundled}
+            recovering={status.recovering}
             pin={status.receiverPin}
             remembered={status.remembered}
             starting={starting || waiting || updates.installing}
@@ -352,6 +354,7 @@ export function App() {
             </div>
             <Diagnostics status={status} />
             <Guide replay />
+            {!waiting && <RecoverySetting />}
             <h2>Mirror your screen</h2>
             <p>
               Connect both devices to the same trusted network. Ethernet works
