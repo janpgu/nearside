@@ -15,7 +15,7 @@
       "minHeight": 320, "center": true, "theme": "Dark", "backgroundColor": "#101115"
     }],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'"
     }
   },
   "plugins": { "updater": { "pubkey": "", "requireSignedVersion": true } },

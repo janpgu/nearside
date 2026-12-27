@@ -5,6 +5,7 @@ import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
 import {
   Settings as Gear,
+  ScanText,
   Camera,
   CircleHelp,
   Link2,
@@ -12,6 +13,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { ExtractText } from "./ExtractText";
 import { EdgeControl } from "./EdgeControl";
 import { Preferences, useGestures } from "./Preferences";
 import { AudioControls } from "./AudioControls";
@@ -55,6 +57,7 @@ export function App() {
   const updates = useUpdates(status.updates === true);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
+  const [extract, setExtract] = useState<number>();
   const shooting = useRef(false);
   useEffect(() => {
     if (!notice) return;
@@ -247,6 +250,15 @@ export function App() {
                     <Camera />
                     Screenshot<kbd>F8</kbd>
                   </button>
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.closest("dialog")?.close();
+                      if (status.stream !== null) setExtract(status.stream);
+                    }}
+                  >
+                    <ScanText />
+                    Extract text
+                  </button>
                   <RecordButton
                     options={recording}
                     key={status.stream}
@@ -382,6 +394,15 @@ export function App() {
           recording={recording}
           changeRecording={setRecording}
           restoreFocus={focusMirror}
+        />
+      )}
+      {live && extract === status.stream && (
+        <ExtractText
+          source={canvas}
+          close={() => {
+            setExtract(undefined);
+            focusMirror();
+          }}
         />
       )}
       {simple && status.bundled && (
