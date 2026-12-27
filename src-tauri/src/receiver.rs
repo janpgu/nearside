@@ -9,16 +9,39 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HWND, LPARAM, RECT},
+        Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE, HWND, LPARAM, RECT},
         Graphics::Dwm::*,
         System::{
             Diagnostics::ToolHelp::*,
+            StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_IO},
             Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW},
         },
         UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
     },
     core::{BOOL, PWSTR, w},
 };
+
+pub fn agent_window_ready(window: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+            return false;
+        }
+        // The foreground app can change. Block input on a locked or secure desktop.
+        let Ok(desktop) = GetThreadDesktop(GetWindowThreadProcessId(window, None)) else {
+            return false;
+        };
+        let mut active = BOOL::default();
+        GetUserObjectInformationW(
+            HANDLE(desktop.0),
+            UOI_IO,
+            Some(std::ptr::from_mut(&mut active).cast()),
+            size_of::<BOOL>() as u32,
+            None,
+        )
+        .is_ok()
+            && active.as_bool()
+    }
+}
 
 fn receiver_pid() -> Result<Option<u32>, String> {
     let mut pid = None;
@@ -323,6 +346,10 @@ impl Mirror {
         self.preview.width >= 2
             && self.preview.height >= 2
             && client(self.destination) == Some(self.destination_size)
+    }
+
+    pub fn agent_ready(&self) -> bool {
+        agent_window_ready(self.destination) && self.layout_ready() && self.current()
     }
 
     pub fn focused(&self) -> bool {

@@ -225,7 +225,7 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                             let _ = controller.dispatch(Request::Disable);
                         }
                     }
-                    WindowEvent::Focused(false) => controller.pause(),
+                    WindowEvent::Focused(false) => controller.blur(),
                     WindowEvent::Resized(_) if cfg!(feature = "bundled-receiver") => {
                         controller.pause()
                     }

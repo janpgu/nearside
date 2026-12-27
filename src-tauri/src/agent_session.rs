@@ -237,6 +237,44 @@ mod tests {
     }
 
     #[test]
+    fn only_approved_agent_input_survives_blur_and_stops_immediately_on_revocation() {
+        use crate::{control::Request, safety::Gate};
+
+        let gate = Gate::default();
+        let initial = gate.stamp();
+        let hub = Hub::default();
+        let id = hub.start(1, initial.token).unwrap();
+        let code = hub.identify(id).unwrap();
+        hub.approve(id, &code, true, Some(1), initial.token, true)
+            .unwrap();
+        let (done, _rx) = oneshot::channel();
+        let job = Job {
+            call: Call::Home {},
+            permit: hub.permit(id).unwrap(),
+            revision: 1,
+            done,
+        };
+
+        Request::Blur.interrupt(&gate, true);
+        assert!(!gate.allows(initial, true, false));
+        assert!(job.allows(initial, gate.stamp(), Some(1)));
+        assert!(!job.allows(initial, gate.stamp(), Some(2)));
+        assert!(!job.allows(initial, gate.stamp(), None));
+
+        Request::Layout {
+            revision: Some(1),
+            area: Default::default(),
+            viewport: Default::default(),
+        }
+        .interrupt(&gate, true);
+        assert!(!job.allows(initial, gate.stamp(), Some(1)));
+        let resized = gate.stamp();
+        assert!(job.allows(resized, gate.stamp(), Some(1)));
+        hub.stop();
+        assert!(!job.allows(resized, gate.stamp(), Some(1)));
+    }
+
+    #[test]
     fn closing_a_client_cancels_waiters_and_stale_frames_never_cross_sessions() {
         let hub = Hub::default();
         let connect = || {

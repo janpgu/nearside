@@ -238,7 +238,7 @@ it("pauses on blur and sends the activating click before the next status poll", 
     window.dispatchEvent(new Event("blur"));
   });
   expect(calls).toHaveBeenLastCalledWith("request", {
-    request: { type: "pause" },
+    request: { type: "blur" },
   });
   expect(document.body.textContent).toContain("Input paused");
   expect(button("Disable input").getAttribute("aria-checked")).toBe("true");
@@ -730,7 +730,7 @@ it("requires the absolute mouse and aims in screen coordinates on a wide display
     await vi.advanceTimersByTimeAsync(35);
   });
   expect(calls).toHaveBeenLastCalledWith("request", {
-    request: { type: "pause" },
+    request: { type: "blur" },
   });
 });
 
@@ -1178,6 +1178,22 @@ it("starts MCP only on request and asks before allowing control", async () => {
   await tick();
   await act(async () => button("Stop MCP").click());
   expect(calls).toHaveBeenCalledWith("stop_agent");
+});
+
+it("keeps approved MCP control on blur while ignoring manual keystrokes", async () => {
+  await liveMirror();
+  status.agent = { id: 5, code: null, access: "control", frame: null };
+  await tick();
+  calls.mockClear();
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  press("a", "KeyA");
+  expect(calls.mock.calls).toEqual([
+    ["request", { request: { type: "blur" } }],
+  ]);
+  await act(async () => button("Stop MCP · Control").click());
+  expect(calls).toHaveBeenLastCalledWith("stop_agent");
 });
 
 it("returns one in-memory image per MCP request and rejects stale dimensions", async () => {

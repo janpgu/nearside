@@ -3,6 +3,7 @@ use crate::{
     geometry::{Point, Rect},
     input::{Input, Mode, Output, SendError, Session},
     reports::{self, Report, Subscriptions},
+    safety::Stamp,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -85,6 +86,10 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn allows(&self, stamp: Stamp, current: Stamp, stream: Option<u64>) -> bool {
+        stamp.same_context(current) && self.active(stream, stamp.token)
+    }
+
     pub fn active(&self, stream: Option<u64>, token: u64) -> bool {
         self.permit.control && self.permit.valid(stream, token) && !self.done.is_closed()
     }

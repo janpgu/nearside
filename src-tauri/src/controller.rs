@@ -110,12 +110,19 @@ impl Controller {
         unsafe { GetForegroundWindow().0 as isize == self.handle }
     }
 
+    pub fn agent_window_ready(&self) -> bool {
+        receiver::agent_window_ready(HWND(self.handle as *mut _))
+    }
+
     pub fn automate(&self, stamp: Stamp, job: Job) -> Result<(), &'static str> {
-        if stamp != self.stamp() || !self.focused() || !job.active(self.live_stream(), stamp.token)
-        {
-            return Err("Focus Nearside and check agent control.");
+        if !self.agent_window_ready() || !job.allows(stamp, self.stamp(), self.live_stream()) {
+            return Err("Check agent control and restore the Nearside window.");
         }
         self.shared.inbox.send(stamp, Request::Automation(job))
+    }
+
+    pub fn blur(&self) {
+        self.shared.gate.blur();
     }
 
     pub fn pause(&self) {
@@ -182,7 +189,7 @@ impl Controller {
                 | Request::Configure { .. }
         ) && unsafe { GetForegroundWindow().0 as isize } != self.handle
         {
-            self.pause();
+            self.blur();
             return Ok(());
         }
         self.shared.inbox.send(stamp, request).map_err(|message| {
@@ -221,12 +228,22 @@ struct Sender<'a> {
     bluetooth: &'a Peripheral,
     revision: u64,
     stamp: Stamp,
-    agent: Option<&'a Job>,
+    agent: Option<(&'a Job, Option<u64>)>,
+}
+
+impl Sender<'_> {
+    fn current(&self) -> bool {
+        let current = self.gate.stamp();
+        match self.agent {
+            Some((job, stream)) => job.allows(self.stamp, current, stream),
+            None => self.stamp == current,
+        }
+    }
 }
 
 impl Output for Sender<'_> {
     fn wait_until(&self, deadline: Instant) {
-        while self.gate.stamp() == self.stamp {
+        while self.current() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
@@ -239,11 +256,15 @@ impl Output for Sender<'_> {
         match self
             .bluetooth
             .notify(self.revision, report, bytes, release, || {
-                self.gate.allows(self.stamp, self.mirror.focused(), release)
-                    && (release
-                        || self.agent.is_none_or(|job| {
-                            job.active(Some(job.permit.stream), self.stamp.token)
-                        }))
+                if release {
+                    return true;
+                }
+                let ready = if self.agent.is_some() {
+                    self.mirror.agent_ready()
+                } else {
+                    self.mirror.focused()
+                };
+                ready && self.current()
             }) {
             Ok(true) => {
                 if release
@@ -283,8 +304,8 @@ impl Worker {
                 self.status.error = Some(e);
                 gate.revoke();
                 self.session = None;
-            } else {
-                s.stamp.focus = stamp.focus;
+            } else if s.stamp.token == stamp.token {
+                s.stamp = stamp;
             }
         }
     }
@@ -302,8 +323,7 @@ impl Worker {
         let stamp = gate.stamp();
         if s.stamp.token != stamp.token || !self.mirror.as_ref().is_some_and(Mirror::current) {
             self.stop(gate);
-        } else if stamp.focus != s.stamp.focus || !self.mirror.as_ref().is_some_and(Mirror::focused)
-        {
+        } else if stamp != s.stamp || !self.mirror.as_ref().is_some_and(Mirror::focused) {
             self.pause(gate, stamp);
         }
     }
@@ -429,10 +449,10 @@ impl Worker {
         ) else {
             return Err("Control is unavailable.");
         };
-        if !job.active(self.status.stream, stamp.token)
-            || s.stamp != stamp
+        if !s.stamp.same_context(stamp)
             || display.revision != job.revision
-            || !gate.allows(stamp, mirror.focused(), false)
+            || !mirror.agent_ready()
+            || !job.allows(stamp, gate.stamp(), self.status.stream)
         {
             return Err("Control paused or display changed. Check status.");
         }
@@ -440,7 +460,7 @@ impl Worker {
             .call
             .plan(display, mirror.preview, s, self.discovery.available)?;
         let sender = Sender {
-            agent: Some(job),
+            agent: Some((job, self.status.stream)),
             mode: s.settings.mode,
             last_gesture: &self.last_gesture,
             gate,
@@ -476,6 +496,7 @@ impl Worker {
                 | Request::Edge { .. }
                 | Request::Input { .. }
                 | Request::Layout { .. }
+                | Request::Blur
                 | Request::Pause
         ) {
             self.status.error = None;
@@ -648,7 +669,7 @@ impl Worker {
                 }
             }
             // The message wakes the worker. sync_focus already handled the latest blur.
-            Request::Pause => {}
+            Request::Blur | Request::Pause => {}
             Request::Disable => {
                 self.restore.cancel();
                 self.stop(gate);

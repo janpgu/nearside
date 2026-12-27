@@ -123,7 +123,7 @@ export function useMirrorInput(
     const pause = () => {
       rightAlt.current = false;
       setFocused(false);
-      send({ type: "pause" });
+      send({ type: "blur" });
     };
     const resume = () => setFocused(true);
     window.addEventListener("blur", pause);

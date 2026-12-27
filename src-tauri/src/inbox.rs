@@ -43,9 +43,11 @@ impl Inbox {
                         | Request::Reverse { .. }
                 )
             }),
-            // Pause already invalidated the focus stamp at dispatch. A full
+            // Blur and pause already invalidated the stamp at dispatch. A full
             // queue means the worker is awake. Edge samples are disposable.
-            Request::Edge { .. } | Request::Pause if queue.len() >= CAPACITY => return Ok(()),
+            Request::Edge { .. } | Request::Blur | Request::Pause if queue.len() >= CAPACITY => {
+                return Ok(());
+            }
             _ if queue.len() >= CAPACITY => {
                 return Err("Input stopped. The Windows worker is busy.");
             }

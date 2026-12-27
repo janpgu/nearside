@@ -101,7 +101,7 @@ async fn run(c: &Controller, id: u64, call: Call) -> Result<Value, &'static str>
     let display = status.display.ok_or(CLOSED)?;
     let revision = display.revision;
     let control = permit.control && status.token == Some(stamp.token);
-    let ready = control && !status.layout_pending && c.focused();
+    let ready = control && !status.layout_pending && c.agent_window_ready();
     match call {
         Call::GetStatus {} => {
             let capabilities = json!({
@@ -134,7 +134,7 @@ async fn run(c: &Controller, id: u64, call: Call) -> Result<Value, &'static str>
         _ => {
             if !ready {
                 return Err(
-                    "Control requires approval, an enabled phone and a focused Nearside window.",
+                    "Approve control, enable phone input and keep Nearside open without minimizing it.",
                 );
             }
             let (done, result) = oneshot::channel();

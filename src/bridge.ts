@@ -74,7 +74,9 @@ export type Request =
   | { type: "edge"; side: "left" | "right"; token: number; revision: number }
   | { type: "volume"; stream: number; percent: number }
   | { type: "attach"; area: Area }
-  | { type: "detach" | "pause" | "disable" | "stopReceiver" | "forget" }
+  | {
+      type: "detach" | "blur" | "pause" | "disable" | "stopReceiver" | "forget";
+    }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
   | { type: "reverse"; ticket: number }

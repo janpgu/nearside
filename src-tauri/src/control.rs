@@ -45,6 +45,7 @@ pub enum Request {
         ticket: u64,
         settings: Settings,
     },
+    Blur,
     Pause,
     Disable,
     Reverse {
@@ -77,6 +78,7 @@ impl Request {
     // finish a previous drag. A picture change never grants or clears consent.
     pub fn interrupt(&self, gate: &Gate, bundled: bool) {
         match self {
+            Self::Blur => gate.blur(),
             Self::Pause | Self::Picture { .. } | Self::Reverse { .. } | Self::Configure { .. } => {
                 gate.pause()
             }

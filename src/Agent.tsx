@@ -113,8 +113,9 @@ export function AgentSession({
               Nearside is in the background. Images may reach your AI provider.
             </p>
             <p>
-              Control also allows taps, swipes and typing while Nearside has
-              focus. Press Esc to stop.
+              Control lets the agent tap, swipe and type even while you use
+              other apps. Minimize Nearside to pause agent input. Press Esc in
+              Nearside to stop.
             </p>
             {problem && (
               <p role="alert" className="error">

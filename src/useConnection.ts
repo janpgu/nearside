@@ -54,6 +54,7 @@ export function useConnection() {
     if (
       command.type !== "input" &&
       command.type !== "layout" &&
+      command.type !== "blur" &&
       command.type !== "pause"
     )
       setError("");
