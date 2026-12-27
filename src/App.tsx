@@ -50,8 +50,13 @@ export function App() {
       return;
     shooting.current = true;
     try {
-      const file = await screenshot(canvas.current, status.stream);
-      setNotice("Saved to Pictures → Nearside → " + file);
+      const { file, copied } = await screenshot(canvas.current, status.stream);
+      const saved = "Saved to Pictures → Nearside → " + file;
+      setNotice(
+        copied
+          ? `Copied to clipboard. ${saved}`
+          : `${saved}. Couldn’t copy to clipboard.`,
+      );
     } catch (e) {
       setNotice(String(e));
     } finally {

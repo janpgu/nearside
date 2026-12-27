@@ -21,7 +21,7 @@ AirPlay and Bluetooth are independent. Nearside remembers one association in `%L
 
 Nearside sends physical keys. Keep the same hardware keyboard layout on both devices. AltGr sends right Alt (Option). Some symbols use different key combinations on Windows and iPhone.
 
-With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. They operate entirely on the phone. Nearside does not read or change the Windows clipboard.
+With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. These shortcuts operate entirely on the phone. Nearside never reads the Windows clipboard.
 
 **Upgrading from 0.7.x** — The installer removes the two obsolete clipboard pairing files and keeps your control and window settings. On iPhone, remove any Nearside button assignments under **AssistiveTouch → Devices → your PC** and delete the **From PC** and **To PC** shortcuts if you created them for Nearside. Keep AssistiveTouch on for Precise.
 
@@ -31,7 +31,7 @@ Open **…** in the live mirror header. **Always on top** pins the window. **Bor
 
 **Mirror volume** and **Mute** adjust only the bundled receiver’s playback, independently of Windows master volume and the phone’s volume. New sessions start at 100%.
 
-**Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside**, without window controls or desktop content. Windows may redirect Pictures or Videos to a synced folder.
+**Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside** and copies the image to the Windows clipboard. Switch to a Windows app and press **Ctrl+V** to paste it. If copying fails, the file is still saved. The image excludes window controls and desktop content. Windows may redirect Pictures or Videos to a synced folder.
 
 **Record screen** captures just the mirror as video-only WebM in **Videos → Nearside**. The first frame sets the recording size. Rotating or folding fits the new picture inside it. Click **Stop**, disconnect or close Nearside to save. Closing waits for the final video data. If saving fails, the window stays open with an error. If saving stalls, try closing again after 10 seconds for the option to exit with an incomplete file. Minimized windows may drop frames and abrupt exits can leave partial files. Verify a short recording on your WebView2 version before relying on it.
 
@@ -68,7 +68,8 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Try another sender or another Bluetooth subscriber, then repeat after **Forget control**. Each should require explicit approval. Confirm that disconnecting stops the receiver.
 - Scroll continuously and press **Esc**. Verify that input stops and stays off after switching windows. Enable control again and choose **Disconnect** during a scroll. Confirm UxPlay exits and the next connection starts normally.
 - Press **F11**, reveal both toolbars and drag the grip. Pin the mirror, switch apps and verify that typing and pointer entry pause. Press **Esc** with the picture focused and verify that pointer entry resets. Disconnect and check that the title bar returns and the window unpins.
-- Mute and restore mirror volume while another Windows app plays sound. Capture a PNG with **F8** and record a short rotation or fold. Play the WebM and check that it is silent, keeps the picture in proportion and excludes the desktop and toolbars. Repeat with Alt+F4 during recording and check that the final movement plays back.
+- Capture a PNG with **F8**, paste into Paint and compare the image with the saved file. Repeat using **Mirror tools → Screenshot**.
+- Mute and restore mirror volume while another Windows app plays sound. Record a short rotation or fold. Play the WebM and check that it is silent, keeps the picture in proportion and excludes the desktop and toolbars. Repeat with Alt+F4 during recording and check that the final movement plays back.
 - Click **7**, **9** and **÷** in Calculator, then test Shift, arrows, space, Enter and Backspace in a blank note. On a Swiss German keyboard, check Y/Z, äöü, accented letters and AltGr symbols. Switch windows while holding AltGr, release it and check that typing resumes normally. Try a long press, a drag and scrolling in both directions. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
 - Interrupt Bluetooth during a drag or rapid scrolling. Verify that video continues, control stops and old clicks never replay. Select **Start Bluetooth** and re-enable input to recover.
 - If the PC is missing from iPhone Bluetooth settings, check that the desktop's external Wi-Fi/Bluetooth antenna is attached, even on Ethernet. Connecting the antenna resolved discovery on the test PC. Keep one instance of Nearside open and check **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.
