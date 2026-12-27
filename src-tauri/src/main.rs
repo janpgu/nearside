@@ -97,7 +97,7 @@ async fn mirror_window(
     compact: bool,
     pinned: bool,
 ) -> Result<(), String> {
-    if (compact || pinned) && !controller.live() {
+    if (compact || pinned) && controller.live_stream().is_none() {
         return Err("Connect your iPhone first.".into());
     }
     let decorated = window.is_decorated().map_err(|e| e.to_string())?;
@@ -136,11 +136,7 @@ async fn screenshot(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
         .ok_or("Missing video source.")?;
-    if !controller.live()
-        || !controller
-            .stream(stream)
-            .is_some_and(|v| v.sender().is_some())
-    {
+    if controller.live_stream() != Some(stream) {
         return Err("The mirror disconnected.");
     }
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -165,11 +161,7 @@ fn start_recording(
     recorder: State<'_, Recorder>,
     stream: u64,
 ) -> Result<String, &'static str> {
-    if !controller.live()
-        || !controller
-            .stream(stream)
-            .is_some_and(|video| video.sender().is_some())
-    {
+    if controller.live_stream() != Some(stream) {
         return Err("Connect a live mirror first.");
     }
     let dir = app

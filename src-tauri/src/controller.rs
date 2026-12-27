@@ -52,12 +52,19 @@ pub struct Status {
     error: Option<String>,
 }
 
+// Publish the stream handle and its UI state under a single lock. Never hold
+// it during a pipe read, a Windows call or a Bluetooth operation.
+#[derive(Default)]
+struct Snapshot {
+    status: Status,
+    video: Option<Arc<Video>>,
+}
+
 #[derive(Default)]
 struct Shared {
     gate: Gate,
     inbox: Inbox,
-    status: Mutex<Status>,
-    video: Mutex<Option<(u64, Arc<Video>)>>,
+    snapshot: Mutex<Snapshot>,
 }
 
 pub struct Controller {
@@ -69,6 +76,7 @@ pub struct Controller {
 impl Controller {
     pub fn start(window: HWND) -> Self {
         let shared = Arc::new(Shared::default());
+        shared.snapshot.lock().unwrap().status.bundled = cfg!(feature = "bundled-receiver");
         let (finished, stopped) = mpsc::channel();
         let state = shared.clone();
         let handle = window.0 as isize;
@@ -76,7 +84,7 @@ impl Controller {
             // Keep synchronous WinRT waits off the WebView's STA.
             if let Err(e) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
                 state.inbox.close();
-                state.status.lock().unwrap().error =
+                state.snapshot.lock().unwrap().status.error =
                     Some(format!("Windows Runtime unavailable: {e}"));
                 return;
             }
@@ -111,22 +119,24 @@ impl Controller {
     }
 
     pub fn stream(&self, id: u64) -> Option<Arc<Video>> {
-        self.shared
-            .video
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|(current, _)| *current == id)
-            .map(|(_, video)| video.clone())
+        let snapshot = self.shared.snapshot.lock().unwrap();
+        if snapshot.status.stream != Some(id) {
+            return None;
+        }
+        snapshot.video.clone()
     }
 
-    pub fn live(&self) -> bool {
-        let status = self.shared.status.lock().unwrap();
-        status.bundled && status.attached && status.stream.is_some()
+    pub fn live_stream(&self) -> Option<u64> {
+        let snapshot = self.shared.snapshot.lock().unwrap();
+        if !snapshot.status.attached || !snapshot.status.bundled {
+            return None;
+        }
+        snapshot.video.as_ref()?.sender()?;
+        snapshot.status.stream
     }
 
     pub fn status(&self) -> Status {
-        let mut status = self.shared.status.lock().unwrap().clone();
+        let mut status = self.shared.snapshot.lock().unwrap().status.clone();
         if status.display.is_some() {
             status.monitor = crate::window_size::monitor(HWND(self.handle as *mut _));
         }
@@ -632,40 +642,42 @@ impl Worker {
                 self.refresh(gate);
                 last = Instant::now();
             }
-            self.status.attached = self.mirror.is_some();
-            self.status.layout_pending =
-                self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
-            self.status.remembered = self.approval.is_some();
-            self.status.saved_settings = self.saved_settings();
-            if self.session.is_none() || self.status.layout_pending {
-                self.last_gesture.set(None);
-            }
-            self.status.sent_mode = self
-                .last_gesture
-                .get()
-                .filter(|(_, t)| t.elapsed() < Duration::from_secs(1))
-                .map(|(mode, _)| mode);
-            self.status.active_settings = self.session.as_ref().map(|s| s.settings);
-            *shared.video.lock().unwrap() = self
-                .status
-                .stream
-                .zip(self.receiver.as_ref().map(|r| r.video.clone()));
-            self.status.receiver_pin = self
-                .receiver
-                .as_ref()
-                .filter(|_| !self.status.attached)
-                .map(|r| r.pin.clone());
-            self.status.bluetooth = self.bluetooth.is_some();
-            self.status.connection.clone_from(&self.discovery.message);
-            self.status.available = if self.discovery.revision.is_some() {
-                self.discovery.available
-            } else {
-                [false; Report::ALL.len()]
-            };
-            self.status.token = self.session.as_ref().map(|s| s.stamp.token);
-            shared.status.lock().unwrap().clone_from(&self.status);
+            self.publish(shared);
         }
         self.stop(gate);
         self.receiver = None;
+    }
+
+    fn publish(&mut self, shared: &Shared) {
+        self.status.attached = self.mirror.is_some();
+        self.status.layout_pending =
+            self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
+        self.status.remembered = self.approval.is_some();
+        self.status.saved_settings = self.saved_settings();
+        if self.session.is_none() || self.status.layout_pending {
+            self.last_gesture.set(None);
+        }
+        self.status.sent_mode = self
+            .last_gesture
+            .get()
+            .filter(|(_, t)| t.elapsed() < Duration::from_secs(1))
+            .map(|(mode, _)| mode);
+        self.status.active_settings = self.session.as_ref().map(|s| s.settings);
+        self.status.receiver_pin = self
+            .receiver
+            .as_ref()
+            .filter(|_| !self.status.attached)
+            .map(|r| r.pin.clone());
+        self.status.bluetooth = self.bluetooth.is_some();
+        self.status.connection.clone_from(&self.discovery.message);
+        self.status.available = if self.discovery.revision.is_some() {
+            self.discovery.available
+        } else {
+            [false; Report::ALL.len()]
+        };
+        self.status.token = self.session.as_ref().map(|s| s.stamp.token);
+        let mut snapshot = shared.snapshot.lock().unwrap();
+        snapshot.status.clone_from(&self.status);
+        snapshot.video = self.receiver.as_ref().map(|r| r.video.clone());
     }
 }
