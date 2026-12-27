@@ -12,7 +12,7 @@ import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { useUpdates } from "./useUpdates";
 import { PerformancePanel } from "./PerformancePanel";
-import { RecoverySetting, Diagnostics, Guide } from "./Setup";
+import { ConnectionSetting, Diagnostics, Guide } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -354,7 +354,18 @@ export function App() {
             </div>
             <Diagnostics status={status} />
             <Guide replay />
-            {!waiting && <RecoverySetting />}
+            {!waiting && (
+              <>
+                <ConnectionSetting
+                  name="recovery"
+                  label="Reopen the receiver for 90 seconds after a live mirror ends"
+                />
+                <ConnectionSetting
+                  name="notifications"
+                  label="Show Windows notifications when mirroring changes in the background"
+                />
+              </>
+            )}
             <h2>Mirror your screen</h2>
             <p>
               Connect both devices to the same trusted network. Ethernet works

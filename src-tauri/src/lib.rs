@@ -2,6 +2,7 @@ pub mod agent_session;
 pub mod approval;
 pub mod automation;
 pub mod capture;
+pub mod connection;
 pub mod control;
 pub mod descriptor;
 pub mod edge;
