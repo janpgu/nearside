@@ -1074,6 +1074,30 @@ it("blocks phone shortcuts on blur, in dialogs and with control disabled", async
   });
 });
 
+it("enters full screen without a grip and returns to a normal window on F11 or disconnect", async () => {
+  await liveMirror();
+  for (const disconnect of [false, true]) {
+    clickLabel("Mirror tools");
+    await act(async () => button("Full screen").click());
+    expect(calls).toHaveBeenCalledWith("mirror_window", {
+      compact: true,
+      pinned: false,
+      fullscreen: true,
+    });
+    expect(document.querySelector('[aria-label="Drag mirror"]')).toBeNull();
+    if (disconnect) {
+      status.stream = status.token = null;
+      status.attached = false;
+      await tick();
+    } else await act(async () => press("F11", "F11"));
+    expect(document.querySelector("main.compact")).toBeNull();
+    expect(calls).toHaveBeenCalledWith("mirror_window", {
+      compact: false,
+      pinned: false,
+    });
+  }
+});
+
 it("toggles borderless independently of pinning and restores the normal window on disconnect", async () => {
   await liveMirror();
   clickLabel("Mirror tools");
