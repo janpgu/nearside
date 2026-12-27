@@ -62,6 +62,7 @@ interface Area extends Point {
 export type Input =
   | { type: "down" | "move"; point: Point }
   | { type: "up" | "leave" }
+  | { type: "swipe"; point: Point; right: boolean }
   | { type: "wheel"; point: Point; down: boolean }
   | { type: "key"; code: string; shift: boolean; alt?: "left" | "right" }
   | { type: "edit"; paste: boolean }

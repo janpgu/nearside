@@ -16,7 +16,7 @@ import {
   type Input,
   type Request,
 } from "./bridge";
-import { PreciseWheel } from "./wheel";
+import { PreciseWheel, ScrollGesture } from "./wheel";
 
 export function useMirrorInput(
   status: Status,
@@ -28,6 +28,7 @@ export function useMirrorInput(
   const lastMove = useRef(-Infinity);
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
+  const gesture = useRef(new ScrollGesture());
   const preciseWheel = useRef(new PreciseWheel());
   const rightAlt = useRef(false);
   const armed = status.token !== null;
@@ -40,9 +41,11 @@ export function useMirrorInput(
   }, []);
   useEffect(() => {
     const wheel = preciseWheel.current;
+    const motion = gesture.current;
     return () => {
       cancelHover();
       wheel.reset();
+      motion.reset();
     };
   }, [
     cancelHover,
@@ -54,8 +57,14 @@ export function useMirrorInput(
 
   const send = useCallback(
     (command: Request) => {
-      if (command.type !== "input" || command.input.type !== "wheel")
+      if (command.type !== "input" || command.input.type !== "wheel") {
         preciseWheel.current.reset();
+        if (
+          command.type !== "input" ||
+          !["swipe", "move"].includes(command.input.type)
+        )
+          gesture.current.reset();
+      }
       if (command.type !== "input" || command.input.type !== "move")
         cancelHover();
       dispatch(command);
@@ -254,20 +263,38 @@ export function useMirrorInput(
     onLostPointerCapture: () => input({ type: "up" }),
     onPointerLeave: () => input({ type: "leave" }),
     onWheel(e) {
-      if (!armed || paused || e.ctrlKey || e.buttons & 1 || !e.deltaY) return;
+      if (
+        !armed ||
+        paused ||
+        e.ctrlKey ||
+        e.buttons ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const direction = gesture.current.classify(
+        e.deltaX,
+        e.deltaY,
+        e.deltaMode,
+      );
+      if (!direction) return;
       const position = point(e);
-      if (precise) {
+      if (direction !== "vertical") {
+        if (settings.mode !== "pointer")
+          input({
+            type: "swipe",
+            point: position,
+            right: direction === "right",
+          });
+        return;
+      }
+      if (settings.mode !== "touch") {
         cancelHover();
         preciseWheel.current.push(e.deltaY, e.deltaMode, (down) =>
           input({ type: "wheel", point: position, down }),
         );
         return;
       }
-      if (
-        e.timeStamp - lastScroll.current <
-        (settings.mode === "touch" ? 170 : 40)
-      )
-        return;
+      if (e.timeStamp - lastScroll.current < 170) return;
       lastScroll.current = e.timeStamp;
       input({ type: "wheel", point: position, down: e.deltaY > 0 });
     },

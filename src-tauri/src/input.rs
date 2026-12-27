@@ -109,6 +109,10 @@ pub enum Input {
     },
     Up,
     Leave,
+    Swipe {
+        point: Point,
+        right: bool,
+    },
     Wheel {
         point: Point,
         down: bool,
@@ -333,6 +337,29 @@ impl Session {
                     out.wait(70);
                     pulse(out, Report::Consumer, &[0x40, 0])?;
                 }
+            }
+            Input::Swipe { point, right }
+                if self.held.is_none() && self.settings.mode != Mode::Pointer =>
+            {
+                let step = self.picture.width / 25;
+                if map(point).is_none() || step == 0 {
+                    return Ok(());
+                }
+                let middle = point.x.clamp(
+                    self.picture.x + 5 * step,
+                    self.picture.x + self.picture.width - 1 - 5 * step,
+                );
+                let offset = if right { step } else { -step };
+                let at = |i| Point {
+                    x: middle + i * offset,
+                    y: point.y,
+                };
+                self.handle(Input::Down { point: at(-5) }, out)?;
+                for i in -4..=5 {
+                    out.wait(12);
+                    self.handle(Input::Move { point: at(i) }, out)?;
+                }
+                self.handle(Input::Up, out)?;
             }
             Input::Wheel { point, down } if self.held.is_none() => {
                 let Some(at) = map(point) else { return Ok(()) };
@@ -893,6 +920,37 @@ mod tests {
                 [0; 13],
             ]
         );
+    }
+
+    #[test]
+    fn horizontal_swipes_stay_in_frame_and_release_in_both_absolute_modes() {
+        for mode in [Mode::Precise, Mode::Touch] {
+            let out = PointerLog::default();
+            let mut s = session();
+            s.settings.mode = mode;
+            let swipe = |x| Input::Swipe {
+                point: Point { x, y: 100 },
+                right: false,
+            };
+            s.handle(swipe(-1), &out).unwrap();
+            assert!(out.0.borrow().is_empty());
+            s.handle(swipe(100), &out).unwrap();
+            assert!(s.held.is_none());
+            let frames = out.0.borrow();
+            let xs: Vec<_> = frames
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Frame(Report::Absolute, b, _) => Some(u16::from_le_bytes([b[1], b[2]])),
+                    _ => None,
+                })
+                .collect();
+            if mode == Mode::Precise {
+                assert!(xs.len() >= 12);
+                assert!(xs.windows(2).all(|p| p[0] >= p[1]));
+                assert!(xs.first() > xs.last());
+            }
+            assert!(frames.iter().any(|e| matches!(e, Event::Frame(_, _, true))));
+        }
     }
 
     #[test]
