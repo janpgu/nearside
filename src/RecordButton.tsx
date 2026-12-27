@@ -7,9 +7,11 @@ import { record } from "./recording";
 export function RecordButton({
   stream,
   canvas,
+  ref,
   notify,
   options,
 }: {
+  ref?: RefObject<HTMLButtonElement | null>;
   stream: number;
   options: RecordingOptions;
   canvas: RefObject<HTMLCanvasElement | null>;
@@ -49,6 +51,7 @@ export function RecordButton({
   return (
     <>
       <button
+        ref={ref}
         disabled={state === "saving"}
         onClick={(e) => {
           e.currentTarget.closest("dialog")?.close();

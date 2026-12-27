@@ -39,6 +39,8 @@ Open **…** in the live mirror header. **Always on top** pins the window. **Bor
 
 Choose **Preferences → Audio output** before connecting or via **Mirror tools → Preferences** for the next connection. The selection applies only to Nearside. If the device is unplugged, select Windows default or reconnect it. **Mirror volume** and **Mute** adjust only the bundled receiver’s playback, independently of Windows master volume and the phone’s volume. New sessions start at 100%.
 
+Customize or disable function keys in **Preferences → Keyboard shortcuts**. In the live mirror, F4 extracts text, F6 goes Home, F7 opens the app switcher, F8 takes a screenshot, F9 starts or stops recording, F10 toggles picture in picture and F11 toggles borderless mode. Home and app switcher require control. Shortcuts stay local to the window and pause while dialogs are open.
+
 **Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside** and copies the image to the Windows clipboard. Switch to a Windows app and press **Ctrl+V** to paste it. If copying fails, the file is still saved. The image excludes window controls and desktop content. Windows may redirect Pictures or Videos to a synced folder.
 
 **Extract text** freezes one mirror frame. Drag over text or read the entire picture. Review the result and choose **Copy text**. Bundled Tesseract runs locally with English and German models. Closing the dialog discards the frame and results.

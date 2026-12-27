@@ -37,6 +37,7 @@ export function setWindowMode(mode: WindowMode) {
 interface Props {
   mode: WindowMode;
   agent?: boolean;
+  shortcuts: { borderless: string; floating: string };
   notify: (message: string) => void;
   change: (mode: WindowMode) => void;
   pause: () => void;
@@ -48,6 +49,7 @@ interface Props {
 export function MirrorTools({
   mode,
   agent,
+  shortcuts,
   notify,
   change,
   pause,
@@ -105,6 +107,7 @@ export function MirrorTools({
             >
               <PictureInPicture2 />
               {mode.floating ? "Exit picture in picture" : "Picture in picture"}
+              {shortcuts.floating && <kbd>{shortcuts.floating}</kbd>}
             </button>
             {mode.floating && !agent && (
               <button
@@ -130,7 +133,8 @@ export function MirrorTools({
               }}
             >
               <Minimize2 />
-              Borderless<kbd>F11</kbd>
+              Borderless
+              {shortcuts.borderless && <kbd>{shortcuts.borderless}</kbd>}
             </button>
             <button
               role="switch"
