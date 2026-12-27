@@ -180,7 +180,7 @@ The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-b
 
 ### Windows integration tests
 
-Run `npm run test:windows` on a Windows desktop with WebView2 after `npm ci`. The [test harness](src-tauri/src/windows_tests.rs) opens Nearside with a temporary profile, records a synthetic canvas and requests a native close. It checks the resulting WebM for a header and video cluster, then removes the temporary files. The test binary alone accepts the synthetic source.
+Run `npm run test:windows` on a Windows desktop with WebView2 after `npm ci`. The [test harness](src-tauri/src/windows_tests.rs) opens Nearside with a temporary profile, records a synthetic canvas, waits for the encoder’s start event and requests a native close while frames are still arriving. It checks the resulting WebM for a header and video cluster, then removes the temporary files. The test binary alone accepts the synthetic source.
 
 The [Windows workflow](.github/workflows/windows.yml) runs this check on pushes and pull requests alongside frontend tests, WinRT timeout tests and a [child process](src-tauri/tests/receiver_process.rs) that exercises PIN, volume, video and shutdown over real pipes. Physical Bluetooth, AirPlay and playback quality still require the [hardware checks](#hardware-checks).
 

@@ -56,8 +56,10 @@ function setup(firstChunk = 1) {
     state = "inactive";
     ondataavailable!: (event: { data: unknown }) => void;
     onstop!: () => void;
+    onstart!: () => void;
     start() {
       this.state = "recording";
+      this.onstart();
       this.chunk(firstChunk);
     }
     chunk(size: number) {
@@ -213,4 +215,23 @@ it("honors a native close signal before the start reply arrives", async () => {
     failed: false,
   });
   expect(done).toHaveBeenCalledOnce();
+});
+
+it("waits for encoder startup even when the writer takes over 600 ms", async () => {
+  const { canvas } = setup();
+  let open!: () => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      open = () => resolve("id");
+    }),
+  );
+  const ready = vi.fn();
+  const stop = record(canvas, 1, vi.fn(), undefined, ready);
+  await vi.advanceTimersByTimeAsync(800);
+  expect(ready).not.toHaveBeenCalled();
+  open();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ready).toHaveBeenCalledOnce();
+  stop();
+  await vi.advanceTimersByTimeAsync(1);
 });

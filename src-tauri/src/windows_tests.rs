@@ -14,7 +14,8 @@ fn start_recording(
 }
 
 #[tauri::command]
-fn close_test_window(window: WebviewWindow) -> Result<(), String> {
+async fn close_test_window(window: WebviewWindow) -> Result<(), String> {
+    eprintln!("Encoder started. Requesting close.");
     window.close().map_err(|e| e.to_string())
 }
 
@@ -43,8 +44,16 @@ fn record_and_close() {
             fail_test
         ])
         .on_page_load(move |view, event| {
-            if event.event() == PageLoadEvent::Finished && view.eval(&script).is_err() {
-                view.app_handle().exit(1);
+            if event.event() == PageLoadEvent::Finished {
+                eprintln!("WebView2 loaded. Starting recording exercise.");
+                if view.eval(&script).is_err() {
+                    view.app_handle().exit(1);
+                }
+            }
+        })
+        .on_window_event(|_, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                eprintln!("Native close requested");
             }
         })
         .build(tauri::generate_context!())

@@ -27,12 +27,27 @@ async function testWindow() {
     ctx.fillStyle = frame++ % 2 ? "blue" : "green";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }, 30);
-  record(canvas, 1, (message) => {
-    if (!message.startsWith("Saved to")) fail(message);
-  });
-  // Request a native close before the recorder's first periodic chunk.
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  clearInterval(draw);
+  let ready = false;
+  record(
+    canvas,
+    1,
+    (message) => {
+      if (!message.startsWith("Saved to")) fail(message);
+    },
+    undefined,
+    () => {
+      ready = true;
+    },
+  );
+  // A slow WebView can take longer than the old fixed 600 ms to acquire
+  // the native writer and start encoding. Keep drawing until close.
+  for (let i = 0; !ready && i < 200; i++)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  if (!ready) {
+    clearInterval(draw);
+    throw new Error("MediaRecorder never reported start");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 250));
   await invoke("close_test_window");
 }
 

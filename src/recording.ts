@@ -29,6 +29,7 @@ export function record(
   stream: number,
   done: (message: string) => void,
   saving?: () => void,
+  started?: () => void,
 ) {
   const target = document.createElement("canvas");
   const context = target.getContext("2d", { alpha: false });
@@ -132,6 +133,9 @@ export function record(
       recorder.onerror = () => {
         failure = "Recording interrupted by the video encoder.";
         stop();
+      };
+      recorder.onstart = () => {
+        if (!stopped) started?.();
       };
       recorder.onstop = () => void finish();
       recorder.start(1000);
