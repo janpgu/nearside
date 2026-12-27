@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [ValidateRange(1,3600)][int]$Samples = 30,
-    [int]$RootProcessId
+    [int]$RootProcessId,
+    [switch]$Summary
 )
 $ErrorActionPreference = 'Stop'
 if (!$RootProcessId) {
@@ -33,6 +34,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $previous = Get-MirrorSample
 $last = $clock.Elapsed.TotalSeconds
 $gpuAvailable = $true
+$rows = [Collections.Generic.List[object]]::new()
 for ($sample = 1; $sample -le $Samples; $sample++) {
     Start-Sleep -Seconds 1
     $current = Get-MirrorSample
@@ -62,13 +64,27 @@ for ($sample = 1; $sample -le $Samples; $sample++) {
             $gpuAvailable = $false
         }
     }
-    [pscustomobject]@{
+    $row = [pscustomobject]@{
         Seconds = [math]::Round($now, 2)
         Processes = $current.Count
         CpuPercent = [math]::Round($ticks / (100000 * ($now - $last) * [Environment]::ProcessorCount), 2)
         PrivateMiB = [math]::Round($memory / 1MB, 1)
         BusiestGpuEnginePercent = $gpu
     }
+    if ($Summary) { $rows.Add($row) } else { $row }
     $last = $now
     $previous = $current
+}
+
+if ($Summary) {
+    foreach ($metric in 'CpuPercent','PrivateMiB','BusiestGpuEnginePercent') {
+        $sorted = @($rows | ForEach-Object { $_.$metric } | Where-Object { $null -ne $_ } | Sort-Object)
+        [pscustomobject]@{
+            Metric = $metric
+            Samples = $sorted.Count
+            Median = if ($sorted.Count) { $sorted[[math]::Ceiling($sorted.Count * 0.5) - 1] }
+            P95 = if ($sorted.Count) { $sorted[[math]::Ceiling($sorted.Count * 0.95) - 1] }
+            Peak = if ($sorted.Count) { $sorted[-1] }
+        }
+    }
 }

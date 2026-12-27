@@ -110,14 +110,16 @@ export function play(
 // Retain timings only. No per-frame React updates or image copies.
 export class FrameStats {
   private samples: { at: number; ms: number; queue: number }[] = [];
-  private index = 0;
+  private frames = 0;
+  get totalFrames() {
+    return this.frames;
+  }
   record(at: number, timestamp: number, queue: number) {
-    this.samples[this.index] = {
+    this.samples[this.frames++ % 240] = {
       at,
       ms: Math.max(0, at - timestamp / 1000),
       queue,
     };
-    this.index = (this.index + 1) % 240;
   }
   read(now: number) {
     const recent = this.samples.filter((s) => now - s.at <= 4000);

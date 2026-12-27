@@ -40,11 +40,18 @@ export function sizeWindow(
   stage: HTMLElement,
   diagonal: number | null,
   reset: boolean,
+  floating = false,
 ) {
   const controls = area(stage.parentElement!).height - area(stage).height;
   return invoke<void>("size_window", {
     stream,
-    frame: { width: display.width, height: display.height, controls, diagonal },
+    frame: {
+      width: display.width,
+      height: display.height,
+      controls,
+      diagonal,
+      ...(floating ? { floating } : {}),
+    },
     reset,
   });
 }
