@@ -6,6 +6,7 @@ export interface Status {
   clickThrough?: boolean;
   updates?: boolean;
   recovering?: boolean;
+  standby?: boolean;
   agent?: {
     launcher?: { name: string; digest: string } | null;
     remaining?: number | null;

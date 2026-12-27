@@ -41,6 +41,7 @@ pub struct Status {
     receiver_pin: Option<String>,
     pub stream: Option<u64>,
     pub recovering: bool,
+    standby: bool,
     pub display: Option<Display>,
     monitor: Option<crate::window_size::Monitor>,
     remembered: bool,
@@ -461,7 +462,9 @@ impl Worker {
             let failure = receiver.check().err();
             let lost = self.network.offline() && (self.mirror.is_some() || self.recovery.is_some());
             if lost || receiver.video.ended() || failure.is_some() {
-                if self.mirror.is_some() && crate::preferences::recovery_enabled() {
+                if self.mirror.is_some() && crate::preferences::standby_enabled() {
+                    self.recovery = Some(Recovery::standby(Instant::now()));
+                } else if self.mirror.is_some() && crate::preferences::recovery_enabled() {
                     self.recovery = Some(Recovery::new(Instant::now(), self.bluetooth.is_some()));
                 }
                 self.disconnect(gate);
@@ -600,6 +603,16 @@ impl Worker {
                     self.status.error = Some(error);
                 }
             }
+            Request::Standby(enabled) => {
+                if self.status.bundled && self.mirror.is_none() {
+                    if enabled && self.receiver.is_none() && self.recovery.is_none() {
+                        self.recovery = Some(Recovery::standby(Instant::now()));
+                    } else if !enabled && self.recovery.as_ref().is_some_and(Recovery::is_standby) {
+                        self.recovery = None;
+                        self.disconnect(gate);
+                    }
+                }
+            }
             Request::StartReceiver => {
                 if !self.status.bundled || self.mirror.is_some() || self.receiver.is_some() {
                     return Err("Receiver cannot start in this state.".into());
@@ -628,6 +641,7 @@ impl Worker {
                     .chain_update(b"Nearside display settings")
                     .chain_update(sender)
                     .finalize();
+                let from_tray = self.recovery.as_ref().is_some_and(Recovery::is_standby);
                 self.mirror = Some(Mirror::video(window, video, width, height)?);
                 self.recovery = None;
                 self.status.ticket += 1;
@@ -641,6 +655,21 @@ impl Worker {
                     width,
                     height,
                 });
+                if from_tray {
+                    // Show only after authenticated video, without stealing keyboard focus.
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        IsIconic, IsWindowVisible, SW_SHOWNOACTIVATE, ShowWindowAsync,
+                    };
+                    unsafe {
+                        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+                            let _ = ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+                        }
+                    }
+                    match Peripheral::start() {
+                        Ok(link) => self.bluetooth = Some(link),
+                        Err(e) => self.status.error = Some(bluetooth::message(e)),
+                    }
+                }
                 self.refresh(gate);
                 let settings = self.saved_settings();
                 if let Some(session) = &mut self.session
@@ -824,7 +853,10 @@ impl Worker {
         loop {
             let message = shared.inbox.recv_timeout(Duration::from_millis(40));
             // Hold through publish so installation never sees a stale idle snapshot.
-            let _starting = if matches!(message, Ok((_, Request::StartReceiver))) {
+            let _starting = if matches!(
+                message,
+                Ok((_, Request::StartReceiver | Request::Standby(true)))
+            ) {
                 match shared.receiver_start.try_lock() {
                     Ok(guard) => Some(guard),
                     Err(_) => {
@@ -836,7 +868,10 @@ impl Worker {
             } else {
                 None
             };
-            let previous = Connection::from_status(self.status.attached, self.status.recovering);
+            let previous = Connection::from_status(
+                self.status.attached,
+                self.status.recovering && !self.status.standby,
+            );
             let explicit_stop = matches!(message, Ok((_, Request::StopReceiver)));
             self.sync_focus(gate);
             match message {
@@ -860,7 +895,10 @@ impl Worker {
                 last = Instant::now();
             }
             self.publish(shared);
-            let next = Connection::from_status(self.status.attached, self.status.recovering);
+            let next = Connection::from_status(
+                self.status.attached,
+                self.status.recovering && !self.status.standby,
+            );
             if self.status.bundled
                 && !explicit_stop
                 && let Some(message) = previous.message(next)
@@ -874,6 +912,7 @@ impl Worker {
     }
 
     fn publish(&mut self, shared: &Shared) {
+        self.status.standby = self.recovery.as_ref().is_some_and(Recovery::is_standby);
         self.status.recovering = self.recovery.is_some();
         self.status.attached = self.mirror.is_some();
         self.status.layout_pending =

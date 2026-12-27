@@ -12,6 +12,7 @@ import { Guide } from "./Setup";
 import devices from "../assets/devices.svg";
 
 interface Props {
+  standby?: boolean;
   recovering?: boolean;
   help: () => void;
   update: import("react").ReactNode;
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export function Welcome({
+  standby,
   recovering,
   help,
   update,
@@ -42,7 +44,7 @@ export function Welcome({
             <div className="signal">
               <LoaderCircle className="spin" />
             </div>
-            <h1>Reconnecting…</h1>
+            <h1>{standby ? "Starting AirPlay…" : "Reconnecting…"}</h1>
             <p>
               Waiting for the local network and receiver. Choose Stop receiver
               to cancel.
@@ -53,7 +55,13 @@ export function Welcome({
             <div className="signal">
               <Copy aria-hidden="true" />
             </div>
-            <h1>{recovering ? "Reconnect your iPhone" : "On your iPhone"}</h1>
+            <h1>
+              {standby
+                ? "AirPlay ready"
+                : recovering
+                  ? "Reconnect your iPhone"
+                  : "On your iPhone"}
+            </h1>
             <ol className="steps">
               <li>
                 Open <b>Control Center</b>.

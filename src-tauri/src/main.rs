@@ -275,6 +275,9 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
             app.manage(loopback::Audio::default());
             app.manage(Controller::start(window.hwnd()?));
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
+            if tray_ready && preferences::standby_enabled() {
+                app.state::<Controller>().dispatch(Request::Standby(true))?;
+            }
             if !tray_ready
                 || std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--tray"))
             {
@@ -333,6 +336,8 @@ fn main() {
             diagnostics::check_connection,
             preferences::set_notifications,
             preferences::notifications_enabled,
+            preferences::set_standby,
+            preferences::standby_enabled,
             preferences::set_recovery,
             preferences::recovery_enabled,
             updates::check_update,

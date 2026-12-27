@@ -83,6 +83,10 @@ export function Preferences({
       <h2>Connection</h2>
       <section>
         <ConnectionSetting
+          name="standby"
+          label="Keep AirPlay ready in the tray"
+        />
+        <ConnectionSetting
           name="recovery"
           label="Try to reconnect for 90 seconds"
         />
@@ -91,7 +95,11 @@ export function Preferences({
           label="Notify me in the background"
         />
       </section>
-      <p>Disconnect in Nearside to stop retries immediately.</p>
+      <p>
+        Standby advertises Nearside on your network while the app runs. Use it
+        on trusted networks only. Stop receiver pauses it until you connect or
+        restart. Standby takes priority over timed retries.
+      </p>
       <h2>Mouse and trackpad</h2>
       <section>
         <label>
@@ -184,7 +192,7 @@ function ConnectionSetting({
   name,
   label,
 }: {
-  name: "notifications" | "recovery";
+  name: "notifications" | "recovery" | "standby";
   label: string;
 }) {
   const [saving, setSaving] = useState(false);

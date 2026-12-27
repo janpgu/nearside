@@ -1602,6 +1602,23 @@ it("checks local readiness while keeping the receiver and code intact", async ()
   expect(calls).not.toHaveBeenCalledWith("launch");
 });
 
+it("distinguishes tray standby from timed recovery and lets the user stop it", async () => {
+  status.bundled = true;
+  status.standby = status.recovering = true;
+  status.receiverPin = "0421";
+  await render();
+  expect(stage().textContent).toContain("AirPlay ready");
+  expect(button("Connect iPhone")).toBeUndefined();
+  clickLabel("Preferences");
+  expect(document.querySelector("dialog[open]")?.textContent).toContain(
+    "Keep AirPlay ready",
+  );
+  clickLabel("Close preferences");
+  act(() => button("Stop receiver").click());
+  expect(calls).toHaveBeenCalledWith("request", {
+    request: { type: "stopReceiver" },
+  });
+});
 it("offers an explicit stop throughout recovery without issuing a new connect", async () => {
   status.bundled = true;
   status.recovering = true;
@@ -1634,6 +1651,8 @@ it("keeps gesture preferences across launches and saves connection settings sepa
       .find((l) => l.textContent?.includes(name))!
       .querySelector("input")!;
   expect(check("Try to reconnect").checked).toBe(true);
+  await act(async () => check("Keep AirPlay").click());
+  expect(calls).toHaveBeenCalledWith("set_standby", { enabled: false });
   await act(async () => check("Notify me").click());
   expect(calls).toHaveBeenCalledWith("set_notifications", { enabled: true });
   act(() => check("Reverse").click());

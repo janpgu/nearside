@@ -297,7 +297,7 @@ export function App() {
                 <CircleHelp />
               </button>
             )}
-            {status.bundled && !waiting && (
+            {status.bundled && (!waiting || status.standby) && (
               <button
                 className="icon"
                 aria-label="Preferences"
@@ -348,6 +348,7 @@ export function App() {
           <Welcome
             help={() => help.current?.showModal()}
             bundled={status.bundled}
+            standby={status.standby}
             recovering={status.recovering}
             pin={status.receiverPin}
             remembered={status.remembered}
@@ -384,7 +385,7 @@ export function App() {
       {status.attached && feedback && (
         <span className="sr-only">{feedback}</span>
       )}
-      {status.bundled && (live || !waiting) && (
+      {status.bundled && (live || !waiting || status.standby) && (
         <Preferences
           key={live ? "live" : "idle"}
           panel={preferences}

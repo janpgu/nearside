@@ -21,6 +21,8 @@ pub enum Request {
     },
     Detach,
     StartReceiver,
+    #[serde(skip)]
+    Standby(bool),
     Edge {
         side: crate::edge::Edge,
         token: u64,
@@ -90,6 +92,7 @@ impl Request {
             }
             Self::Layout { .. } if bundled => gate.pause(),
             Self::VideoFailed { .. }
+            | Self::Standby(_)
             | Self::Automation(_)
             | Self::Input { .. }
             | Self::Edge { .. }

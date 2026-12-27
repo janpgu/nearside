@@ -48,7 +48,9 @@ pub fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut menu = MenuBuilder::new(app).text("open", "Open Nearside");
     if cfg!(feature = "bundled-receiver") {
-        menu = menu.text("connect", "Connect iPhone");
+        menu = menu
+            .text("connect", "Connect iPhone")
+            .text("stop", "Stop receiver");
     }
     let menu = menu
         .separator()
@@ -76,6 +78,11 @@ pub fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => {
                 let _ = restore(app);
+            }
+            "stop" => {
+                if let Some(controller) = app.try_state::<Controller>() {
+                    let _ = controller.dispatch(Request::StopReceiver);
+                }
             }
             "connect" => {
                 if restore(app).is_ok()
