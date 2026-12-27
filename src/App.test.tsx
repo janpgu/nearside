@@ -1604,32 +1604,45 @@ it("applies scroll preferences and suppresses gestures over preferences", async 
   expect(calls).not.toHaveBeenCalled();
 });
 
-it("freezes just the mirror for OCR and cancels the worker on disconnect", async () => {
-  await liveMirror();
-  const drawImage = vi.fn();
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    drawImage,
-  } as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) =>
-    cb({ arrayBuffer: async () => new ArrayBuffer(16) } as Blob),
-  );
-  const terminate = vi.fn();
-  const postMessage = vi.fn();
-  vi.stubGlobal(
-    "Worker",
-    class {
-      terminate = terminate;
-      postMessage = postMessage;
-    },
-  );
-  clickLabel("Mirror tools");
-  act(() => button("Extract text").click());
-  expect(drawImage).toHaveBeenCalledWith(stage().querySelector("canvas"), 0, 0);
-  await act(async () => button("Read full screen").click());
-  expect(postMessage).toHaveBeenCalledOnce();
-  status.stream = status.token = null;
-  status.attached = false;
-  await tick();
-  expect(terminate).toHaveBeenCalledOnce();
-  expect(document.querySelector(".extract")).toBeNull();
-});
+it.each(["menu", "F4"])(
+  "pauses input, freezes the mirror and cancels OCR on disconnect via %s",
+  async (trigger) => {
+    await liveMirror();
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) =>
+      cb({ arrayBuffer: async () => new ArrayBuffer(16) } as Blob),
+    );
+    const terminate = vi.fn();
+    const postMessage = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminate = terminate;
+        postMessage = postMessage;
+      },
+    );
+    if (trigger === "F4") act(() => press("F4", "F4"));
+    else {
+      clickLabel("Mirror tools");
+      act(() => button("Extract text").click());
+    }
+    expect(calls).toHaveBeenCalledWith("request", {
+      request: { type: "pause" },
+    });
+    expect(drawImage).toHaveBeenCalledWith(
+      stage().querySelector("canvas"),
+      0,
+      0,
+    );
+    await act(async () => button("Read full screen").click());
+    expect(postMessage).toHaveBeenCalledOnce();
+    status.stream = status.token = null;
+    status.attached = false;
+    await tick();
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(document.querySelector(".extract")).toBeNull();
+  },
+);

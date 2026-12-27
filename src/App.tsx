@@ -137,6 +137,7 @@ export function App() {
         recordButton.current?.click();
         break;
       case "extract":
+        send({ type: "pause" });
         if (status.stream !== null) setExtract(status.stream);
         break;
       case "home":
