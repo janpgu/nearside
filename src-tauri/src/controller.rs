@@ -209,9 +209,11 @@ impl Output for Sender<'_> {
     }
 
     fn send(&self, report: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
-        match self.bluetooth.notify(self.revision, report, bytes, || {
-            self.gate.allows(self.stamp, self.mirror.focused(), release)
-        }) {
+        match self
+            .bluetooth
+            .notify(self.revision, report, bytes, release, || {
+                self.gate.allows(self.stamp, self.mirror.focused(), release)
+            }) {
             Ok(true) => {
                 if release
                     && (matches!(report, Report::Mouse | Report::Absolute)
@@ -372,15 +374,17 @@ impl Worker {
                 self.discovery = next;
                 self.restore_control(gate);
             }
-            Err(e) => {
-                self.restore.cancel();
-                self.stop(gate);
-                self.bluetooth = None;
-                self.discovery = Discovery::default();
-                self.status.ticket += 1;
-                self.status.error = Some(e.to_string());
-            }
+            Err(e) => self.bluetooth_failed(gate, e.to_string()),
         }
+    }
+
+    fn bluetooth_failed(&mut self, gate: &Gate, message: String) {
+        self.restore.cancel();
+        self.stop(gate);
+        self.bluetooth = None;
+        self.discovery = Discovery::default();
+        self.status.ticket += 1;
+        self.status.error = Some(message);
     }
 
     fn handle(
@@ -637,6 +641,11 @@ impl Worker {
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
+            }
+            // A timed-out notification may still complete. Retire this link
+            // even if the neutral report retry succeeded.
+            if self.bluetooth.as_ref().is_some_and(Peripheral::timed_out) {
+                self.bluetooth_failed(gate, crate::bluetooth::TIMEOUT_MESSAGE.into());
             }
             if last.elapsed() >= Duration::from_millis(400) {
                 self.refresh(gate);
