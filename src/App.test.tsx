@@ -560,7 +560,11 @@ it("shows the first decoded picture without attaching or sending input", async (
     request: expect.objectContaining({ type: "enable" }),
   });
   clickLabel("Close settings");
-  button("Disconnect").click();
+  calls.mockRejectedValueOnce(new Error("Disconnect unavailable"));
+  await act(async () => button("Disconnect").click());
+  expect(closeDecoder).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Disconnect unavailable");
+  await act(async () => button("Disconnect").click());
   expect(closeDecoder).toHaveBeenCalledOnce();
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "stopReceiver" },

@@ -126,12 +126,16 @@ export function App() {
         command.type !== "pause"
       )
         setError("");
-      if (command.type === "stopReceiver") stopVideo.current?.();
+      // Keep reading until Rust accepts disconnect. Capture the old decoder
+      // so a delayed reply cannot close a replacement stream.
+      const stop = command.type === "stopReceiver" ? stopVideo.current : null;
       if (command.type === "bluetooth") setPending(true);
-      void request(command).catch((e: unknown) => {
-        setPending(false);
-        setError(String(e));
-      });
+      void request(command)
+        .then(() => stop?.())
+        .catch((e: unknown) => {
+          setPending(false);
+          setError(String(e));
+        });
     },
     [cancelHover],
   );

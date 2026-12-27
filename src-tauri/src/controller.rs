@@ -5,6 +5,7 @@ use crate::{
 use nearside::{
     approval::{self, Approval, Restore, View},
     control::{Display, Request},
+    inbox::Inbox,
     input::{Mode, Output, SendError, Session, Settings},
     reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
@@ -18,8 +19,7 @@ use std::{
     fmt::Write,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
     time::{Duration, Instant},
@@ -55,7 +55,7 @@ pub struct Status {
 #[derive(Default)]
 struct Shared {
     gate: Gate,
-    closing: AtomicBool,
+    inbox: Inbox,
     status: Mutex<Status>,
     video: Mutex<Option<(u64, Arc<Video>)>>,
 }
@@ -63,32 +63,30 @@ struct Shared {
 pub struct Controller {
     handle: isize,
     shared: Arc<Shared>,
-    sender: SyncSender<(Stamp, Request)>,
     stopped: Mutex<Receiver<()>>,
 }
 
 impl Controller {
     pub fn start(window: HWND) -> Self {
         let shared = Arc::new(Shared::default());
-        let (sender, receiver) = mpsc::sync_channel(12);
         let (finished, stopped) = mpsc::channel();
         let state = shared.clone();
         let handle = window.0 as isize;
         thread::spawn(move || {
             // Keep synchronous WinRT waits off the WebView's STA.
             if let Err(e) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+                state.inbox.close();
                 state.status.lock().unwrap().error =
                     Some(format!("Windows Runtime unavailable: {e}"));
                 return;
             }
-            Worker::default().run(HWND(handle as *mut _), state, receiver);
+            Worker::default().run(HWND(handle as *mut _), &state);
             unsafe { RoUninitialize() };
             let _ = finished.send(());
         });
         Self {
             handle,
             shared,
-            sender,
             stopped: Mutex::new(stopped),
         }
     }
@@ -102,7 +100,7 @@ impl Controller {
     }
 
     pub fn shutdown(&self) {
-        self.shared.closing.store(true, Ordering::Release);
+        self.shared.inbox.close();
         self.revoke();
         // Allow a final lift without waiting indefinitely on an unresponsive driver.
         let _ = self
@@ -151,10 +149,17 @@ impl Controller {
             self.pause();
             return Ok(());
         }
-        self.sender.try_send((stamp, request)).map_err(|_| {
+        self.shared.inbox.send(stamp, request).map_err(|message| {
             self.revoke();
-            "Input stopped. The Windows worker is busy or unavailable.".into()
+            message.into()
         })
+    }
+}
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        self.revoke();
+        self.shared.inbox.close();
     }
 }
 
@@ -603,7 +608,7 @@ impl Worker {
         Ok(())
     }
 
-    fn run(mut self, window: HWND, shared: Arc<Shared>, receiver: Receiver<(Stamp, Request)>) {
+    fn run(mut self, window: HWND, shared: &Shared) {
         self.status.bundled = cfg!(feature = "bundled-receiver");
         if self.status.bundled {
             self.approval = Approval::load();
@@ -611,10 +616,7 @@ impl Worker {
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
-            let message = receiver.recv_timeout(Duration::from_millis(40));
-            if shared.closing.load(Ordering::Acquire) {
-                break;
-            }
+            let message = shared.inbox.recv_timeout(Duration::from_millis(40));
             self.sync_focus(gate);
             match message {
                 Ok((stamp, request)) => {

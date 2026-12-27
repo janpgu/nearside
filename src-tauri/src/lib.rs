@@ -4,6 +4,7 @@ pub mod control;
 pub mod descriptor;
 pub mod edge;
 pub mod geometry;
+pub mod inbox;
 pub mod input;
 pub mod reports;
 pub mod runtime;
