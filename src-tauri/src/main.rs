@@ -10,6 +10,8 @@ mod bluetooth;
 #[cfg(windows)]
 mod controller;
 #[cfg(windows)]
+mod launcher;
+#[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
 mod receiver;

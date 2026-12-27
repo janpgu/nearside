@@ -1,5 +1,5 @@
 //! One local client per explicit invitation. A new client never inherits a grant.
-use crate::automation::Permit;
+use crate::automation::{Call, Permit};
 use serde::Serialize;
 use std::{
     sync::{
@@ -24,8 +24,22 @@ pub struct Frame {
     pub height: i32,
 }
 
+#[derive(Clone, Serialize)]
+pub struct Launcher {
+    pub name: String,
+    pub digest: String,
+}
+
+pub struct Grant {
+    pub control: bool,
+    pub minutes: u16,
+}
+
 #[derive(Serialize)]
 pub struct Status {
+    launcher: Option<Launcher>,
+    remaining: Option<u64>,
+    activity: Option<&'static str>,
     id: u64,
     code: Option<String>,
     access: Option<&'static str>,
@@ -37,6 +51,8 @@ struct Link {
     stream: u64,
     token: u64,
     code: Option<String>,
+    launcher: Option<Launcher>,
+    activity: Option<(&'static str, Instant)>,
     deadline: Instant,
     permit: Option<Arc<Permit>>,
     frame: Option<(Frame, oneshot::Sender<Vec<u8>>)>,
@@ -64,6 +80,8 @@ impl Hub {
             stream,
             token,
             code: None,
+            launcher: None,
+            activity: None,
             deadline: Instant::now() + Duration::from_secs(90),
             permit: None,
             frame: None,
@@ -89,11 +107,43 @@ impl Hub {
         self.0.lock().unwrap().take_if(|s| s.id == id);
     }
 
+    pub fn connected(&self, id: u64, launcher: Option<Launcher>) {
+        if let Some(s) = self.0.lock().unwrap().as_mut().filter(|s| s.id == id) {
+            s.launcher = launcher;
+        }
+    }
+
+    pub fn activity(&self, id: u64, call: &Call) {
+        let label = match call {
+            Call::GetStatus {} => return,
+            Call::Screenshot {} => "Viewing",
+            Call::Tap { .. } => "Tapping",
+            Call::Swipe { .. } => "Swiping",
+            Call::Home {} | Call::AppSwitcher {} => "Navigating",
+            Call::PressKey { .. } | Call::TypeText { .. } => "Typing",
+        };
+        if let Some(s) = self
+            .0
+            .lock()
+            .unwrap()
+            .as_mut()
+            .filter(|s| s.id == id && s.permit.is_some())
+        {
+            s.activity = Some((label, Instant::now()));
+        }
+    }
+
     pub fn status(&self) -> Option<Status> {
         let slot = self.0.lock().unwrap();
         let s = slot.as_ref()?;
         Some(Status {
             id: s.id,
+            launcher: s.launcher.clone(),
+            remaining: s.permit.as_ref().map(|p| p.remaining()),
+            activity: s
+                .activity
+                .filter(|(_, when)| when.elapsed() < Duration::from_secs(2))
+                .map(|(label, _)| label),
             code: s.code.clone(),
             access: s
                 .permit
@@ -121,7 +171,7 @@ impl Hub {
         &self,
         id: u64,
         code: &str,
-        control: bool,
+        grant: Grant,
         stream: Option<u64>,
         token: u64,
         armed: bool,
@@ -138,10 +188,18 @@ impl Hub {
                     && s.permit.is_none()
             })
             .ok_or(CLOSED)?;
-        if control && !armed {
+        if !matches!(grant.minutes, 10 | 30 | 60 | 120) {
+            return Err("Choose an available session length.");
+        }
+        if grant.control && !armed {
             return Err("Enable phone control first.");
         }
-        s.permit = Some(Arc::new(Permit::new(s.stream, s.token, control)));
+        s.permit = Some(Arc::new(Permit::new(
+            s.stream,
+            s.token,
+            grant.control,
+            Duration::from_secs(u64::from(grant.minutes) * 60),
+        )));
         s.code = None;
         Ok(())
     }
@@ -194,7 +252,58 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::{Call, Job};
+    use crate::automation::Job;
+    fn grant(control: bool) -> Grant {
+        Grant {
+            control,
+            minutes: 10,
+        }
+    }
+
+    #[test]
+    fn duration_is_bounded_and_activity_never_contains_typed_data() {
+        let hub = Hub::default();
+        let id = hub.start(1, 2).unwrap();
+        let code = hub.identify(id).unwrap();
+        for minutes in [0, 11, 121, u16::MAX] {
+            assert!(
+                hub.approve(
+                    id,
+                    &code,
+                    Grant {
+                        control: true,
+                        minutes
+                    },
+                    Some(1),
+                    2,
+                    true
+                )
+                .is_err()
+            );
+        }
+        hub.approve(
+            id,
+            &code,
+            Grant {
+                control: true,
+                minutes: 60,
+            },
+            Some(1),
+            2,
+            true,
+        )
+        .unwrap();
+        hub.activity(
+            id,
+            &Call::TypeText {
+                text: "private".into(),
+            },
+        );
+        let status = hub.status().unwrap();
+        assert_eq!(status.activity, Some("Typing"));
+        assert!((3598..=3600).contains(&status.remaining.unwrap()));
+        assert!(!serde_json::to_string(&status).unwrap().contains("private"));
+    }
 
     #[test]
     fn approval_is_scoped_to_the_session_stream_and_control_token() {
@@ -211,11 +320,21 @@ mod tests {
             (Some(1), 4, true),
             (Some(1), 2, false),
         ] {
-            assert!(hub.approve(id, &code, true, stream, token, armed).is_err());
+            assert!(
+                hub.approve(id, &code, grant(true), stream, token, armed)
+                    .is_err()
+            );
         }
-        assert!(hub.approve(id, "invalid", true, Some(1), 2, true).is_err());
-        hub.approve(id, &code, false, Some(1), 2, false).unwrap();
-        assert!(hub.approve(id, &code, true, Some(1), 2, true).is_err());
+        assert!(
+            hub.approve(id, "invalid", grant(true), Some(1), 2, true)
+                .is_err()
+        );
+        hub.approve(id, &code, grant(false), Some(1), 2, false)
+            .unwrap();
+        assert!(
+            hub.approve(id, &code, grant(true), Some(1), 2, true)
+                .is_err()
+        );
         let (done, _rx) = oneshot::channel();
         let job = Job {
             call: Call::Home {},
@@ -233,7 +352,10 @@ mod tests {
         hub.finish(id);
         assert!(hub.current(next, Some(1), 2));
         assert!(hub.permit(next).is_none());
-        assert!(hub.approve(id, &code, false, Some(1), 2, true).is_err());
+        assert!(
+            hub.approve(id, &code, grant(false), Some(1), 2, true)
+                .is_err()
+        );
     }
 
     #[test]
@@ -245,7 +367,7 @@ mod tests {
         let hub = Hub::default();
         let id = hub.start(1, initial.token).unwrap();
         let code = hub.identify(id).unwrap();
-        hub.approve(id, &code, true, Some(1), initial.token, true)
+        hub.approve(id, &code, grant(true), Some(1), initial.token, true)
             .unwrap();
         let (done, _rx) = oneshot::channel();
         let job = Job {
@@ -280,7 +402,8 @@ mod tests {
         let connect = || {
             let id = hub.start(1, 2).unwrap();
             let code = hub.identify(id).unwrap();
-            hub.approve(id, &code, true, Some(1), 2, true).unwrap();
+            hub.approve(id, &code, grant(true), Some(1), 2, true)
+                .unwrap();
             id
         };
         let id = connect();
@@ -313,6 +436,9 @@ mod tests {
         let code = hub.identify(id).unwrap();
         hub.0.lock().unwrap().as_mut().unwrap().deadline = Instant::now();
         assert!(!hub.current(id, Some(1), 2));
-        assert!(hub.approve(id, &code, true, Some(1), 2, true).is_err());
+        assert!(
+            hub.approve(id, &code, grant(true), Some(1), 2, true)
+                .is_err()
+        );
     }
 }

@@ -4,6 +4,9 @@ import type { Display, Monitor } from "./sizing";
 
 export interface Status {
   agent?: {
+    launcher?: { name: string; digest: string } | null;
+    remaining?: number | null;
+    activity?: string | null;
     id: number;
     code: string | null;
     access: "view" | "control" | null;

@@ -1228,6 +1228,7 @@ it("starts MCP only on request and asks before allowing control", async () => {
   expect(calls).toHaveBeenCalledWith("approve_agent", {
     id: 5,
     code: "012345",
+    minutes: 10,
     control: false,
   });
   status.agent.access = "view";
@@ -1235,6 +1236,34 @@ it("starts MCP only on request and asks before allowing control", async () => {
   await tick();
   await act(async () => button("Stop MCP").click());
   expect(calls).toHaveBeenCalledWith("stop_agent");
+});
+
+it("recalls a launcher's duration without granting it access", async () => {
+  await liveMirror();
+  localStorage.setItem(
+    "nearside.mcp.launcher",
+    JSON.stringify({ digest: "test", minutes: 60 }),
+  );
+  status.agent = {
+    id: 6,
+    code: "123456",
+    access: null,
+    frame: null,
+    launcher: { name: "Test.exe", digest: "test" },
+  };
+  await tick();
+  expect(document.body.textContent).toContain("Test.exe (remembered)");
+  expect(
+    document.querySelector<HTMLSelectElement>("dialog[open] select")?.value,
+  ).toBe("60");
+  expect(calls.mock.calls.some(([name]) => name === "approve_agent")).toBe(
+    false,
+  );
+  status.agent.access = "control";
+  status.agent.activity = "Typing";
+  await tick();
+  expect(button("Stop MCP").textContent).toContain("Typing");
+  localStorage.removeItem("nearside.mcp.launcher");
 });
 
 it("keeps approved MCP control on blur while ignoring manual keystrokes", async () => {
