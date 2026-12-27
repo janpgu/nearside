@@ -275,6 +275,7 @@ export function App() {
                     )}
                   </button>
                   <RecordButton
+                    stats={stats}
                     ref={recordButton}
                     options={recording}
                     key={status.stream}

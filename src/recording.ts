@@ -1,4 +1,5 @@
 import { defaults, encoding } from "./recordOptions";
+import type { FrameStats } from "./video";
 import { MirrorAudio } from "./recordAudio";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
@@ -15,8 +16,10 @@ export function fitFrame(
   );
   const w = source.width * scale,
     h = source.height * scale;
-  context.fillStyle = "black";
-  context.fillRect(0, 0, output.width, output.height);
+  if (w < output.width || h < output.height) {
+    context.fillStyle = "black";
+    context.fillRect(0, 0, output.width, output.height);
+  }
   context.drawImage(
     source,
     (output.width - w) / 2,
@@ -33,6 +36,7 @@ export function record(
   saving?: () => void,
   started?: () => void,
   options = defaults,
+  stats?: FrameStats | null,
 ) {
   const target = document.createElement("canvas");
   const context = target.getContext("2d", { alpha: false });
@@ -44,7 +48,17 @@ export function record(
   target.height = source.height + (source.height % 2);
   let sound: MirrorAudio | undefined;
   const media = target.captureStream(30);
-  const draw = () => fitFrame(source, target, context);
+  let previous: number | undefined;
+  let lastDraw = -Infinity;
+  const draw = () => {
+    // AirPlay can stop sending on a still screen. Refresh occasionally so
+    // MediaRecorder still timestamps the stationary tail of a clip.
+    const now = performance.now();
+    if (stats && previous === stats.totalFrames && now - lastDraw < 250) return;
+    fitFrame(source, target, context);
+    previous = stats?.totalFrames;
+    lastDraw = now;
+  };
   let timer: number | undefined;
   let recorder: MediaRecorder | undefined;
   let stopped = false;
