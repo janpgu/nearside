@@ -1,0 +1,168 @@
+import { useState, useEffect, type RefObject } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { X } from "lucide-react";
+import { OutputPicker } from "./AudioControls";
+
+const key = "nearside.gestures";
+export interface Gestures {
+  speed: number;
+  reverse: boolean;
+  swipe: boolean;
+}
+const defaults: Gestures = { speed: 1, reverse: false, swipe: true };
+
+function load(): Gestures {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (
+      saved &&
+      [0.5, 1, 1.5].includes(saved.speed) &&
+      typeof saved.reverse === "boolean" &&
+      typeof saved.swipe === "boolean"
+    )
+      return { speed: saved.speed, reverse: saved.reverse, swipe: saved.swipe };
+  } catch {
+    // The WebView can deny local storage.
+  }
+  return defaults;
+}
+
+export function useGestures() {
+  const [values, set] = useState(load);
+  const [problem, setProblem] = useState("");
+  function change(patch: Partial<Gestures>) {
+    const next = { ...values, ...patch };
+    set(next);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+      setProblem("");
+    } catch {
+      setProblem("These changes will last until Nearside closes.");
+    }
+  }
+  return { values, change, problem };
+}
+
+export function Preferences({
+  panel,
+  live,
+  gestures,
+  restoreFocus,
+}: {
+  panel: RefObject<HTMLDialogElement | null>;
+  live: boolean;
+  gestures: ReturnType<typeof useGestures>;
+  restoreFocus: () => void;
+}) {
+  const { values, change, problem } = gestures;
+  return (
+    <dialog
+      ref={panel}
+      className="preferences"
+      aria-label="Preferences"
+      onClose={restoreFocus}
+    >
+      <div className="size-title">
+        <strong>Preferences</strong>
+        <button
+          className="icon"
+          aria-label="Close preferences"
+          onClick={() => panel.current?.close()}
+        >
+          <X />
+        </button>
+      </div>
+      <h2>Connection</h2>
+      <section>
+        <ConnectionSetting
+          name="recovery"
+          label="Try to reconnect for 90 seconds"
+        />
+        <ConnectionSetting
+          name="notifications"
+          label="Notify me in the background"
+        />
+      </section>
+      <p>Disconnect in Nearside to stop retries immediately.</p>
+      <h2>Mouse and trackpad</h2>
+      <section>
+        <label>
+          Scroll speed
+          <select
+            value={values.speed}
+            onChange={(event) => change({ speed: Number(event.target.value) })}
+          >
+            <option value="0.5">Slower</option>
+            <option value="1">Standard</option>
+            <option value="1.5">Faster</option>
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={values.reverse}
+            onChange={(e) => change({ reverse: e.target.checked })}
+          />
+          Reverse vertical scrolling
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={values.swipe}
+            onChange={(e) => change({ swipe: e.target.checked })}
+          />
+          Two-finger horizontal swipes
+        </label>
+      </section>
+      <p>Speed applies to Precise and Pointer. Swipe in Precise or Zoom tap.</p>
+      {problem && <p role="alert">{problem}</p>}
+      <h2>Sound</h2>
+      <section>
+        <OutputPicker live={live} />
+      </section>
+    </dialog>
+  );
+}
+
+function ConnectionSetting({
+  name,
+  label,
+}: {
+  name: "notifications" | "recovery";
+  label: string;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [enabled, setEnabled] = useState<boolean>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    void invoke<boolean>(name + "_enabled")
+      .then(setEnabled)
+      .catch((e) => setProblem(String(e)));
+  }, [name]);
+  return (
+    <>
+      <label>
+        <input
+          type="checkbox"
+          checked={enabled ?? false}
+          disabled={saving || enabled === undefined}
+          onChange={async (event) => {
+            const next = event.target.checked;
+            setSaving(true);
+            try {
+              await invoke("set_" + name, { enabled: next });
+              setEnabled(next);
+              setProblem("");
+            } catch (e) {
+              setProblem(String(e));
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
+        {label}
+      </label>
+      {problem && <p role="alert">{problem}</p>}
+    </>
+  );
+}

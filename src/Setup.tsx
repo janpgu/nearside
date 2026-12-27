@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, Activity } from "lucide-react";
 import type { Status } from "./bridge";
@@ -141,44 +141,5 @@ export function Diagnostics({ status }: { status: Status }) {
         </div>
       )}
     </div>
-  );
-}
-
-export function ConnectionSetting({
-  name,
-  label,
-}: {
-  name: "notifications" | "recovery";
-  label: string;
-}) {
-  const [enabled, setEnabled] = useState<boolean>();
-  const [problem, setProblem] = useState("");
-  useEffect(() => {
-    void invoke<boolean>(name + "_enabled")
-      .then(setEnabled)
-      .catch((e) => setProblem(String(e)));
-  }, [name]);
-  return (
-    <>
-      <label>
-        <input
-          type="checkbox"
-          checked={enabled ?? false}
-          disabled={enabled === undefined}
-          onChange={async (event) => {
-            const next = event.target.checked;
-            try {
-              await invoke("set_" + name, { enabled: next });
-              setEnabled(next);
-              setProblem("");
-            } catch (e) {
-              setProblem(String(e));
-            }
-          }}
-        />
-        {label}
-      </label>
-      {problem && <p role="alert">{problem}</p>}
-    </>
   );
 }

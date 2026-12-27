@@ -3,16 +3,25 @@ import { area } from "./bridge";
 import { useConnection } from "./useConnection";
 import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
-import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
+import {
+  Settings as Gear,
+  Camera,
+  CircleHelp,
+  Link2,
+  Unlink,
+  Square,
+  X,
+} from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
-import { AudioControls, OutputPicker } from "./AudioControls";
+import { Preferences, useGestures } from "./Preferences";
+import { AudioControls } from "./AudioControls";
 import { RecordButton } from "./RecordButton";
 import { AgentButton, AgentSession } from "./Agent";
 import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { useUpdates } from "./useUpdates";
 import { PerformancePanel } from "./PerformancePanel";
-import { ConnectionSetting, Diagnostics, Guide } from "./Setup";
+import { Diagnostics, Guide } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -37,8 +46,10 @@ export function App() {
     dispatch,
     connect,
   } = useConnection();
+  const preferences = useRef<HTMLDialogElement>(null);
+  const gestures = useGestures();
   const { stage, armed, paused, precise, bindings, send, input, focusMirror } =
-    useMirrorInput(status, settings, dispatch);
+    useMirrorInput(status, settings, dispatch, gestures.values);
   const updates = useUpdates(status.updates === true);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
@@ -209,7 +220,17 @@ export function App() {
                   stream={status.stream}
                   send={send}
                 />
-                <OutputPicker live />
+                <div className="tool-group">
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.closest("dialog")?.close();
+                      preferences.current?.showModal();
+                    }}
+                  >
+                    <Gear />
+                    Preferences
+                  </button>
+                </div>
                 <Diagnostics status={status} />
                 {stats && (
                   <PerformancePanel key={status.stream} stats={stats} />
@@ -260,6 +281,16 @@ export function App() {
                 onClick={() => help.current?.showModal()}
               >
                 <CircleHelp />
+              </button>
+            )}
+            {status.bundled && !waiting && (
+              <button
+                className="icon"
+                aria-label="Preferences"
+                title="Preferences"
+                onClick={() => preferences.current?.showModal()}
+              >
+                <Gear />
               </button>
             )}
           </>
@@ -339,6 +370,15 @@ export function App() {
       {status.attached && feedback && (
         <span className="sr-only">{feedback}</span>
       )}
+      {status.bundled && (live || !waiting) && (
+        <Preferences
+          key={live ? "live" : "idle"}
+          panel={preferences}
+          live={live}
+          gestures={gestures}
+          restoreFocus={focusMirror}
+        />
+      )}
       {simple && status.bundled && (
         <dialog ref={help} aria-label="Connection help">
           <div className="help">
@@ -354,18 +394,6 @@ export function App() {
             </div>
             <Diagnostics status={status} />
             <Guide replay />
-            {!waiting && (
-              <>
-                <ConnectionSetting
-                  name="recovery"
-                  label="Reopen the receiver for 90 seconds after a live mirror ends"
-                />
-                <ConnectionSetting
-                  name="notifications"
-                  label="Show Windows notifications when mirroring changes in the background"
-                />
-              </>
-            )}
             <h2>Mirror your screen</h2>
             <p>
               Connect both devices to the same trusted network. Ethernet works

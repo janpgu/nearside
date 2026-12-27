@@ -7,7 +7,7 @@ import {
   LockKeyhole,
   Wifi,
 } from "lucide-react";
-import { OutputPicker } from "./AudioControls";
+
 import { Guide } from "./Setup";
 import devices from "../assets/devices.svg";
 
@@ -121,7 +121,7 @@ export function Welcome({
             )}
           </>
         )}
-        {bundled && !pin && !recovering && <OutputPicker />}
+
         {update}
         {problem && (
           <p role="alert" className="error">
