@@ -5,6 +5,7 @@ use crate::{
 use nearside::{
     approval::{self, Approval, Restore, View},
     automation::{self, Job},
+    connection::Connection,
     control::{Display, Request},
     inbox::Inbox,
     input::{Mode, Output, SendError, Session, Settings},
@@ -444,7 +445,7 @@ impl Worker {
             let failure = receiver.check().err();
             let lost = self.network.offline() && (self.mirror.is_some() || self.recovery.is_some());
             if lost || receiver.video.ended() || failure.is_some() {
-                if self.mirror.is_some() && crate::preferences::auto_recover() {
+                if self.mirror.is_some() && crate::preferences::recovery_enabled() {
                     self.recovery = Some(Recovery::new(Instant::now(), self.bluetooth.is_some()));
                 }
                 self.disconnect(gate);
@@ -808,6 +809,8 @@ impl Worker {
             } else {
                 None
             };
+            let previous = Connection::from_status(self.status.attached, self.status.recovering);
+            let explicit_stop = matches!(message, Ok((_, Request::StopReceiver)));
             self.sync_focus(gate);
             match message {
                 Ok((stamp, request)) => {
@@ -830,6 +833,14 @@ impl Worker {
                 last = Instant::now();
             }
             self.publish(shared);
+            let next = Connection::from_status(self.status.attached, self.status.recovering);
+            if self.status.bundled
+                && !explicit_stop
+                && let Some(message) = previous.message(next)
+                && unsafe { GetForegroundWindow() } != window
+            {
+                crate::notifications::notify(message);
+            }
         }
         self.stop(gate);
         self.receiver = None;

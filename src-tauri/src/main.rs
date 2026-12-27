@@ -16,6 +16,8 @@ mod diagnostics;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
+mod notifications;
+#[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
 mod preferences;
@@ -286,6 +288,8 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             diagnostics::check_connection,
+            preferences::set_notifications,
+            preferences::notifications_enabled,
             preferences::set_recovery,
             preferences::recovery_enabled,
             updates::check_update,

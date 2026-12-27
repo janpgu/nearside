@@ -144,14 +144,20 @@ export function Diagnostics({ status }: { status: Status }) {
   );
 }
 
-export function RecoverySetting() {
+export function ConnectionSetting({
+  name,
+  label,
+}: {
+  name: "notifications" | "recovery";
+  label: string;
+}) {
   const [enabled, setEnabled] = useState<boolean>();
   const [problem, setProblem] = useState("");
   useEffect(() => {
-    void invoke<boolean>("recovery_enabled")
+    void invoke<boolean>(name + "_enabled")
       .then(setEnabled)
       .catch((e) => setProblem(String(e)));
-  }, []);
+  }, [name]);
   return (
     <>
       <label>
@@ -162,7 +168,7 @@ export function RecoverySetting() {
           onChange={async (event) => {
             const next = event.target.checked;
             try {
-              await invoke("set_recovery", { enabled: next });
+              await invoke("set_" + name, { enabled: next });
               setEnabled(next);
               setProblem("");
             } catch (e) {
@@ -170,7 +176,7 @@ export function RecoverySetting() {
             }
           }}
         />
-        Reopen the receiver for 90 seconds after a live mirror ends
+        {label}
       </label>
       {problem && <p role="alert">{problem}</p>}
     </>

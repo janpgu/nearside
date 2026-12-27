@@ -8,6 +8,7 @@ AutoCloseWindow true
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
+!define NOTIFYKEY "Software\Classes\AppUserModelId\app.nearside.desktop"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Nearside"
 
 !include LogicLib.nsh
@@ -60,6 +61,7 @@ Section
   File /r "${STAGE}/*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Nearside.lnk" "$INSTDIR\Nearside.exe"
+  WriteRegStr HKCU "${NOTIFYKEY}" "DisplayName" "Nearside"
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "Nearside"
   WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\Nearside.exe"
@@ -82,6 +84,7 @@ Section "Uninstall"
   !insertmacro PrepareUpdate
   Delete "$SMPROGRAMS\Nearside.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Nearside"
+  DeleteRegKey HKCU "${NOTIFYKEY}"
   DeleteRegKey HKCU "${REGKEY}"
   !include "${MANIFEST}"
   Delete "$INSTDIR\Uninstall.exe"
