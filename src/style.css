@@ -947,6 +947,12 @@ main.compact {
   color: var(--muted);
   font-size: 13px;
 }
+.performance {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.performance summary,
 .output-picker summary {
   cursor: pointer;
   padding: 8px 0;
