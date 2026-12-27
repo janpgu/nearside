@@ -261,6 +261,10 @@ export function useMirrorInput(
     if (armed) stage.current?.focus({ preventScroll: true });
   }
 
+  // Chromium may navigate on release, before auxclick reaches the stage.
+  function preventHistory(event: { button: number; preventDefault(): void }) {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  }
   const bindings: HTMLAttributes<HTMLDivElement> = {
     onKeyDown: key,
     onKeyUp(event) {
@@ -270,16 +274,11 @@ export function useMirrorInput(
       rightAlt.current = false;
     },
     onPointerDown: down,
-    onAuxClick(e) {
-      if (
-        armed &&
-        ((e.button === 3 && gestures.back !== "off") ||
-          (e.button === 4 && gestures.forward !== "off"))
-      )
-        e.preventDefault();
-    },
+    onAuxClick: preventHistory,
+    onMouseUp: preventHistory,
     onPointerMove: move,
     onPointerUp(e) {
+      preventHistory(e);
       if (!e.isPrimary || e.button !== 0) return;
       if (precise && hoverTimer.current !== undefined)
         input({ type: "move", point: point(e) });

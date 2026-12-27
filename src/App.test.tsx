@@ -1720,17 +1720,18 @@ it("sends one assigned side action per mouse press only in a focused live mirror
   await liveMirror();
   localStorage.removeItem("nearside.gestures");
   function side(button: number, pointerType = "mouse") {
-    for (const type of ["pointerdown", "pointerup", "auxclick"]) {
-      stage().dispatchEvent(
-        new PointerEvent(type, {
-          bubbles: true,
-          isPrimary: true,
-          pointerType,
-          button,
-          clientX: 60,
-          clientY: 100,
-        }),
-      );
+    for (const type of ["pointerdown", "pointerup", "mouseup", "auxclick"]) {
+      const event = new PointerEvent(type, {
+        cancelable: true,
+        bubbles: true,
+        isPrimary: true,
+        pointerType,
+        button,
+        clientX: 60,
+        clientY: 100,
+      });
+      stage().dispatchEvent(event);
+      if (pointerType === "mouse") expect(event.defaultPrevented).toBe(true);
     }
   }
   side(3);
