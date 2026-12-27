@@ -33,7 +33,7 @@ Open **…** in the live mirror header. **Always on top** pins the window. **Bor
 
 **Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside**, without window controls or desktop content. Windows may redirect Pictures or Videos to a synced folder.
 
-**Record screen** captures just the mirror as video-only WebM in **Videos → Nearside**. The first frame sets the recording size. Rotating or folding fits the new picture inside it. Click the red **Stop** button and wait for the save confirmation before closing Nearside. Disconnecting ends the recording. Minimized windows may drop frames and abrupt exits can leave partial files. Verify a short recording on your WebView2 version before relying on it.
+**Record screen** captures just the mirror as video-only WebM in **Videos → Nearside**. The first frame sets the recording size. Rotating or folding fits the new picture inside it. Click **Stop**, disconnect or close Nearside to save. Closing waits for the final video data. If saving fails, the window stays open with an error. If saving stalls, try closing again after 10 seconds for the option to exit with an incomplete file. Minimized windows may drop frames and abrupt exits can leave partial files. Verify a short recording on your WebView2 version before relying on it.
 
 **Pointer entry** (experimental) appears in Precise mode with Control on. Choose **Left** or **Right**, close the tools and keep Nearside focused. Hold the cursor at the selected monitor edge for about a quarter second, away from the corners. The right edge enters the left side of the picture and vice versa, at the same relative height. Move out normally. It never clicks or brings Nearside forward. Use an outside edge on multi-monitor setups. Switching apps pauses detection. Turning off control resets the choice.
 
@@ -68,8 +68,9 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 - Connect twice. Check for one window, audio, automatic video and control on the second connection. Try another sender or another Bluetooth subscriber, then repeat after **Forget control**. Each should require explicit approval. Confirm that disconnecting stops the receiver.
 - Scroll continuously and press **Esc**. Verify that input stops and stays off after switching windows. Enable control again and choose **Disconnect** during a scroll. Confirm UxPlay exits and the next connection starts normally.
 - Press **F11**, reveal both toolbars and drag the grip. Pin the mirror, switch apps and verify that typing and pointer entry pause. Press **Esc** with the picture focused and verify that pointer entry resets. Disconnect and check that the title bar returns and the window unpins.
-- Mute and restore mirror volume while another Windows app plays sound. Capture a PNG with **F8** and record a short rotation or fold. Play the WebM and check that it is silent, keeps the picture in proportion and excludes the desktop and toolbars.
+- Mute and restore mirror volume while another Windows app plays sound. Capture a PNG with **F8** and record a short rotation or fold. Play the WebM and check that it is silent, keeps the picture in proportion and excludes the desktop and toolbars. Repeat with Alt+F4 during recording and check that the final movement plays back.
 - Click **7**, **9** and **÷** in Calculator, then test Shift, arrows, space, Enter and Backspace in a blank note. On a Swiss German keyboard, check Y/Z, äöü, accented letters and AltGr symbols. Switch windows while holding AltGr, release it and check that typing resumes normally. Try a long press, a drag and scrolling in both directions. **Home** sends the consumer Menu usage once and **App switcher** twice. Both need a consumer subscription. iOS behavior may vary.
+- Interrupt Bluetooth during a drag or rapid scrolling. Verify that video continues, control stops and old clicks never replay. Select **Start Bluetooth** and re-enable input to recover.
 - If the PC is missing from iPhone Bluetooth settings, check that the desktop's external Wi-Fi/Bluetooth antenna is attached, even on Ethernet. Connecting the antenna resolved discovery on the test PC. Keep one instance of Nearside open and check **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.
 - If the iPhone says **Connected** but Nearside still asks you to select the PC, check for a second entry with the PC's name in **Settings → Bluetooth**. Both entries may need pairing. Only accept requests you can verify on your own devices.
 - Nearside publishes the [Bluetooth HID profile’s Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/hogp_v1-2_1777405843/HOGP_v1.2/out/en/index-en.html) where supported. Its fixed 100% represents the externally powered virtual accessory. Nearside reads neither device’s battery. If Windows blocks the Battery Service, Nearside still attempts HID alone.
@@ -113,9 +114,9 @@ UxPlay manages its own pairing key and terminal output.
 | Desktop input | [useMirrorInput](src/useMirrorInput.ts) handles focus, layout, physical keys, pointer events and scroll timing. [Controls](src/Controls.tsx) keeps unsaved settings local to the current connection. |
 | Consent and device state | The [Windows worker](src-tauri/src/controller.rs) owns the receiver, Bluetooth peripheral and active input session. It publishes the video handle and status together. [Approval](src-tauri/src/approval.rs) binds one AirPlay sender to one paired Bluetooth device. |
 | Input delivery | The [queue](src-tauri/src/inbox.rs) accepts Esc and Disconnect even when busy. [Focus checks](src-tauri/src/safety.rs) invalidate old gestures immediately. [Bluetooth](src-tauri/src/bluetooth.rs) checks the paired subscriber again before sending. Only releases can be retried. |
-| Capture | [Recording](src/recording.ts) encodes the mirror canvas. [Rust](src-tauri/src/capture.rs) chooses the destination and checks recording IDs before writing. |
+| Capture | [Recording](src/recording.ts) encodes the mirror canvas. [Rust](src-tauri/src/capture.rs) chooses the destination and checks recording IDs before writing. The [window handler](src-tauri/src/recording.rs) asks the encoder to stop and defers close until the final write finishes. |
 
-Keep blocking Windows operations outside the snapshot lock. A queued command has been accepted for processing. Read the next session status to confirm its effect. The worker serializes Bluetooth operations, so a slow driver can delay the final release or shutdown even after new input has been disabled.
+Keep blocking Windows operations outside the snapshot lock. A queued command has been accepted for processing. Read the next session status to confirm its effect. The worker waits up to 3 seconds per Bluetooth setup or discovery operation and 200 ms per input notification. A notification timeout stops new presses and allows up to 200 ms total for neutral reports before retiring the link. Windows cancellation is best effort. A report already submitted may still arrive, and synchronous driver calls can still block.
 
 ## Development
 
@@ -142,6 +143,12 @@ cargo clippy --locked --all-targets -- -D warnings
 ```
 
 The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it. To run the fallback with the .NET 10 SDK use `dotnet run --project reference/dotnet/src/Nearside` from the repository root.
+
+### Windows integration tests
+
+Run `npm run test:windows` on a Windows desktop with WebView2 after `npm ci`. The [test harness](src-tauri/src/windows_tests.rs) opens Nearside with a temporary profile, records a synthetic canvas and requests a native close. It checks the resulting WebM for a header and video cluster, then removes the temporary files. The test binary alone accepts the synthetic source.
+
+The [Windows workflow](.github/workflows/windows.yml) runs this check on pushes and pull requests alongside frontend tests, WinRT timeout tests and a [child process](src-tauri/tests/receiver_process.rs) that exercises PIN, volume, video and shutdown over real pipes. Physical Bluetooth, AirPlay and playback quality still require the [hardware checks](#hardware-checks).
 
 ### Build the Windows installer on Linux
 
