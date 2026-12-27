@@ -6,6 +6,7 @@ import { Camera, CircleHelp, Link2, Unlink, Square, X } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
 import { AudioControls } from "./AudioControls";
 import { RecordButton } from "./RecordButton";
+import { AgentButton, AgentSession } from "./Agent";
 import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { Welcome } from "./Welcome";
@@ -148,18 +149,30 @@ export function App() {
       <header>
         {status.attached ? (
           <>
-            <span
-              className={
-                "badge" + (paused ? " paused" : armed ? " active" : "")
-              }
-              role="status"
-              title={
-                paused ? "Click the mirror to resume" : feedback || stateLabel
-              }
-            >
-              <i />
-              {stateLabel}
-            </span>
+            {status.agent && (
+              <AgentSession
+                key={status.agent.id}
+                agent={status.agent}
+                canvas={canvas}
+                armed={armed}
+                revision={status.display?.revision}
+                onError={setError}
+              />
+            )}
+            {!status.agent?.access && (
+              <span
+                className={
+                  "badge" + (paused ? " paused" : armed ? " active" : "")
+                }
+                role="status"
+                title={
+                  paused ? "Click the mirror to resume" : feedback || stateLabel
+                }
+              >
+                <i />
+                {stateLabel}
+              </span>
+            )}
             {status.display && status.monitor && status.stream !== null && (
               <MirrorSize
                 key={status.display.key + status.monitor.id + mode.compact}
@@ -201,6 +214,11 @@ export function App() {
                     notify={setNotice}
                   />
                 </div>
+                {!status.agent && (
+                  <div className="tool-group">
+                    <AgentButton stream={status.stream} onError={setError} />
+                  </div>
+                )}
                 {precise && status.token !== null && status.display && (
                   <EdgeControl
                     key={"edge-" + status.token}

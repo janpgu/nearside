@@ -926,3 +926,30 @@ main.compact {
     font-size: 15px;
   }
 }
+.agent-code {
+  color: var(--accent);
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  letter-spacing: 0.18em;
+}
+.agent-stop {
+  color: #ffb5a6;
+  background: #422224;
+  border-color: #ffab9950;
+  padding: 0 7px;
+  gap: 5px;
+  margin-right: auto;
+}
+.agent-stop svg {
+  width: 12px;
+  fill: currentColor;
+}
+.compact header:has(.agent-stop) {
+  transform: none;
+}
+@media (max-width: 380px) {
+  header:has(.agent-stop) :is(.size-actions, .grab) {
+    display: none;
+  }
+}
