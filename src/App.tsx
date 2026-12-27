@@ -10,6 +10,7 @@ import { RecordButton } from "./RecordButton";
 import { AgentButton, AgentSession } from "./Agent";
 import { screenshot } from "./capture";
 import { Controls } from "./Controls";
+import { useUpdates } from "./useUpdates";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -35,6 +36,7 @@ export function App() {
   } = useConnection();
   const { stage, armed, paused, precise, bindings, send, input, focusMirror } =
     useMirrorInput(status, settings, dispatch);
+  const updates = useUpdates(status.updates === true);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
   const shooting = useRef(false);
@@ -294,9 +296,10 @@ export function App() {
             bundled={status.bundled}
             pin={status.receiverPin}
             remembered={status.remembered}
-            starting={starting || waiting}
+            starting={starting || waiting || updates.installing}
             problem={problem}
             connect={connect}
+            update={updates.version && !waiting ? updates.action : null}
           />
         )}
       </div>
@@ -351,6 +354,8 @@ export function App() {
               Touch → AssistiveTouch. Select Set up control after the picture
               appears.
             </p>
+            <h2>Software updates</h2>
+            {updates.action}
             {status.remembered && (
               <>
                 <h2>Approved phone</h2>

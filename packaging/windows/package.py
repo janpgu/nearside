@@ -1,5 +1,6 @@
 """Stage the pinned Windows runtime and verify the resulting NSIS download."""
 
+import hashlib
 import json
 import os
 import re
@@ -59,14 +60,17 @@ SYSTEM = {
     "imm32",
     "iphlpapi",
     "kernel32",
+    "ktmw32",
     "mmdevapi",
     "msimg32",
     "msvcrt",
+    "ncrypt",
     "ntdll",
     "ole32",
     "oleaut32",
     "propsys",
     "rpcrt4",
+    "secur32",
     "shell32",
     "shlwapi",
     "user32",
@@ -280,6 +284,12 @@ def installer():
         if (unpack / path).read_bytes() != (STAGE / path).read_bytes():
             raise ValueError(f"Incorrect installer payload: {path}")
     shutil.copy(setup, OUT)
+    (OUT / "installer.json").write_text(json.dumps({
+        "version": VERSION,
+        "sha256": hashlib.sha256(setup.read_bytes()).hexdigest(),
+        "feed": os.getenv("NEARSIDE_UPDATE_URL"),
+        "key": os.getenv("NEARSIDE_UPDATE_PUBKEY"),
+    }))
     print(f"Verified {len(files)} files in {setup.name}")
 
 
