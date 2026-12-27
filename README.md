@@ -123,7 +123,7 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 - To separate missed taps from misplaced ones, use a blank note with [Markup](https://support.apple.com/guide/iphone/draw-and-handwrite-with-markup-iph893c6f8bf/27/ios/27). Confirm a finger can draw, then drag across the center of the mirror on each display. Check for a stroke anywhere, including after rotating. No screen data or coordinates are logged.
 - For a relative mouse fallback, try **Pointer** with [AssistiveTouch](https://support.apple.com/en-us/111775) enabled. Move within the picture and click where the **iPhone pointer** lands. Relative movement and acceleration can separate the two cursors.
 - Alt+Tab out during a drag, type into a PC app, then click a digit in the mirror. Verify the drag ends, typing stays local and the digit registers exactly once. Repeat after Esc, Bluetooth loss, a second subscriber or ending mirroring. Verify that focus alone cannot restart a disabled session. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
-- Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps and report median and p95. **Under 150 ms** is a goal.
+- Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps. For example, replace the sample frame counts in `./tests/windows/measure.ps1 -CameraFps 120 -ClickFrames 12,15,17,14` with your own to report nearest-rank median, p95 and peak milliseconds. This mode only needs frame counts. **Under 150 ms** is a goal.
 
 <details>
 <summary>Optional external receiver for development builds only (MSYS2 UCRT64)</summary>
