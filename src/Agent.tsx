@@ -180,8 +180,7 @@ function Approval({
       </p>
       <p>
         Control lets the agent tap, swipe and type even while you use other
-        apps. Minimize Nearside to pause agent input. Press Esc in Nearside to
-        stop.
+        apps. Minimizing to the tray ends access. Press Esc in Nearside to stop.
       </p>
       <label>
         Session length{" "}
