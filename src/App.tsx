@@ -5,7 +5,6 @@ import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
 import {
   Settings as Gear,
-  ScanText,
   Camera,
   CircleHelp,
   Link2,
@@ -13,7 +12,6 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { ExtractText } from "./ExtractText";
 import { EdgeControl } from "./EdgeControl";
 import { useShortcuts } from "./Shortcuts";
 import { Preferences, useGestures } from "./Preferences";
@@ -60,7 +58,6 @@ export function App() {
   const updates = useUpdates(status.updates === true);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
-  const [extract, setExtract] = useState<number>();
   const shooting = useRef(false);
   useEffect(() => {
     if (!notice) return;
@@ -135,10 +132,6 @@ export function App() {
         break;
       case "record":
         recordButton.current?.click();
-        break;
-      case "extract":
-        send({ type: "pause" });
-        if (status.stream !== null) setExtract(status.stream);
         break;
       case "home":
       case "switcher":
@@ -261,18 +254,6 @@ export function App() {
                     Screenshot
                     {shortcuts.values.screenshot && (
                       <kbd>{shortcuts.values.screenshot}</kbd>
-                    )}
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.currentTarget.closest("dialog")?.close();
-                      if (status.stream !== null) setExtract(status.stream);
-                    }}
-                  >
-                    <ScanText />
-                    Extract text
-                    {shortcuts.values.extract && (
-                      <kbd>{shortcuts.values.extract}</kbd>
                     )}
                   </button>
                   <RecordButton
@@ -413,15 +394,6 @@ export function App() {
           recording={recording}
           changeRecording={setRecording}
           restoreFocus={focusMirror}
-        />
-      )}
-      {live && extract === status.stream && (
-        <ExtractText
-          source={canvas}
-          close={() => {
-            setExtract(undefined);
-            focusMirror();
-          }}
         />
       )}
       {simple && status.bundled && (

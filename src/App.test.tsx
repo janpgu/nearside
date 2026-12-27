@@ -933,6 +933,60 @@ it("enters a floating mirror and resets its mouse mode on disconnect", async () 
   });
 });
 
+it("keeps saved shortcuts and frees keys from removed actions", async () => {
+  const storage = "nearside.shortcuts";
+  localStorage.setItem(
+    storage,
+    JSON.stringify({
+      home: "F2",
+      switcher: "",
+      screenshot: "F8",
+      record: "F9",
+      floating: "F10",
+      borderless: "F11",
+      extract: "F4",
+    }),
+  );
+  try {
+    await liveMirror();
+    const event = new KeyboardEvent("keydown", {
+      key: "F4",
+      code: "F4",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      stage().dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    clickLabel("Mirror tools");
+    act(() => button("Preferences").click());
+    const home = document.querySelector<HTMLSelectElement>(
+      '[aria-label="Home shortcut"]',
+    )!;
+    expect(home.value).toBe("F2");
+    expect(
+      Array.from(home.options).find((option) => option.value === "F4")
+        ?.disabled,
+    ).toBe(false);
+    act(() => {
+      home.value = "F4";
+      home.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(JSON.parse(localStorage.getItem(storage)!)).toEqual({
+      home: "F4",
+      switcher: "",
+      screenshot: "F8",
+      record: "F9",
+      floating: "F10",
+      borderless: "F11",
+    });
+  } finally {
+    localStorage.removeItem(storage);
+  }
+});
+
 it("remaps mirror shortcuts, reserves assigned keys and resets defaults", async () => {
   await liveMirror();
   clickLabel("Mirror tools");
@@ -941,7 +995,7 @@ it("remaps mirror shortcuts, reserves assigned keys and resets defaults", async 
     '[aria-label="Home shortcut"]',
   )!;
   expect(home.value).toBe("F6");
-  expect(home.querySelectorAll("option:disabled")).toHaveLength(6);
+  expect(home.querySelectorAll("option:disabled")).toHaveLength(5);
   act(() => {
     home.value = "F2";
     home.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1603,46 +1657,3 @@ it("applies scroll preferences and suppresses gestures over preferences", async 
   wheel(0, 100);
   expect(calls).not.toHaveBeenCalled();
 });
-
-it.each(["menu", "F4"])(
-  "pauses input, freezes the mirror and cancels OCR on disconnect via %s",
-  async (trigger) => {
-    await liveMirror();
-    const drawImage = vi.fn();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      drawImage,
-    } as unknown as CanvasRenderingContext2D);
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) =>
-      cb({ arrayBuffer: async () => new ArrayBuffer(16) } as Blob),
-    );
-    const terminate = vi.fn();
-    const postMessage = vi.fn();
-    vi.stubGlobal(
-      "Worker",
-      class {
-        terminate = terminate;
-        postMessage = postMessage;
-      },
-    );
-    if (trigger === "F4") act(() => press("F4", "F4"));
-    else {
-      clickLabel("Mirror tools");
-      act(() => button("Extract text").click());
-    }
-    expect(calls).toHaveBeenCalledWith("request", {
-      request: { type: "pause" },
-    });
-    expect(drawImage).toHaveBeenCalledWith(
-      stage().querySelector("canvas"),
-      0,
-      0,
-    );
-    await act(async () => button("Read full screen").click());
-    expect(postMessage).toHaveBeenCalledOnce();
-    status.stream = status.token = null;
-    status.attached = false;
-    await tick();
-    expect(terminate).toHaveBeenCalledOnce();
-    expect(document.querySelector(".extract")).toBeNull();
-  },
-);
