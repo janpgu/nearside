@@ -44,3 +44,60 @@ fn redirected_stdio_discovers_tools_without_a_desktop_or_phone() {
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "nearside");
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 8);
 }
+
+#[test]
+fn upgrade_stops_only_verified_servers_from_the_target_installation() {
+    use std::{fs, path::Path};
+
+    let app = Path::new(env!("CARGO_BIN_EXE_nearside"));
+    let root = std::env::temp_dir().join(format!("Nearside upgrade {}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let dir = root.join("Programs/Nearside");
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("Nearside.exe");
+    fs::copy(app, &target).unwrap();
+    let loader = app.with_file_name("WebView2Loader.dll");
+    if loader.exists() {
+        fs::copy(loader, dir.join("WebView2Loader.dll")).unwrap();
+    }
+    let start = |path: &Path, args: &[&str]| {
+        Command::new(path)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let check = || {
+        let script = include_str!("../../packaging/windows/StopMcp.ps1");
+        // The installer passes a single double-quoted command in an NSIS string.
+        let args = format!(r#"-NoLogo -NoProfile -NonInteractive -Command "{script}""#);
+        assert!(!script.contains('"') && args.encode_utf16().count() < 1024);
+        Command::new("powershell.exe")
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ])
+            .env("LOCALAPPDATA", &root)
+            .status()
+            .unwrap()
+    };
+
+    let mut other = start(app, &["--mcp"]);
+    let mut server = start(&target, &["--mcp"]);
+    // An unexpected invocation must block the whole update. Keep this test headless.
+    let mut unknown = start(&target, &["--mcp", "extra"]);
+    assert!(!check().success());
+    assert!(server.try_wait().unwrap().is_none());
+    drop(unknown.stdin.take());
+    assert!(unknown.wait().unwrap().success());
+    assert!(check().success());
+    assert!(server.try_wait().unwrap().is_some());
+    assert!(other.try_wait().unwrap().is_none());
+    drop(other.stdin.take());
+    assert!(other.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}

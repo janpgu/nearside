@@ -241,6 +241,7 @@ def source_archive():
             "build.sh",
             "package.py",
             "Nearside.nsi",
+            "StopMcp.ps1",
             "uxplay.patch",
         ):
             archive.write(HERE / name, f"packaging/windows/{name}")
