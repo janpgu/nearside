@@ -83,6 +83,12 @@ Test a new mirroring session, audio, a tap and typing with the old receiver clos
 
 If you installed MSYS2 only for Nearside, back up anything you want to keep under `C:\msys64`, especially `home`, then uninstall MSYS2 through **Settings → Apps → Installed apps**. The UCRT64 tools and packages from the manual build live inside that installation. Keep shared developer tools if other projects use them. To remove Nearside itself, choose **Forget control** if you want to clear approval, close the app and uninstall it from the same page. Local data survives reinstalls.
 
+## Performance checks
+
+**Mirror tools → Performance** shows the last four seconds (up to 240 frames) of frame rate, sampled decoder queue depth and median and p95 time from WebCodecs submission through the canvas draw call. A still phone may send few frames. Use the camera test below for complete click-to-visible latency.
+
+With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShell during idle, continuous scrolling and recording. Compare the same device, scale and workload. This samples Nearside and its descendants, including WebView2 and UxPlay. CPU is normalized across logical processors. Private memory is committed MiB. GPU is the busiest engine summed across those processes. Missing counters stay blank. The script collects no screen content or command lines.
+
 ## Hardware checks
 
 - **Duo inner display.** Precise sends position, press, drag and release through one absolute Bluetooth mouse report. The separate Zoom tap digitizer has no display selector. A [physical Duo report](https://github.com/RayrenSX/iPhoneMirror/issues/97#issuecomment-7066222567) describes selecting a touch surface through Apple's developer services. Nearside uses Bluetooth and requires no developer services.

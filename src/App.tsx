@@ -11,6 +11,7 @@ import { AgentButton, AgentSession } from "./Agent";
 import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { useUpdates } from "./useUpdates";
+import { PerformancePanel } from "./PerformancePanel";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -27,6 +28,7 @@ export function App() {
     status,
     settings,
     canvas,
+    stats,
     starting,
     pending,
     error,
@@ -206,6 +208,9 @@ export function App() {
                   send={send}
                 />
                 <OutputPicker live />
+                {stats && (
+                  <PerformancePanel key={status.stream} stats={stats} />
+                )}
                 <div className="tool-group">
                   <button
                     onClick={(e) => {

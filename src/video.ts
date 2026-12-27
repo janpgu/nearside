@@ -27,6 +27,7 @@ export function play(
   canvas: HTMLCanvasElement,
   picture: (width: number, height: number) => void,
   failure: (message: string) => void,
+  stats: FrameStats,
 ) {
   let decoder: VideoDecoder | undefined;
   let closed = false;
@@ -60,6 +61,11 @@ export function play(
             canvas.height = h;
           }
           context.drawImage(frame, 0, 0, w, h);
+          stats.record(
+            performance.now(),
+            frame.timestamp,
+            decoder?.decodeQueueSize ?? 0,
+          );
           if (changed) picture(w, h);
           first = false;
         } catch {
@@ -99,4 +105,34 @@ export function play(
     fail("Video stream interrupted. Reconnect your iPhone."),
   );
   return close;
+}
+
+// Retain timings only. No per-frame React updates or image copies.
+export class FrameStats {
+  private samples: { at: number; ms: number; queue: number }[] = [];
+  private index = 0;
+  record(at: number, timestamp: number, queue: number) {
+    this.samples[this.index] = {
+      at,
+      ms: Math.max(0, at - timestamp / 1000),
+      queue,
+    };
+    this.index = (this.index + 1) % 240;
+  }
+  read(now: number) {
+    const recent = this.samples.filter((s) => now - s.at <= 4000);
+    if (recent.length < 2) return null;
+    const times = recent.map((s) => s.at);
+    const elapsed = Math.max(...times) - Math.min(...times);
+    if (elapsed <= 0) return null;
+    const ordered = recent.map((s) => s.ms).sort((a, b) => a - b);
+    const percentile = (p: number) =>
+      Number(ordered[Math.ceil(p * ordered.length) - 1].toFixed(1));
+    return {
+      fps: Math.round(((recent.length - 1) * 1000) / elapsed),
+      median: percentile(0.5),
+      p95: percentile(0.95),
+      queue: Math.max(...recent.map((s) => s.queue)),
+    };
+  }
 }

@@ -28,6 +28,7 @@ jobs:
       - run: npm run format:check -- --end-of-line auto
       - run: npm run lint
       - run: npm test
+      - run: ./tests/windows/measure.test.ps1
       - run: npm run build
       - run: cargo fmt --check
         working-directory: src-tauri

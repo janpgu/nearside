@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import {
   getStatus,
   launch,
@@ -8,7 +8,7 @@ import {
   type Request,
 } from "./bridge";
 import { clearSize, duoScreen } from "./sizing";
-import { play } from "./video";
+import { play, FrameStats } from "./video";
 
 const initial: Settings = {
   mode: "precise",
@@ -40,6 +40,10 @@ const external: Settings = { ...initial, mode: "touch" };
 
 export function useConnection() {
   const [status, setStatus] = useState(empty);
+  const stats = useMemo(
+    () => (status.stream === null ? null : new FrameStats()),
+    [status.stream],
+  );
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -73,6 +77,7 @@ export function useConnection() {
     let active = true;
     let timer: number;
     let previous = empty;
+    let lastSnapshot = "";
     async function refresh() {
       try {
         const next = await getStatus();
@@ -83,7 +88,14 @@ export function useConnection() {
             next.savedSettings =
               previous.activeSettings ?? previous.savedSettings;
           }
-          setStatus(next);
+          // Status is a small, ordered JSON snapshot from Rust. Keep object
+          // references stable when a poll reports no change.
+          const snapshot = JSON.stringify(next);
+          // Layout retries depend on each poll until Windows accepts the bounds.
+          if (next.layoutPending || snapshot !== lastSnapshot) {
+            lastSnapshot = snapshot;
+            setStatus(next);
+          }
           if (next.receiverPin || next.stream !== null || next.error)
             setStarting(false);
           if (next.bluetooth !== previous.bluetooth || next.error)
@@ -104,7 +116,7 @@ export function useConnection() {
 
   useEffect(() => {
     const stream = status.stream;
-    if (stream === null || !canvas.current) return;
+    if (stream === null || !stats || !canvas.current) return;
     let active = true;
     const stop = play(
       stream,
@@ -119,6 +131,7 @@ export function useConnection() {
         }).catch(() => fail("Cannot display video. Please reconnect."));
       },
       fail,
+      stats,
     );
     function fail(message: string) {
       if (!active) return;
@@ -134,7 +147,7 @@ export function useConnection() {
       stopVideo.current = null;
       void clearSize().catch((e: unknown) => setError(String(e)));
     };
-  }, [status.stream]);
+  }, [status.stream, stats]);
 
   function connect() {
     setError("");
@@ -149,6 +162,7 @@ export function useConnection() {
     status,
     settings,
     canvas,
+    stats,
     starting,
     pending,
     error,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -1370,4 +1370,22 @@ it("checks configured builds once and waits for consent before installing", asyn
   );
   await act(async () => button("Install 1.0.0 and restart").click());
   expect(calls).toHaveBeenCalledWith("install_update", { version: "1.0.0" });
+});
+it("skips unchanged status renders and still responds to a new connection", async () => {
+  const commit = vi.fn();
+  await act(async () =>
+    root.render(
+      <Profiler id="app" onRender={commit}>
+        <App />
+      </Profiler>,
+    ),
+  );
+  commit.mockClear();
+  for (let i = 0; i < 10; i++) await tick();
+  expect(commit).not.toHaveBeenCalled();
+  status.bundled = true;
+  status.receiverPin = "1234";
+  await tick();
+  expect(commit).toHaveBeenCalled();
+  expect(document.body.textContent).toContain("AirPlay code");
 });
