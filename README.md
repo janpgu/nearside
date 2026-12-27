@@ -97,7 +97,7 @@ If you installed MSYS2 only for Nearside, back up anything you want to keep unde
 
 **Mirror tools → Performance** shows the last four seconds (up to 240 frames) of frame rate, sampled decoder queue depth and median and p95 time from WebCodecs submission through the canvas draw call. A still phone may send few frames. Use the camera test below for complete click-to-visible latency.
 
-With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShell during idle, continuous scrolling and recording. Compare the same device, scale and workload. This samples Nearside and its descendants, including WebView2 and UxPlay. CPU is normalized across logical processors. Private memory is committed MiB. GPU is the busiest engine summed across those processes. Missing counters stay blank. The script collects no screen content or command lines.
+With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShell during idle, continuous scrolling and recording. Add `-Summary` for the median, p95 and peak of each available counter. Compare the same device, scale and workload. This samples Nearside and its descendants, including WebView2 and UxPlay. CPU is normalized across logical processors. Private memory is committed MiB. GPU is the busiest engine summed across those processes. Missing counters stay blank. The script collects no screen content or command lines.
 
 ## Hardware checks
 
