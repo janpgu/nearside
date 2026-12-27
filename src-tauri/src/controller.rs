@@ -22,6 +22,7 @@ use std::{
     fmt::Write,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
@@ -74,6 +75,7 @@ struct Shared {
 }
 
 pub struct Controller {
+    pub click_through: AtomicBool,
     pub agent: nearside::agent_session::Hub,
     handle: isize,
     shared: Arc<Shared>,
@@ -101,6 +103,7 @@ impl Controller {
         });
         Self {
             agent: Default::default(),
+            click_through: AtomicBool::new(false),
             handle,
             shared,
             stopped: Mutex::new(stopped),
@@ -214,7 +217,8 @@ impl Controller {
                 | Request::Enable { .. }
                 | Request::Reverse { .. }
                 | Request::Configure { .. }
-        ) && unsafe { GetForegroundWindow().0 as isize } != self.handle
+        ) && (self.click_through.load(Ordering::Acquire)
+            || unsafe { GetForegroundWindow().0 as isize } != self.handle)
         {
             self.blur();
             return Ok(());

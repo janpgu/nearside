@@ -17,7 +17,12 @@ pub async fn start_agent(
     controller: State<'_, Controller>,
     stream: u64,
 ) -> Result<(), &'static str> {
-    if !controller.focused() || controller.live_stream() != Some(stream) {
+    if controller
+        .click_through
+        .load(std::sync::atomic::Ordering::Acquire)
+        || !controller.focused()
+        || controller.live_stream() != Some(stream)
+    {
         return Err("Focus a live mirror first.");
     }
     let mut pipe = pipe::listen().map_err(|_| "MCP is busy. Close other sessions and retry.")?;

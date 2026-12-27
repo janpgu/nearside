@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
+import { useShortcuts } from "./Shortcuts";
 import { Preferences, useGestures } from "./Preferences";
 import { AudioControls } from "./AudioControls";
 import { defaults as recordingDefaults } from "./recordOptions";
@@ -27,6 +28,8 @@ import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
   MirrorTools,
+  borderless,
+  pictureInPicture,
   standardWindow,
   setWindowMode,
   type WindowMode,
@@ -115,29 +118,28 @@ export function App() {
         });
     }
   }, [live, mode, setError]);
-  useEffect(() => {
-    if (!live) return;
-    function toggle(e: globalThis.KeyboardEvent) {
-      if (
-        e.key === "F8" &&
-        !e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.shiftKey
-      ) {
-        e.preventDefault();
-        if (!e.repeat && !document.querySelector("dialog[open]"))
-          void takeShot();
-        return;
-      }
-      if (e.key !== "F11") return;
-      e.preventDefault();
-      if (!e.repeat && !document.querySelector("dialog[open]"))
-        void changeMode({ ...mode, compact: !mode.compact });
+  const recordButton = useRef<HTMLButtonElement>(null);
+  const shortcuts = useShortcuts(live && !status.clickThrough, (action) => {
+    switch (action) {
+      case "screenshot":
+        void takeShot();
+        break;
+      case "borderless":
+        void changeMode(borderless(mode));
+        break;
+      case "floating":
+        void changeMode(pictureInPicture(mode));
+        break;
+      case "record":
+        recordButton.current?.click();
+        break;
+      case "home":
+      case "switcher":
+        if (status.available[2])
+          input({ type: "home", twice: action === "switcher" });
+        break;
     }
-    window.addEventListener("keydown", toggle);
-    return () => window.removeEventListener("keydown", toggle);
-  }, [live, mode, changeMode, takeShot]);
+  });
 
   function attach() {
     send(
@@ -198,6 +200,7 @@ export function App() {
             {status.display && status.monitor && status.stream !== null && (
               <MirrorSize
                 key={status.display.key + status.monitor.id}
+                floating={mode.floating}
                 layout={
                   agentBar ? "agent" : compact ? "borderless" : "standard"
                 }
@@ -212,6 +215,9 @@ export function App() {
             {live && status.stream !== null && (
               <MirrorTools
                 mode={mode}
+                agent={!!status.agent}
+                shortcuts={shortcuts.values}
+                notify={setNotice}
                 change={changeMode}
                 pause={() => send({ type: "pause" })}
                 restoreFocus={focusMirror}
@@ -245,9 +251,14 @@ export function App() {
                     }}
                   >
                     <Camera />
-                    Screenshot<kbd>F8</kbd>
+                    Screenshot
+                    {shortcuts.values.screenshot && (
+                      <kbd>{shortcuts.values.screenshot}</kbd>
+                    )}
                   </button>
                   <RecordButton
+                    stats={stats}
+                    ref={recordButton}
                     options={recording}
                     key={status.stream}
                     stream={status.stream}
@@ -378,6 +389,7 @@ export function App() {
           key={live ? "live" : "idle"}
           panel={preferences}
           live={live}
+          shortcuts={shortcuts}
           gestures={gestures}
           recording={recording}
           changeRecording={setRecording}

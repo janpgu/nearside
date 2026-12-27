@@ -48,6 +48,9 @@ fn status(controller: State<'_, Controller>) -> DesktopStatus {
         updates: updates::configured(),
         phone: controller.status(),
         agent: controller.agent.status(),
+        click_through: controller
+            .click_through
+            .load(std::sync::atomic::Ordering::Acquire),
     }
 }
 
@@ -55,6 +58,8 @@ fn status(controller: State<'_, Controller>) -> DesktopStatus {
 #[derive(serde::Serialize)]
 struct DesktopStatus {
     updates: bool,
+    #[serde(rename = "clickThrough")]
+    click_through: bool,
     #[serde(flatten)]
     phone: Status,
     agent: Option<nearside::agent_session::Status>,
@@ -134,6 +139,25 @@ async fn frame(
 
 #[cfg(windows)]
 #[tauri::command]
+fn click_through(window: WebviewWindow, controller: State<'_, Controller>) -> Result<(), String> {
+    if controller.live_stream().is_none()
+        || window.app_handle().tray_by_id("nearside").is_none()
+        || controller.agent.status().is_some()
+    {
+        return Err("Click-through needs the tray icon, a live mirror and no MCP session.".into());
+    }
+    controller.dispatch(Request::Disable)?;
+    window
+        .set_ignore_cursor_events(true)
+        .map_err(|e| e.to_string())?;
+    controller
+        .click_through
+        .store(true, std::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tauri::command]
 async fn mirror_window(
     window: WebviewWindow,
     controller: State<'_, Controller>,
@@ -143,6 +167,7 @@ async fn mirror_window(
     if (compact || pinned) && controller.live_stream().is_none() {
         return Err("Connect your iPhone first.".into());
     }
+    tray::restore_mouse(&window).map_err(|e| e.to_string())?;
     let decorated = window.is_decorated().map_err(|e| e.to_string())?;
     if decorated == compact {
         window
@@ -318,6 +343,7 @@ fn main() {
             frame,
             size_window,
             mirror_window,
+            click_through,
             drag_mirror,
             screenshot,
             audio::audio_outputs,
