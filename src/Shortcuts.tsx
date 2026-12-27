@@ -8,7 +8,6 @@ const defaults = {
   record: "F9",
   floating: "F10",
   borderless: "F11",
-  extract: "F4",
 };
 type Action = keyof typeof defaults;
 type Bindings = Record<Action, string>;
@@ -19,7 +18,6 @@ const titles: Bindings = {
   record: "Start or stop recording",
   floating: "Picture in picture",
   borderless: "Borderless",
-  extract: "Extract text",
 };
 const actions = Object.keys(defaults) as Action[];
 const keys = ["F2", "F3", "F4", "F6", "F7", "F8", "F9", "F10", "F11"];
@@ -28,13 +26,17 @@ function load(): Bindings {
   try {
     const saved = JSON.parse(localStorage.getItem(storage) ?? "null");
     if (!saved) return defaults;
-    const values = actions.map((action) => saved[action]);
-    const used = values.filter((key) => key !== "");
-    if (
-      used.every((key) => keys.includes(key)) &&
-      new Set(used).size === used.length
-    )
-      return saved;
+    const bindings = { ...defaults };
+    const used = new Set<string>();
+    for (const action of actions) {
+      const key = saved[action];
+      if (key !== "") {
+        if (!keys.includes(key) || used.has(key)) return defaults;
+        used.add(key);
+      }
+      bindings[action] = key;
+    }
+    return bindings;
   } catch {
     // Invalid or unavailable WebView storage.
   }
