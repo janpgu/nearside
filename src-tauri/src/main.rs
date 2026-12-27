@@ -1,4 +1,7 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
 
 #[cfg(windows)]
 mod bluetooth;
@@ -172,8 +175,16 @@ fn start_recording(
     recorder.begin(dir, stop)
 }
 
+#[cfg(all(
+    test,
+    windows,
+    feature = "custom-protocol",
+    feature = "bundled-receiver"
+))]
+mod windows_tests;
+
 #[cfg(windows)]
-fn main() {
+fn desktop() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .setup(|app| {
             let window = app
@@ -208,6 +219,11 @@ fn main() {
                 }
             }
         })
+}
+
+#[cfg(windows)]
+fn main() {
+    desktop()
         .invoke_handler(tauri::generate_handler![
             status,
             request,

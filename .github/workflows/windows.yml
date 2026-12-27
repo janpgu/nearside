@@ -1,0 +1,41 @@
+name: Windows integration
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "none"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check -- --end-of-line auto
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - run: cargo clippy --locked --release --all-targets --features custom-protocol,bundled-receiver -- -D warnings
+        working-directory: src-tauri
+      - run: cargo test --locked --release --features custom-protocol,bundled-receiver
+        working-directory: src-tauri
+      - name: Close a recording in WebView2
+        run: node tests/windows/run.mjs
+      - name: Check external receiver build
+        run: cargo check --locked --release --features custom-protocol
+        working-directory: src-tauri

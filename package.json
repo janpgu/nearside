@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "lint": "eslint src",
-    "format": "prettier --write src index.html",
-    "format:check": "prettier --check src index.html",
+    "lint": "eslint src tests",
+    "format": "prettier --write src tests index.html",
+    "format:check": "prettier --check src tests index.html",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:windows": "npm run build && node tests/windows/run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
