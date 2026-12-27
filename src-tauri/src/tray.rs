@@ -12,8 +12,19 @@ fn startup_command(path: &std::path::Path) -> Option<String> {
     Some(format!(r#""{}" --tray"#, path.to_str()?))
 }
 
+pub fn restore_mouse(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use std::sync::atomic::Ordering;
+    let controller = window.state::<Controller>();
+    if controller.click_through.load(Ordering::Acquire) {
+        window.set_ignore_cursor_events(false)?;
+        controller.click_through.store(false, Ordering::Release);
+    }
+    Ok(())
+}
+
 pub fn restore(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main") {
+        restore_mouse(&window)?;
         window.show()?;
         window.unminimize()?;
         window.set_focus()?;

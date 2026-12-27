@@ -913,6 +913,26 @@ async function liveMirror() {
   calls.mockClear();
 }
 
+it("enters a floating mirror and resets its mouse mode on disconnect", async () => {
+  await liveMirror();
+  clickLabel("Mirror tools");
+  await act(async () => button("Picture in picture").click());
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: true,
+    pinned: true,
+  });
+  clickLabel("Mirror tools");
+  await act(async () => button("Click through").click());
+  expect(calls).toHaveBeenCalledWith("click_through");
+  status.stream = status.token = null;
+  status.attached = false;
+  await tick();
+  expect(calls).toHaveBeenCalledWith("mirror_window", {
+    compact: false,
+    pinned: false,
+  });
+});
+
 it("toggles borderless independently of pinning and restores the normal window on disconnect", async () => {
   await liveMirror();
   clickLabel("Mirror tools");

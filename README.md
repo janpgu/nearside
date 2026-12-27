@@ -35,6 +35,8 @@ With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** se
 
 Open **…** in the live mirror header. **Always on top** pins the window. **Borderless** (F11) shows the picture edge to edge. Hover briefly at the top or bottom edge to reveal controls. Drag the top grip to move the mirror. During an approved MCP session, a slim bar above the picture keeps **Stop MCP** available. Both settings reset on disconnect.
 
+**Picture in picture** opens a small, pinned mirror in the bottom right. Drag or resize it without changing your regular placement. Choose **Exit picture in picture** to return to the regular window. **Click through** turns off control and passes mouse clicks to the app underneath. Click Nearside’s tray icon to interact again. Click-through requires the tray and is unavailable during MCP sessions.
+
 Choose **Preferences → Audio output** before connecting or via **Mirror tools → Preferences** for the next connection. The selection applies only to Nearside. If the device is unplugged, select Windows default or reconnect it. **Mirror volume** and **Mute** adjust only the bundled receiver’s playback, independently of Windows master volume and the phone’s volume. New sessions start at 100%.
 
 **Screenshot** (F8) saves the current AirPlay frame as a PNG in **Pictures → Nearside** and copies the image to the Windows clipboard. Switch to a Windows app and press **Ctrl+V** to paste it. If copying fails, the file is still saved. The image excludes window controls and desktop content. Windows may redirect Pictures or Videos to a synced folder.

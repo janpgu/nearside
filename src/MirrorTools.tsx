@@ -1,20 +1,43 @@
 import { useRef, type ReactNode } from "react";
-import { Ellipsis, Minimize2, Pin, X } from "lucide-react";
+import {
+  MousePointer2,
+  PictureInPicture2,
+  Ellipsis,
+  Minimize2,
+  Pin,
+  X,
+} from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 
 export interface WindowMode {
   compact: boolean;
   pinned: boolean;
+  floating?: boolean;
 }
 
 export const standardWindow: WindowMode = { compact: false, pinned: false };
 
+export function borderless(mode: WindowMode): WindowMode {
+  return mode.floating ? standardWindow : { ...mode, compact: !mode.compact };
+}
+
+export function pictureInPicture(mode: WindowMode): WindowMode {
+  return mode.floating
+    ? standardWindow
+    : { compact: true, pinned: true, floating: true };
+}
+
 export function setWindowMode(mode: WindowMode) {
-  return invoke<void>("mirror_window", { ...mode });
+  return invoke<void>("mirror_window", {
+    compact: mode.compact,
+    pinned: mode.pinned,
+  });
 }
 
 interface Props {
   mode: WindowMode;
+  agent?: boolean;
+  notify: (message: string) => void;
   change: (mode: WindowMode) => void;
   pause: () => void;
   restoreFocus: () => void;
@@ -24,6 +47,8 @@ interface Props {
 
 export function MirrorTools({
   mode,
+  agent,
+  notify,
   change,
   pause,
   restoreFocus,
@@ -72,10 +97,36 @@ export function MirrorTools({
           </div>
           <div className="tool-group">
             <button
+              aria-pressed={!!mode.floating}
+              onClick={() => {
+                panel.current?.close();
+                change(pictureInPicture(mode));
+              }}
+            >
+              <PictureInPicture2 />
+              {mode.floating ? "Exit picture in picture" : "Picture in picture"}
+            </button>
+            {mode.floating && !agent && (
+              <button
+                onClick={() => {
+                  panel.current?.close();
+                  void invoke("click_through")
+                    .then(() =>
+                      notify(
+                        "Click-through on. Click Nearside in the tray to interact again.",
+                      ),
+                    )
+                    .catch((e) => onError(String(e)));
+                }}
+              >
+                <MousePointer2 /> Click through
+              </button>
+            )}
+            <button
               aria-pressed={mode.compact}
               onClick={() => {
                 panel.current?.close();
-                change({ ...mode, compact: !mode.compact });
+                change(borderless(mode));
               }}
             >
               <Minimize2 />
@@ -84,13 +135,21 @@ export function MirrorTools({
             <button
               role="switch"
               aria-checked={mode.pinned}
-              onClick={() => change({ ...mode, pinned: !mode.pinned })}
+              onClick={() =>
+                change({ compact: mode.compact, pinned: !mode.pinned })
+              }
             >
               <Pin />
               Always on top
               <i />
             </button>
           </div>
+          {mode.floating && !agent && (
+            <p>
+              Click through turns off control. Click the Nearside tray icon to
+              interact again.
+            </p>
+          )}
           {children}
           <p>
             In borderless mode, hover at the top or bottom edge to show

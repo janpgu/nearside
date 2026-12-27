@@ -29,6 +29,7 @@ import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
   MirrorTools,
+  borderless,
   standardWindow,
   setWindowMode,
   type WindowMode,
@@ -119,7 +120,7 @@ export function App() {
     }
   }, [live, mode, setError]);
   useEffect(() => {
-    if (!live) return;
+    if (!live || status.clickThrough) return;
     function toggle(e: globalThis.KeyboardEvent) {
       if (
         e.key === "F8" &&
@@ -136,11 +137,11 @@ export function App() {
       if (e.key !== "F11") return;
       e.preventDefault();
       if (!e.repeat && !document.querySelector("dialog[open]"))
-        void changeMode({ ...mode, compact: !mode.compact });
+        void changeMode(borderless(mode));
     }
     window.addEventListener("keydown", toggle);
     return () => window.removeEventListener("keydown", toggle);
-  }, [live, mode, changeMode, takeShot]);
+  }, [live, mode, changeMode, takeShot, status.clickThrough]);
 
   function attach() {
     send(
@@ -201,6 +202,7 @@ export function App() {
             {status.display && status.monitor && status.stream !== null && (
               <MirrorSize
                 key={status.display.key + status.monitor.id}
+                floating={mode.floating}
                 layout={
                   agentBar ? "agent" : compact ? "borderless" : "standard"
                 }
@@ -215,6 +217,8 @@ export function App() {
             {live && status.stream !== null && (
               <MirrorTools
                 mode={mode}
+                agent={!!status.agent}
+                notify={setNotice}
                 change={changeMode}
                 pause={() => send({ type: "pause" })}
                 restoreFocus={focusMirror}
