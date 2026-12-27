@@ -29,12 +29,14 @@ it("sizes on frame changes, preserves manual zoom across polls and applies calib
     height: number,
     id = "desk",
     layout: "standard" | "borderless" | "agent" = "standard",
+    fullscreen = false,
   ) =>
     act(async () => {
       root.render(
         <MirrorSize
           key={id}
           layout={layout}
+          fullscreen={fullscreen}
           stream={2}
           monitor={{ id, ppi: 100 }}
           display={{ key: "phone", width, height }}
@@ -130,6 +132,12 @@ it("sizes on frame changes, preserves manual zoom across polls and applies calib
         reset: false,
       });
     }
+    commands.mockClear();
+    await render(1398, 2034, "desk", "borderless", true);
+    await render(2670, 1878, "wide", "borderless", true);
+    expect(commands).not.toHaveBeenCalled();
+    await render(2670, 1878, "wide", "borderless");
+    expect(commands).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     localStorage.clear();

@@ -1,11 +1,30 @@
 # Aggregate counters only. No command lines, titles, images or key data.
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Counters')]
 param(
-    [ValidateRange(1,3600)][int]$Samples = 30,
-    [int]$RootProcessId,
-    [switch]$Summary
+    [Parameter(ParameterSetName='Counters')][ValidateRange(1,3600)][int]$Samples = 30,
+    [Parameter(ParameterSetName='Counters')][int]$RootProcessId,
+    [Parameter(ParameterSetName='Counters')][switch]$Summary,
+    [Parameter(ParameterSetName='Camera',Mandatory)][ValidateRange(0,100000)][int[]]$ClickFrames,
+    [Parameter(ParameterSetName='Camera')][ValidateRange(1,10000)][double]$CameraFps = 120
 )
 $ErrorActionPreference = 'Stop'
+
+function Get-Summary($Metric, $Values) {
+    $sorted = @($Values | Sort-Object)
+    [pscustomobject]@{
+        Metric = $Metric
+        Samples = $sorted.Count
+        Median = if ($sorted.Count) { $sorted[[math]::Ceiling($sorted.Count * 0.5) - 1] }
+        P95 = if ($sorted.Count) { $sorted[[math]::Ceiling($sorted.Count * 0.95) - 1] }
+        Peak = if ($sorted.Count) { $sorted[-1] }
+    }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'Camera') {
+    $times = @($ClickFrames | ForEach-Object { [math]::Round($_ * 1000.0 / $CameraFps, 2) })
+    Get-Summary ClickToVisibleMs $times
+    return
+}
 if (!$RootProcessId) {
     $windows = @(Get-Process -Name Nearside | Where-Object { $_.MainWindowHandle -ne 0 })
     if ($windows.Count -ne 1) { throw 'Open one Nearside window, or supply -RootProcessId.' }
@@ -78,13 +97,7 @@ for ($sample = 1; $sample -le $Samples; $sample++) {
 
 if ($Summary) {
     foreach ($metric in 'CpuPercent','PrivateMiB','BusiestGpuEnginePercent') {
-        $sorted = @($rows | ForEach-Object { $_.$metric } | Where-Object { $null -ne $_ } | Sort-Object)
-        [pscustomobject]@{
-            Metric = $metric
-            Samples = $sorted.Count
-            Median = if ($sorted.Count) { $sorted[[math]::Ceiling($sorted.Count * 0.5) - 1] }
-            P95 = if ($sorted.Count) { $sorted[[math]::Ceiling($sorted.Count * 0.95) - 1] }
-            Peak = if ($sorted.Count) { $sorted[-1] }
-        }
+        $values = @($rows | ForEach-Object { $_.$metric } | Where-Object { $null -ne $_ })
+        Get-Summary $metric $values
     }
 }

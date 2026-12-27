@@ -4,6 +4,7 @@ import {
   PictureInPicture2,
   Ellipsis,
   Minimize2,
+  Maximize,
   Pin,
   X,
 } from "lucide-react";
@@ -13,12 +14,15 @@ export interface WindowMode {
   compact: boolean;
   pinned: boolean;
   floating?: boolean;
+  fullscreen?: boolean;
 }
 
 export const standardWindow: WindowMode = { compact: false, pinned: false };
 
 export function borderless(mode: WindowMode): WindowMode {
-  return mode.floating ? standardWindow : { ...mode, compact: !mode.compact };
+  return mode.floating || mode.fullscreen
+    ? standardWindow
+    : { ...mode, compact: !mode.compact };
 }
 
 export function pictureInPicture(mode: WindowMode): WindowMode {
@@ -31,6 +35,7 @@ export function setWindowMode(mode: WindowMode) {
   return invoke<void>("mirror_window", {
     compact: mode.compact,
     pinned: mode.pinned,
+    ...(mode.fullscreen && { fullscreen: true }),
   });
 }
 
@@ -60,7 +65,7 @@ export function MirrorTools({
   const panel = useRef<HTMLDialogElement>(null);
   return (
     <>
-      {mode.compact && (
+      {mode.compact && !mode.fullscreen && (
         <button
           className="icon grab"
           title="Drag mirror"
@@ -126,7 +131,22 @@ export function MirrorTools({
               </button>
             )}
             <button
-              aria-pressed={mode.compact}
+              aria-pressed={!!mode.fullscreen}
+              onClick={() => {
+                panel.current?.close();
+                change(
+                  mode.fullscreen
+                    ? standardWindow
+                    : { compact: true, pinned: false, fullscreen: true },
+                );
+              }}
+            >
+              <Maximize />
+              {mode.fullscreen ? "Exit full screen" : "Full screen"}
+            </button>
+            <button
+              disabled={mode.fullscreen}
+              aria-pressed={mode.compact && !mode.fullscreen}
               onClick={() => {
                 panel.current?.close();
                 change(borderless(mode));
@@ -138,6 +158,7 @@ export function MirrorTools({
             </button>
             <button
               role="switch"
+              disabled={mode.fullscreen}
               aria-checked={mode.pinned}
               onClick={() =>
                 change({ compact: mode.compact, pinned: !mode.pinned })

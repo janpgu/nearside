@@ -209,7 +209,22 @@ export function useMirrorInput(
   }
 
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (!armed || !event.isPrimary || event.button !== 0) return;
+    if (!armed || !event.isPrimary) return;
+    if (
+      event.pointerType === "mouse" &&
+      (event.button === 3 || event.button === 4)
+    ) {
+      const action = event.button === 3 ? gestures.back : gestures.forward;
+      if (action === "off") return;
+      event.preventDefault();
+      if (paused || event.buttons & 7) return;
+      if (action === "home" || action === "switcher") {
+        if (!status.available[2]) return;
+      } else if (settings.mode === "pointer") return;
+      input({ type: "side", action, point: point(event) });
+      return;
+    }
+    if (event.button !== 0) return;
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     input({ type: "down", point: point(event) });
@@ -246,6 +261,10 @@ export function useMirrorInput(
     if (armed) stage.current?.focus({ preventScroll: true });
   }
 
+  // Chromium may navigate on release, before auxclick reaches the stage.
+  function preventHistory(event: { button: number; preventDefault(): void }) {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  }
   const bindings: HTMLAttributes<HTMLDivElement> = {
     onKeyDown: key,
     onKeyUp(event) {
@@ -255,8 +274,11 @@ export function useMirrorInput(
       rightAlt.current = false;
     },
     onPointerDown: down,
+    onAuxClick: preventHistory,
+    onMouseUp: preventHistory,
     onPointerMove: move,
     onPointerUp(e) {
+      preventHistory(e);
       if (!e.isPrimary || e.button !== 0) return;
       if (precise && hoverTimer.current !== undefined)
         input({ type: "move", point: point(e) });

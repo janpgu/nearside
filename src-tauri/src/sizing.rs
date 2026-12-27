@@ -85,8 +85,11 @@ impl Sizing {
         self.scale_in(current) / self.base_scale()
     }
 
-    pub fn floating(&self) -> Rect {
+    pub fn floating(&self, anchor: Option<Rect>) -> Rect {
         let (width, height) = self.size(self.scale_in(self.work) / 3.0);
+        if let Some(previous) = anchor {
+            return self.work.centered(previous, (width, height));
+        }
         Rect {
             x: self.work.x + (self.work.width - width - 16).max(0),
             y: self.work.y + (self.work.height - height - 16).max(0),
@@ -170,16 +173,32 @@ mod tests {
     }
 
     #[test]
+    fn floating_keeps_a_dragged_center_on_fold_and_clamps_to_a_new_monitor() {
+        let mut s = sizing(1398, 2034);
+        let old = Rect {
+            x: -1200,
+            y: 300,
+            width: 400,
+            height: 400,
+        };
+        let next = s.floating(Some(old));
+        assert!((next.x + next.width / 2 + 1000).abs() <= 1);
+        assert!((next.y + next.height / 2 - 500).abs() <= 1);
+        s.work.x = 0;
+        assert_eq!(s.floating(Some(old)).x, 0);
+    }
+
+    #[test]
     fn floating_fits_the_current_work_area_even_on_a_small_display() {
         let mut s = sizing(1920, 1080);
         s.frame.controls = 0;
-        let r = s.floating();
+        let r = s.floating(None);
         assert_eq!(r.x + r.width, -16);
         assert_eq!(r.y + r.height, 1024);
         assert!((r.height - 373).abs() <= 1);
         s.work.width = 200;
         s.work.height = 280;
-        assert_eq!(s.floating(), s.work);
+        assert_eq!(s.floating(None), s.work);
     }
 
     #[test]

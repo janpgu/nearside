@@ -6,6 +6,7 @@ export interface Status {
   clickThrough?: boolean;
   updates?: boolean;
   recovering?: boolean;
+  standby?: boolean;
   agent?: {
     launcher?: { name: string; digest: string } | null;
     remaining?: number | null;
@@ -61,7 +62,17 @@ interface Area extends Point {
   height: number;
 }
 
+export const sideActions = {
+  off: "Off",
+  home: "Home",
+  switcher: "App switcher",
+  back: "Swipe from left",
+  forward: "Swipe from right",
+} as const;
+export type SideAction = keyof typeof sideActions;
+
 export type Input =
+  | { type: "side"; point: Point; action: Exclude<SideAction, "off"> }
   | { type: "down" | "move"; point: Point }
   | { type: "up" | "leave" }
   | { type: "swipe"; point: Point; right: boolean }
