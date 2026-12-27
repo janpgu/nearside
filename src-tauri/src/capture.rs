@@ -134,6 +134,9 @@ impl<T> Default for Recordings<T> {
 }
 
 impl<T: Clone> Recordings<T> {
+    pub fn idle(&self) -> bool {
+        matches!(*self.state.lock().unwrap(), Lifecycle::Idle)
+    }
     pub fn begin(&self, dir: PathBuf, stop: T) -> Result<String, &'static str> {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, Lifecycle::Idle) {

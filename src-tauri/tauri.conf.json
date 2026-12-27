@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [{
-      "title": "Nearside", "width": 460, "height": 650, "minWidth": 220,
+      "title": "Nearside", "visible": false, "width": 460, "height": 650, "minWidth": 220,
       "minHeight": 320, "center": true, "theme": "Dark", "backgroundColor": "#101115"
     }],
     "security": {

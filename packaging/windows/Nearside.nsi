@@ -81,6 +81,7 @@ SectionEnd
 Section "Uninstall"
   !insertmacro PrepareUpdate
   Delete "$SMPROGRAMS\Nearside.lnk"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Nearside"
   DeleteRegKey HKCU "${REGKEY}"
   !include "${MANIFEST}"
   Delete "$INSTDIR\Uninstall.exe"

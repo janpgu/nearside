@@ -18,6 +18,8 @@ mod receiver;
 #[cfg(windows)]
 mod recording;
 #[cfg(windows)]
+mod tray;
+#[cfg(windows)]
 mod window_size;
 
 #[cfg(windows)]
@@ -212,6 +214,12 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
             }
             app.manage(recording::Recordings::default());
             app.manage(Controller::start(window.hwnd()?));
+            let tray_ready = !cfg!(test) && tray::install(app).is_ok();
+            if !tray_ready
+                || std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--tray"))
+            {
+                window.show()?;
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -225,6 +233,16 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                         } else {
                             api.prevent_close();
                             let _ = controller.dispatch(Request::Disable);
+                        }
+                    }
+                    WindowEvent::Resized(_)
+                        if window.is_minimized().unwrap_or(false)
+                            && window.app_handle().tray_by_id("nearside").is_some() =>
+                    {
+                        controller.agent.stop();
+                        controller.pause();
+                        if window.state::<recording::Recordings>().idle() {
+                            let _ = window.hide();
                         }
                     }
                     WindowEvent::Focused(false) => controller.blur(),
@@ -247,6 +265,9 @@ fn main() {
         return;
     }
     desktop()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            let _ = tray::restore(app);
+        }))
         .invoke_handler(tauri::generate_handler![
             status,
             request,
