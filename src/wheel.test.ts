@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PreciseWheel } from "./wheel";
+import { PreciseWheel, ScrollGesture } from "./wheel";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -59,4 +59,17 @@ it("bounds the tail and cancels outstanding steps", () => {
   wheel.reset();
   vi.advanceTimersByTime(100);
   expect(step).toHaveBeenCalledTimes(6);
+});
+
+it("recognizes one horizontal swipe per burst and rejects vertical drift", () => {
+  const motion = new ScrollGesture();
+  expect(motion.classify(65, 8, 0)).toBeUndefined();
+  expect(motion.classify(70, 5, 0)).toBe("left");
+  expect(motion.classify(250, 1, 0)).toBeUndefined();
+  expect(motion.classify(0, 40, 0)).toBeUndefined();
+  vi.advanceTimersByTime(250);
+  expect(motion.classify(-4, 0, 1)).toBe("right");
+  motion.reset();
+  expect(motion.classify(10, 15, 0)).toBe("vertical");
+  expect(motion.classify(300, 0, 0)).toBeUndefined();
 });
