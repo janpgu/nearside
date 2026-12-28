@@ -15,11 +15,11 @@
 			productRefGroup = AC1000000000000000000004;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (AC1000000000000000000006);
+			targets = (AC1000000000000000000006, BC1000000000000000000006);
 		};
 		AC1000000000000000000002 = {
 			isa = PBXGroup;
-			children = (AC1000000000000000000003, AC1000000000000000000016, AC1000000000000000000004);
+			children = (AC1000000000000000000003, BC1000000000000000000003, AC1000000000000000000016, AC1000000000000000000004);
 			sourceTree = "<group>";
 		};
 		AC1000000000000000000003 = {
@@ -29,7 +29,7 @@
 		};
 		AC1000000000000000000004 = {
 			isa = PBXGroup;
-			children = (AC1000000000000000000005);
+			children = (AC1000000000000000000005, BC1000000000000000000005);
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -90,6 +90,72 @@
 			name = Release;
 		};
 		AC1000000000000000000016 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Companion.xcconfig; sourceTree = SOURCE_ROOT; };
+		BC1000000000000000000003 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		BC1000000000000000000005 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = NearsideUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		BC1000000000000000000006 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BC1000000000000000000011;
+			buildPhases = (BC1000000000000000000007, BC1000000000000000000008);
+			buildRules = ();
+			dependencies = (BC1000000000000000000009);
+			fileSystemSynchronizedGroups = (BC1000000000000000000003);
+			name = NearsideUITests;
+			productName = NearsideUITests;
+			productReference = BC1000000000000000000005;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		BC1000000000000000000007 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		BC1000000000000000000008 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		BC1000000000000000000009 = { isa = PBXTargetDependency; target = AC1000000000000000000006; targetProxy = BC1000000000000000000010; };
+		BC1000000000000000000010 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AC1000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = AC1000000000000000000006;
+			remoteInfo = Nearside;
+		};
+		BC1000000000000000000011 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BC1000000000000000000014, BC1000000000000000000015);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BC1000000000000000000014 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.nearside.companion.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Nearside;
+			};
+			name = Debug;
+		};
+		BC1000000000000000000015 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.nearside.companion.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Nearside;
+			};
+			name = Release;
+		};
 	};
 	rootObject = AC1000000000000000000001;
 }
