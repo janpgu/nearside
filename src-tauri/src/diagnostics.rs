@@ -80,6 +80,11 @@ impl Network {
     }
 }
 pub fn addresses() -> windows::core::Result<Vec<std::net::Ipv4Addr>> {
+    Ok(ipv4_hosts()?.into_iter().map(|(ip, _)| ip).collect())
+}
+
+pub fn ipv4_hosts()
+-> windows::core::Result<Vec<(std::net::Ipv4Addr, windows::Networking::HostName)>> {
     use windows::Networking::HostNameType;
     let hosts = NetworkInformation::GetHostNames()?;
     let mut result = Vec::new();
@@ -93,7 +98,7 @@ pub fn addresses() -> windows::core::Result<Vec<std::net::Ipv4Addr>> {
             && !ip.is_loopback()
             && !ip.is_link_local()
         {
-            result.push(ip);
+            result.push((ip, host));
         }
     }
     Ok(result)

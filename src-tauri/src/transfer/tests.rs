@@ -110,7 +110,9 @@ fn token() -> String {
 async fn requires_invitation_and_explicit_matching_confirmation_then_remembers_only_a_digest() {
     let pc = Arc::new(Desktop::default());
     let (server, client) = Client::start(Identity::new().unwrap(), pc.clone()).await;
-    assert!(matches!(server.view(),View::Pair{qr} if qr.starts_with("data:image/svg+xml;base64,")));
+    assert!(
+        matches!(server.view(),View::Pair{qr, ..} if qr.starts_with("data:image/svg+xml;base64,"))
+    );
     let pair = |invite: &str| json!({"action":"pair","invite":invite,"token":token()});
     let mut unauthorized = client.request(pair("wrong")).await;
     assert_eq!(read(&mut unauthorized).await["status"], "denied");
@@ -289,7 +291,16 @@ async fn cancelled_files_are_unavailable_and_large_files_are_streamed_intact() {
     stream.read_exact(&mut received).await.unwrap();
     assert_eq!(received, content);
     send(&mut stream, json!({"action":"done"})).await;
-    wait(&server, |s| matches!(s, View::Ready { message: Some(_) })).await;
+    wait(&server, |s| {
+        matches!(
+            s,
+            View::Ready {
+                message: Some(_),
+                ..
+            }
+        )
+    })
+    .await;
 }
 
 #[cfg(target_os = "macos")]
@@ -404,7 +415,7 @@ async fn cancelling_an_inflight_file_revokes_only_that_transfer_and_discards_par
     server.cancel_file(id).unwrap();
     wait(
         &server,
-        |s| matches!(s,View::Ready{message:Some(m)} if m.contains("cancelled")),
+        |s| matches!(s,View::Ready{message:Some(m), ..} if m.contains("cancelled")),
     )
     .await;
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
@@ -412,4 +423,83 @@ async fn cancelling_an_inflight_file_revokes_only_that_transfer_and_discards_par
     server
         .offer(Offer::clipboard(Kind::Text, b"retry".to_vec()).unwrap())
         .unwrap();
+}
+
+#[test]
+fn prioritizes_the_active_adapter_without_guessing_from_the_prefix() {
+    let virtual_ip = Ipv4Addr::new(172, 23, 48, 1);
+    let home = Ipv4Addr::new(192, 168, 1, 160);
+    let office = Ipv4Addr::new(10, 0, 0, 1);
+    assert_eq!(
+        rank_addresses(vec![
+            (virtual_ip, false),
+            (office, false),
+            (home, true),
+            (Ipv4Addr::LOCALHOST, true),
+            (home, false),
+            (Ipv4Addr::new(8, 8, 8, 8), true),
+        ]),
+        vec![home, office, virtual_ip]
+    );
+    assert_eq!(
+        rank_addresses(vec![(office, false), (virtual_ip, true)]),
+        vec![virtual_ip, office]
+    );
+}
+
+#[tokio::test]
+async fn paired_observer_sees_only_metadata_and_cannot_collect_a_replacement_by_mistake() {
+    let (server, client) = Client::start(paired(), Arc::default()).await;
+    let mut wrong = client
+        .request(json!({"action":"watch","token":"wrong"}))
+        .await;
+    assert_eq!(read(&mut wrong).await["status"], "denied");
+    assert!(!server.verified());
+    let mut watch = client
+        .request(json!({"action":"watch","token":token()}))
+        .await;
+    assert_eq!(read(&mut watch).await["status"], "idle");
+    assert!(server.verified());
+    assert!(matches!(
+        server.view(),
+        View::Ready {
+            connected: true,
+            ..
+        }
+    ));
+    server
+        .offer(Offer::clipboard(Kind::Text, b"secret".to_vec()).unwrap())
+        .unwrap();
+    let preview = read(&mut watch).await;
+    let id = preview["offer"].as_u64().unwrap();
+    assert_eq!(
+        preview,
+        json!({"status":"available","offer":id,"item":{"kind":"text","name":null,"size":6}})
+    );
+    server.cancel_offer();
+    assert_eq!(read(&mut watch).await["status"], "idle");
+    server
+        .offer(Offer::clipboard(Kind::Text, b"second".to_vec()).unwrap())
+        .unwrap();
+    let replacement = read(&mut watch).await;
+    let mut stale = client
+        .request(json!({"action":"get","token":token(),"offer":id}))
+        .await;
+    assert_eq!(read(&mut stale).await["status"], "empty");
+    let mut current = client
+        .request(json!({"action":"get","token":token(),"offer":replacement["offer"]}))
+        .await;
+    assert_eq!(read(&mut current).await["status"], "item");
+    let mut bytes = [0; 6];
+    current.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"second");
+    send(&mut current, json!({"action":"done"})).await;
+    assert_eq!(read(&mut watch).await["status"], "idle");
+    drop(server);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), watch.read_u8())
+            .await
+            .unwrap()
+            .is_err()
+    );
 }

@@ -10,7 +10,8 @@ use tokio::{
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Pair { invite: String, token: String },
-    Get { token: String },
+    Watch { token: String },
+    Get { token: String, offer: Option<u64> },
     Put { token: String, item: Item },
     Done,
 }
@@ -65,6 +66,9 @@ pub(super) async fn listen(
     panel: Arc<Mutex<Panel>>,
     destination: Arc<dyn Destination>,
 ) {
+    // One foreground companion can observe offers without occupying the transfer slot.
+    // Dropping the listener cancels its observer as well.
+    let mut observer = tokio::task::JoinSet::new();
     let mut session = Session {
         identity,
         invite,
@@ -106,6 +110,16 @@ pub(super) async fn listen(
             session.panel.lock().unwrap().expire();
             continue;
         };
+        if let Request::Watch { ref token } = request
+            && authenticated(&session.identity, token)
+        {
+            observer.shutdown().await;
+            let mut state = session.panel.lock().unwrap();
+            state.verified = true;
+            let changes = state.updates.subscribe();
+            observer.spawn(watch_offers(stream, session.panel.clone(), changes));
+            continue;
+        }
         let result = timeout(
             Duration::from_secs(300),
             session.handle(&mut stream, request),
@@ -129,6 +143,37 @@ pub(super) async fn listen(
         let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
         if session.identity.peer.is_none() && Instant::now() >= expires {
             break;
+        }
+    }
+}
+
+async fn watch_offers(
+    mut stream: impl AsyncRead + AsyncWrite + Unpin,
+    panel: Arc<Mutex<Panel>>,
+    mut changes: tokio::sync::watch::Receiver<()>,
+) -> io::Result<()> {
+    loop {
+        let (message, delay) = {
+            let mut state = panel.lock().unwrap();
+            if state.closed {
+                return Ok(());
+            }
+            state.expire();
+            changes.borrow_and_update();
+            let heartbeat = Duration::from_secs(10);
+            match &state.offer {
+                Some(offer) => (
+                    json!({"status":"available", "offer":offer.id, "item":offer.item}),
+                    heartbeat.min(offer.expires.saturating_duration_since(Instant::now())),
+                ),
+                None => (json!({"status":"idle"}), heartbeat),
+            }
+        };
+        timeout(Duration::from_secs(5), reply(&mut stream, message)).await??;
+        tokio::select! {
+            _ = stream.read_u8() => return Ok(()),
+            _ = changes.changed() => {},
+            _ = tokio::time::sleep(delay) => {},
         }
     }
 }
@@ -203,15 +248,26 @@ impl Session {
                         return Err(e);
                     }
                     state.paired = true;
+                    state.verified = true;
                 }
                 reply(stream, json!({"status":"ok"})).await?;
                 Ok("Phone paired.".into())
             }
-            Request::Get { token } if authenticated(&self.identity, &token) => {
+            Request::Get {
+                token,
+                offer: expected,
+            } if authenticated(&self.identity, &token) => {
                 let offer = {
                     let mut state = self.panel.lock().unwrap();
                     state.expire();
-                    let offer = state.offer.take();
+                    state.verified = true;
+                    // Legacy clients collect manually. A preview must only collect the exact item shown.
+                    let offer = state
+                        .offer
+                        .take_if(|o| expected.is_none_or(|id| id == o.id));
+                    if offer.is_some() {
+                        state.updates.send_replace(());
+                    }
                     state.busy = offer.is_some();
                     offer
                 };
@@ -235,6 +291,7 @@ impl Session {
                 Ok("Received on iPhone.".into())
             }
             Request::Put { token, item } if authenticated(&self.identity, &token) => {
+                self.panel.lock().unwrap().verified = true;
                 if item.validate().is_err() {
                     reply(stream, json!({"status":"invalid"})).await?;
                     return Err(invalid());

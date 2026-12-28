@@ -44,6 +44,24 @@ struct Tests {
     for bytes: [UInt8] in [[0, 0, 0], [0, 0, 0, 0], [0, 0, 16, 1]] {
       precondition((try? Response.length(Data(bytes))) == nil)
     }
+    func preview(_ raw: String) throws -> PendingItem? {
+      try JSONDecoder().decode(Response.self, from: Data(raw.utf8)).pendingItem()
+    }
+    let idle = try preview(#"{"status":"idle"}"#)
+    precondition(idle == nil)
+    let available = try preview(
+      #"{"status":"available","offer":18446744073709551615,"item":{"kind":"text","size":8}}"#)
+    precondition(available?.id == UInt64.max && available?.item.size == 8)
+    for bad in [
+      #"{"status":"available","item":{"kind":"text","size":8}}"#,
+      #"{"status":"available","offer":1,"item":{"kind":"file","name":"../foo","size":1}}"#,
+      #"{"status":"denied"}"#,
+    ] {
+      do {
+        _ = try preview(bad)
+        fatalError("Invalid preview")
+      } catch is TransferError {}
+    }
     print("Companion protocol tests passed")
   }
 }

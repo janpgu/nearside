@@ -24,6 +24,19 @@ use tokio_rustls::{
 };
 
 pub const PORT: u16 = 48372;
+// Windows may also list virtual adapters. Prefer the active connection without
+// assuming that a specific private range belongs to the physical network.
+pub fn rank_addresses(mut adapters: Vec<(Ipv4Addr, bool)>) -> Vec<Ipv4Addr> {
+    adapters.sort_unstable_by_key(|&(ip, primary)| (!primary, ip));
+    let mut addresses = Vec::new();
+    for (ip, _) in adapters {
+        if ip.is_private() && !addresses.contains(&ip) {
+            addresses.push(ip);
+        }
+    }
+    addresses
+}
+
 const TTL: Duration = Duration::from_secs(90);
 
 #[derive(Serialize, Deserialize)]
@@ -112,6 +125,7 @@ enum Contents {
     File(File),
 }
 pub struct Offer {
+    id: u64,
     item: Item,
     contents: Contents,
     expires: Instant,
@@ -134,6 +148,7 @@ impl Offer {
         item.validate()?;
         Ok(Self {
             item,
+            id: getrandom::u64().map_err(|_| "Cannot prepare this item.")?,
             contents: Contents::File(file),
             expires: Instant::now() + TTL,
         })
@@ -148,6 +163,7 @@ impl Offer {
         item.validate()?;
         Ok(Self {
             item,
+            id: getrandom::u64().map_err(|_| "Cannot prepare this item.")?,
             contents: Contents::Clipboard(bytes),
             expires: Instant::now() + TTL,
         })
@@ -166,6 +182,7 @@ pub trait Destination: Send + Sync + 'static {
 pub enum View {
     Pair {
         qr: String,
+        seconds: u64,
     },
     Confirm {
         id: u64,
@@ -177,6 +194,8 @@ pub enum View {
     },
     Offering {
         item: Item,
+        connected: bool,
+        seconds: u64,
     },
     Progress {
         id: u64,
@@ -186,6 +205,7 @@ pub enum View {
     },
     Busy,
     Ready {
+        connected: bool,
         message: Option<String>,
     },
     Expired,
@@ -209,6 +229,8 @@ struct FileProgress {
 #[derive(Default)]
 struct Panel {
     paired: bool,
+    verified: bool,
+    updates: tokio::sync::watch::Sender<()>,
     prompt: Option<Prompt>,
     offer: Option<Offer>,
     busy: bool,
@@ -225,6 +247,7 @@ impl Panel {
             .is_some_and(|o| Instant::now() >= o.expires)
         {
             self.offer = None;
+            self.updates.send_replace(());
             self.message = Some("Offer expired. Send it again when ready.".into());
         }
     }
@@ -235,6 +258,13 @@ pub struct Server {
     worker: JoinHandle<()>,
     qr: String,
     expires: Instant,
+}
+
+fn remaining(deadline: Instant) -> u64 {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs_f64()
+        .ceil() as u64
 }
 
 impl Server {
@@ -294,6 +324,10 @@ impl Server {
         })
     }
 
+    pub fn verified(&self) -> bool {
+        self.panel.lock().unwrap().verified
+    }
+
     pub fn view(&self) -> View {
         let mut state = self.panel.lock().unwrap();
         state.expire();
@@ -326,14 +360,18 @@ impl Server {
         if !state.paired {
             return View::Pair {
                 qr: self.qr.clone(),
+                seconds: remaining(self.expires),
             };
         }
         if let Some(offer) = &state.offer {
             return View::Offering {
                 item: offer.item.clone(),
+                connected: state.updates.receiver_count() > 0,
+                seconds: remaining(offer.expires),
             };
         }
         View::Ready {
+            connected: state.updates.receiver_count() > 0,
             message: state.message.clone(),
         }
     }
@@ -357,6 +395,7 @@ impl Server {
             return Err("Finish the current transfer first.");
         }
         state.offer = Some(offer);
+        state.updates.send_replace(());
         state.message = None;
         Ok(())
     }
@@ -373,7 +412,9 @@ impl Server {
     }
 
     pub fn cancel_offer(&self) {
-        self.panel.lock().unwrap().offer = None;
+        let mut state = self.panel.lock().unwrap();
+        state.offer = None;
+        state.updates.send_replace(());
     }
 }
 

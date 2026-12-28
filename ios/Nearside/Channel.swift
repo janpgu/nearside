@@ -95,9 +95,21 @@ final class Channel {
     return result
   }
 
-  func reply(_ expected: String) async throws -> Response {
+  private func response() async throws -> Response {
     let count = try await Response.length(read(4))
-    let response = try await JSONDecoder().decode(Response.self, from: read(count))
+    return try await JSONDecoder().decode(Response.self, from: read(count))
+  }
+
+  func nextOffer() async throws -> PendingItem? {
+    // The PC sends a heartbeat every ten seconds, even with no pending item.
+    let deadline = DispatchWorkItem { [connection] in connection.cancel() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 16, execute: deadline)
+    defer { deadline.cancel() }
+    return try await response().pendingItem()
+  }
+
+  func reply(_ expected: String) async throws -> Response {
+    let response = try await response()
     try response.require(expected)
     return response
   }

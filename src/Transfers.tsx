@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Clipboard, FileUp, LockKeyhole, X } from "lucide-react";
+import {
+  Clipboard,
+  FileUp,
+  LockKeyhole,
+  Smartphone,
+  ArrowDownToLine,
+  QrCode,
+  X,
+} from "lucide-react";
 
 type Item = {
   kind: "text" | "png" | "file";
@@ -8,10 +16,10 @@ type Item = {
   name: string | null;
 };
 type View =
-  | { state: "pair"; qr: string }
+  | { state: "pair"; qr: string; seconds: number }
   | { state: "confirm"; id: number; code: string }
-  | { state: "ready"; message: string | null }
-  | { state: "offering"; item: Item }
+  | { state: "ready"; connected: boolean; message: string | null }
+  | { state: "offering"; item: Item; seconds: number; connected: boolean }
   | { state: "incoming"; id: number; item: Item }
   | {
       state: "progress";
@@ -21,7 +29,13 @@ type View =
       receiving: boolean;
     }
   | { state: "busy" | "expired" };
-type Snapshot = { view: View; dropped: string | null; dropError: boolean };
+type Setup = { addresses: string[]; paired: boolean };
+type Snapshot = {
+  verified: boolean;
+  view: View;
+  dropped: string | null;
+  dropError: boolean;
+};
 type Action =
   | { type: "open"; address: string }
   | { type: "cancelFile"; id: number }
@@ -55,13 +69,39 @@ function Details({ item }: { item: Item }) {
   );
 }
 
+const preference = "nearside.transfers.address";
+
+function preferredAddress(addresses: string[]) {
+  try {
+    const saved = localStorage.getItem(preference);
+    if (saved && addresses.includes(saved)) return saved;
+  } catch {
+    // WebView storage can be disabled.
+  }
+  return addresses[0] ?? "";
+}
+
+function rememberAddress(address: string | null) {
+  try {
+    if (address) localStorage.setItem(preference, address);
+    else localStorage.removeItem(preference);
+  } catch {
+    // The active network remains the default without storage.
+  }
+}
+
 const apply = (action: Action) => invoke<void>("transfer_action", { action });
 
 export function Transfers({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [addresses, setAddresses] = useState<string[]>([]);
+  const [setup, setSetup] = useState<Setup>({ addresses: [], paired: false });
   const [address, setAddress] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const updateSnapshot = useCallback((next: Snapshot | null) => {
+    setSnapshot(next);
+    if (next?.verified)
+      setSetup((prev) => (prev.paired ? prev : { ...prev, paired: true }));
+  }, []);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [forget, setForget] = useState(false);
@@ -69,12 +109,16 @@ export function Transfers({ onClose }: { onClose: () => void }) {
   const view = snapshot?.view;
 
   useEffect(() => {
+    if (snapshot?.verified) rememberAddress(address);
+  }, [address, snapshot?.verified]);
+
+  useEffect(() => {
     dialog.current?.showModal();
-    void invoke<string[]>("transfer_addresses")
-      .then((ips) => {
-        setAddresses(ips);
-        setAddress(ips[0] ?? "");
-        if (!ips.length)
+    void invoke<Setup>("transfer_setup")
+      .then((next) => {
+        setSetup(next);
+        setAddress(preferredAddress(next.addresses));
+        if (!next.addresses.length)
           setError("Join a private IPv4 network and reopen Transfers.");
       })
       .catch((e) => setError(String(e)));
@@ -91,13 +135,13 @@ export function Transfers({ onClose }: { onClose: () => void }) {
       try {
         const next = await invoke<Snapshot | null>("transfer_status");
         if (cancelled) return;
-        setSnapshot(next);
+        updateSnapshot(next);
         if (!next) {
           setForget(false);
           setError("Transfers stopped. Start again when ready.");
           return;
         }
-        timer = window.setTimeout(refresh, 450);
+        timer = window.setTimeout(refresh, 250);
       } catch (e) {
         if (!cancelled) {
           setError(String(e));
@@ -106,12 +150,12 @@ export function Transfers({ onClose }: { onClose: () => void }) {
         }
       }
     }
-    timer = window.setTimeout(refresh, 450);
+    timer = window.setTimeout(refresh, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [active, pending]);
+  }, [active, pending, updateSnapshot]);
 
   async function run(action: Action) {
     if (pending) return;
@@ -119,14 +163,41 @@ export function Transfers({ onClose }: { onClose: () => void }) {
     setPending(true);
     setForget(false);
     try {
+      // Returning users can choose the item in the same click that starts sharing.
+      if (!active && (action.type === "clipboard" || action.type === "file")) {
+        await apply({ type: "open", address });
+        const started = await invoke<Snapshot | null>("transfer_status");
+        updateSnapshot(started);
+        if (started?.view.state !== "ready" || !dialog.current?.open) return;
+      }
       await apply(action);
-      setSnapshot(await invoke<Snapshot | null>("transfer_status"));
+      if (action.type === "forget") {
+        rememberAddress(null);
+        setSetup((prev) => ({ ...prev, paired: false }));
+      }
+      const next = await invoke<Snapshot | null>("transfer_status");
+      updateSnapshot(next);
     } catch (e) {
       setError(String(e));
     } finally {
       setPending(false);
     }
   }
+  const sendActions = (
+    <div className="transfer-actions">
+      <button
+        className="primary"
+        disabled={!address}
+        onClick={() => run({ type: "clipboard" })}
+      >
+        <Clipboard /> Send clipboard
+      </button>
+      <button disabled={!address} onClick={() => run({ type: "file" })}>
+        <FileUp /> Choose a file
+      </button>
+    </div>
+  );
+
   return (
     <dialog
       ref={dialog}
@@ -148,33 +219,76 @@ export function Transfers({ onClose }: { onClose: () => void }) {
         <fieldset disabled={pending}>
           {!view ? (
             <>
-              <h2>Share with your iPhone or iPad</h2>
-              <p>
-                Open the Nearside companion on the same trusted network. No
-                mirroring needed.
-              </p>
-              <label>
-                PC address
-                <select
-                  value={address}
-                  onChange={(event) => setAddress(event.target.value)}
-                >
-                  {addresses.map((ip) => (
-                    <option key={ip}>{ip}</option>
+              {setup.paired ? (
+                <>
+                  <h2>Send to your device</h2>
+                  {sendActions}
+                  <button
+                    disabled={!address}
+                    onClick={() => run({ type: "open", address })}
+                  >
+                    <ArrowDownToLine /> Receive from device
+                  </button>
+                  <p>
+                    Sharing starts when you choose an action. Close this panel
+                    or minimize Nearside to stop.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="transfer-intro">
+                    <QrCode />
+                    <strong>Pair your iPhone or iPad</strong>
+                    <p>
+                      Open Nearside on your device on the same private network.
+                    </p>
+                  </div>
+                  <button
+                    className="primary"
+                    disabled={!address}
+                    onClick={() => run({ type: "open", address })}
+                  >
+                    Start transfers
+                  </button>
+                </>
+              )}
+              <details className="transfer-settings">
+                <summary>Connection · {address || "No address"}</summary>
+                <label>
+                  PC address
+                  <select
+                    value={address}
+                    onChange={(event) => setAddress(event.target.value)}
+                  >
+                    {setup.addresses.map((ip) => (
+                      <option key={ip}>{ip}</option>
+                    ))}
+                  </select>
+                </label>
+                <p>
+                  Choose the PC’s Wi-Fi or Ethernet address. Allow private
+                  network access if Windows asks.
+                </p>
+                {setup.paired &&
+                  (forget ? (
+                    <>
+                      <p>
+                        Remove this pairing? Forget the PC on your device before
+                        pairing again.
+                      </p>
+                      <button onClick={() => setForget(false)}>
+                        Keep pairing
+                      </button>
+                      <button onClick={() => run({ type: "forget" })}>
+                        Remove pairing
+                      </button>
+                    </>
+                  ) : (
+                    <button className="quiet" onClick={() => setForget(true)}>
+                      Forget phone
+                    </button>
                   ))}
-                </select>
-              </label>
-              <button
-                className="primary"
-                disabled={!address}
-                onClick={() => run({ type: "open", address })}
-              >
-                Start transfers
-              </button>
-              <p>
-                Allow private network access if Windows asks. Closing this panel
-                or minimizing Nearside stops sharing.
-              </p>
+              </details>
             </>
           ) : view.state === "expired" ? (
             <>
@@ -191,9 +305,8 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                 src={view.qr}
                 alt="Private pairing code"
               />
-              <p>
-                Use Scan pairing code within 90 seconds. Keep this code private.
-              </p>
+              <p>Tap Scan pairing code. Keep this code private.</p>
+              <p className="transfer-clock">Code expires in {view.seconds}s</p>
             </>
           ) : view.state === "confirm" || view.state === "incoming" ? (
             <>
@@ -230,24 +343,49 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                   run({ type: "answer", id: view.id, allow: true })
                 }
               >
-                {view.state === "confirm" ? "Codes match · Pair" : "Accept"}
+                {view.state === "confirm"
+                  ? "Codes match · Pair"
+                  : view.item.kind === "file"
+                    ? "Save file"
+                    : "Copy to clipboard"}
               </button>
             </>
           ) : view.state === "offering" ? (
             <>
-              <h2>Ready to collect</h2>
+              <h2>
+                {view.connected
+                  ? "Ready on your device"
+                  : "Waiting for your device"}
+              </h2>
               <Details item={view.item} />
               <p>
-                Tap Receive from PC in Nearside on your device within 90
-                seconds.
+                {view.connected
+                  ? view.item.kind === "file"
+                    ? "Tap Save or share on your device."
+                    : "Tap Copy to clipboard on your device."
+                  : "Open Nearside on your device. On older versions, tap Receive from PC."}
               </p>
+              <p className="transfer-clock">Expires in {view.seconds}s</p>
               <button onClick={() => run({ type: "cancel" })}>
                 Cancel offer
               </button>
             </>
           ) : view.state === "ready" ? (
             <>
-              {view.message && <p role="status">{view.message}</p>}
+              <div className="transfer-peer" role="status">
+                <Smartphone />
+                <div>
+                  <strong>
+                    {view.connected ? "Device connected" : "Ready to share"}
+                  </strong>
+                  <p>
+                    {view.message ??
+                      (view.connected
+                        ? "Choose an item or send from your device."
+                        : "Open Nearside on your paired device.")}
+                  </p>
+                </div>
+              </div>
               {snapshot.dropped ? (
                 <>
                   <h2>Send this file?</h2>
@@ -266,23 +404,11 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                 </>
               ) : (
                 <>
-                  <button
-                    className="primary"
-                    onClick={() => run({ type: "clipboard" })}
-                  >
-                    <Clipboard /> Send clipboard
-                  </button>
-                  <button onClick={() => run({ type: "file" })}>
-                    <FileUp /> Choose a file
-                  </button>
+                  {sendActions}
                   <p className="transfer-card">
                     {snapshot.dropError
                       ? "Drop just one file at a time."
                       : "Or drop a file here"}
-                  </p>
-                  <p>
-                    To receive an item, send it from your device and approve it
-                    here.
                   </p>
                 </>
               )}
@@ -305,34 +431,20 @@ export function Transfers({ onClose }: { onClose: () => void }) {
           ) : (
             <p role="status">Finishing…</p>
           )}
-          {active && (
-            <p className="privacy">
+          {(view?.state === "ready" || view?.state === "pair") && (
+            <button
+              className="quiet transfer-address"
+              onClick={() => run({ type: "close" })}
+            >
               <LockKeyhole />
-              Local connection · {address}
-            </p>
+              {address} · Change connection
+            </button>
           )}
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
-          {(view?.state === "ready" || !view) &&
-            (forget ? (
-              <>
-                <p>
-                  Remove this pairing? You’ll need to forget the PC on your
-                  device and pair again.
-                </p>
-                <button onClick={() => setForget(false)}>Keep pairing</button>
-                <button onClick={() => run({ type: "forget" })}>
-                  Remove pairing
-                </button>
-              </>
-            ) : (
-              <button className="quiet" onClick={() => setForget(true)}>
-                Forget phone
-              </button>
-            ))}
         </fieldset>
       </div>
     </dialog>
