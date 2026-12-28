@@ -23,8 +23,8 @@ use windows::Win32::{
 
 #[derive(Clone, serde::Serialize)]
 pub struct Monitor {
-    id: String,
-    ppi: Option<u32>,
+    pub id: String,
+    pub ppi: Option<u32>,
 }
 
 pub fn monitor(hwnd: HWND) -> Option<Monitor> {

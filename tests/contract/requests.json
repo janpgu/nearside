@@ -1,0 +1,304 @@
+[
+  {
+    "type": "startReceiver"
+  },
+  {
+    "type": "stopReceiver"
+  },
+  {
+    "type": "forget"
+  },
+  {
+    "type": "blur"
+  },
+  {
+    "type": "pause"
+  },
+  {
+    "type": "disable"
+  },
+  {
+    "type": "forgetDevice",
+    "ticket": 2
+  },
+  {
+    "type": "reverse",
+    "ticket": 2
+  },
+  {
+    "type": "bluetooth",
+    "start": true
+  },
+  {
+    "type": "videoFailed",
+    "stream": 12
+  },
+  {
+    "type": "volume",
+    "stream": 12,
+    "percent": 100
+  },
+  {
+    "type": "picture",
+    "stream": 12,
+    "inner": false,
+    "width": 1100,
+    "height": 1600
+  },
+  {
+    "type": "layout",
+    "area": {
+      "x": 0,
+      "y": 87,
+      "width": 870,
+      "height": 900
+    },
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "width": 870,
+      "height": 1194
+    }
+  },
+  {
+    "type": "layout",
+    "revision": 7,
+    "area": {
+      "x": 0,
+      "y": 87,
+      "width": 870,
+      "height": 900
+    },
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "width": 870,
+      "height": 1194
+    }
+  },
+  {
+    "type": "edge",
+    "side": "left",
+    "token": 3,
+    "revision": 7
+  },
+  {
+    "type": "edge",
+    "side": "right",
+    "token": 3,
+    "revision": 7
+  },
+  {
+    "type": "enable",
+    "ticket": 2,
+    "settings": {
+      "mode": "touch",
+      "orientation": "portrait",
+      "ratio": "full"
+    }
+  },
+  {
+    "type": "enable",
+    "ticket": 2,
+    "settings": {
+      "mode": "pointer",
+      "orientation": "topLeft",
+      "ratio": "tall"
+    }
+  },
+  {
+    "type": "configure",
+    "ticket": 2,
+    "token": 3,
+    "settings": {
+      "mode": "precise",
+      "orientation": "topRight",
+      "ratio": "wide"
+    }
+  },
+  {
+    "type": "configure",
+    "ticket": 2,
+    "token": 3,
+    "settings": {
+      "mode": "precise",
+      "orientation": "upsideDown",
+      "ratio": "classic"
+    }
+  },
+  {
+    "type": "input",
+    "token": 3,
+    "input": {
+      "type": "up"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "down",
+      "point": {
+        "x": 60,
+        "y": 180
+      }
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "move",
+      "point": {
+        "x": -4,
+        "y": 180
+      }
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "up"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "leave"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "side",
+      "point": {
+        "x": 60,
+        "y": 180
+      },
+      "action": "home"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "side",
+      "point": {
+        "x": 60,
+        "y": 180
+      },
+      "action": "switcher"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "side",
+      "point": {
+        "x": 60,
+        "y": 180
+      },
+      "action": "back"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "side",
+      "point": {
+        "x": 60,
+        "y": 180
+      },
+      "action": "forward"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "swipe",
+      "point": {
+        "x": 60,
+        "y": 180
+      },
+      "right": true
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "wheel",
+      "point": {
+        "x": 60,
+        "y": 180
+      },
+      "down": false
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "key",
+      "code": "KeyA",
+      "shift": false
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "key",
+      "code": "KeyA",
+      "shift": true,
+      "alt": "left"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "key",
+      "code": "Digit2",
+      "shift": false,
+      "alt": "right"
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "edit",
+      "paste": true
+    }
+  },
+  {
+    "type": "input",
+    "revision": 7,
+    "token": 3,
+    "input": {
+      "type": "home",
+      "twice": false
+    }
+  }
+]

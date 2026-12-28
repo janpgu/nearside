@@ -1,0 +1,154 @@
+[
+  {
+    "updates": false,
+    "clickThrough": false,
+    "receiverPin": null,
+    "stream": null,
+    "recovering": false,
+    "standby": false,
+    "display": null,
+    "monitor": null,
+    "remembered": false,
+    "profileCount": 0,
+    "activeSettings": null,
+    "savedSettings": null,
+    "attached": false,
+    "layoutPending": false,
+    "bluetooth": false,
+    "connection": "",
+    "sentMode": null,
+    "available": [false, false, false, false, false],
+    "ticket": 0,
+    "token": null,
+    "error": null,
+    "agent": null
+  },
+  {
+    "updates": false,
+    "clickThrough": false,
+    "receiverPin": "0042",
+    "stream": 12,
+    "recovering": true,
+    "standby": true,
+    "display": null,
+    "monitor": {
+      "id": "DISPLAY1-1920x1080",
+      "ppi": null
+    },
+    "remembered": false,
+    "profileCount": 0,
+    "activeSettings": null,
+    "savedSettings": null,
+    "attached": false,
+    "layoutPending": false,
+    "bluetooth": false,
+    "connection": "",
+    "sentMode": null,
+    "available": [false, false, false, false, false],
+    "ticket": 0,
+    "token": null,
+    "error": "Receiver stopped.",
+    "agent": {
+      "launcher": null,
+      "remaining": null,
+      "activity": null,
+      "id": 4,
+      "code": null,
+      "access": null,
+      "frame": null
+    }
+  },
+  {
+    "updates": false,
+    "clickThrough": false,
+    "receiverPin": null,
+    "stream": 12,
+    "recovering": false,
+    "standby": false,
+    "display": {
+      "key": "phone",
+      "width": 1100,
+      "height": 1600,
+      "revision": 7
+    },
+    "monitor": null,
+    "remembered": false,
+    "profileCount": 0,
+    "activeSettings": null,
+    "savedSettings": null,
+    "attached": true,
+    "layoutPending": false,
+    "bluetooth": false,
+    "connection": "",
+    "sentMode": null,
+    "available": [false, false, false, false, false],
+    "ticket": 0,
+    "token": null,
+    "error": null,
+    "agent": {
+      "launcher": null,
+      "remaining": 600,
+      "activity": null,
+      "id": 5,
+      "code": null,
+      "access": "view",
+      "frame": null
+    }
+  },
+  {
+    "updates": true,
+    "clickThrough": true,
+    "receiverPin": "0042",
+    "stream": 12,
+    "recovering": true,
+    "standby": true,
+    "display": {
+      "key": "phone",
+      "width": 1100,
+      "height": 1600,
+      "revision": 7
+    },
+    "monitor": {
+      "id": "DISPLAY1-1920x1080",
+      "ppi": 92
+    },
+    "remembered": true,
+    "profileCount": 2,
+    "activeSettings": {
+      "mode": "touch",
+      "orientation": "portrait",
+      "ratio": "full"
+    },
+    "savedSettings": {
+      "mode": "precise",
+      "orientation": "topRight",
+      "ratio": "wide"
+    },
+    "attached": true,
+    "layoutPending": true,
+    "bluetooth": true,
+    "connection": "Connected.",
+    "sentMode": "touch",
+    "available": [true, false, true, false, true],
+    "ticket": 2,
+    "token": 3,
+    "error": "Receiver stopped.",
+    "agent": {
+      "launcher": {
+        "name": "Test.exe",
+        "digest": "abc123"
+      },
+      "remaining": 600,
+      "activity": "Typing",
+      "id": 6,
+      "code": "123456",
+      "access": "control",
+      "frame": {
+        "id": 19,
+        "revision": 7,
+        "width": 1100,
+        "height": 1600
+      }
+    }
+  }
+]

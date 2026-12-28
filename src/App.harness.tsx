@@ -68,6 +68,12 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.querySelector("#root")!);
   status = {
+    clickThrough: false,
+    updates: false,
+    recovering: false,
+    standby: false,
+    agent: null,
+    profileCount: 0,
     stream: null,
     display: null,
     monitor: null,

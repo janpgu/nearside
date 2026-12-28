@@ -960,3 +960,6 @@ impl Worker {
         snapshot.video = self.receiver.process().map(|r| r.video.clone());
     }
 }
+
+#[cfg(test)]
+mod contract;

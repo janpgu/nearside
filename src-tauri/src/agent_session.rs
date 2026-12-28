@@ -37,13 +37,13 @@ pub struct Grant {
 
 #[derive(Serialize)]
 pub struct Status {
-    launcher: Option<Launcher>,
-    remaining: Option<u64>,
-    activity: Option<&'static str>,
-    id: u64,
-    code: Option<String>,
-    access: Option<&'static str>,
-    frame: Option<Frame>,
+    pub launcher: Option<Launcher>,
+    pub remaining: Option<u64>,
+    pub activity: Option<&'static str>,
+    pub id: u64,
+    pub code: Option<String>,
+    pub access: Option<&'static str>,
+    pub frame: Option<Frame>,
 }
 
 struct Link {
