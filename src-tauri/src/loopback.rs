@@ -2,7 +2,7 @@
 use crate::Controller;
 use nearside::pcm::{self, AudioError, FRAME, SAMPLE_RATE};
 use std::{
-    mem::ManuallyDrop,
+    mem::{self, ManuallyDrop},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
@@ -31,7 +31,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Ready_Impl {
 }
 
 fn activate(pid: u32) -> Result<IAudioClient> {
-    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+    let mut params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
@@ -39,33 +39,39 @@ fn activate(pid: u32) -> Result<IAudioClient> {
                 ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
             },
         },
-    };
-    // VT_BLOB borrows stack data here. Never PropVariantClear this variant.
-    let variant = ManuallyDrop::new(PROPVARIANT {
+    });
+    // VT_BLOB borrows `params` here. Never PropVariantClear this variant.
+    let variant = Box::new(ManuallyDrop::new(PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
                 vt: VT_BLOB,
                 Anonymous: PROPVARIANT_0_0_0 {
                     blob: BLOB {
-                        cbSize: size_of_val(&params) as u32,
-                        pBlobData: std::ptr::from_mut(&mut params).cast(),
+                        cbSize: size_of_val(&*params) as u32,
+                        pBlobData: std::ptr::from_mut(&mut *params).cast(),
                     },
                 },
                 ..Default::default()
             }),
         },
-    });
+    }));
     let (tx, rx) = mpsc::sync_channel(1);
     let ready: IActivateAudioInterfaceCompletionHandler = Ready(tx).into();
+    // SAFETY: The variant holds the blob type that process loopback expects.
+    // It and `params` are freed only after completion, and leaked on timeout
+    // because the pending operation may still read them. The out pointers are
+    // live locals, and COM is initialized on this thread.
     unsafe {
         let op = ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&*variant),
+            Some(&**variant),
             &ready,
         )?;
-        rx.recv_timeout(Duration::from_secs(3))
-            .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_ABORT))?;
+        if rx.recv_timeout(Duration::from_secs(3)).is_err() {
+            mem::forget((params, variant));
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
         let mut status = HRESULT::default();
         let mut interface = None;
         op.GetActivateResult(&mut status, &mut interface)?;
@@ -87,6 +93,9 @@ fn pump(pid: u32, tx: pcm::Writer) -> Result<()> {
         wBitsPerSample: 16,
         cbSize: 0,
     };
+    // SAFETY: COM stays initialized on this thread until pump returns, after
+    // these interfaces are dropped. `format` outlives Initialize, which copies
+    // it, and the GetBuffer out pointers are live locals.
     unsafe {
         client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
@@ -108,6 +117,8 @@ fn pump(pid: u32, tx: pcm::Writer) -> Result<()> {
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
                     chunk.resize(chunk.len() + len, 0);
                 } else {
+                    // SAFETY: A successful GetBuffer lends `frames` frames of
+                    // the format above at `data` until ReleaseBuffer below.
                     chunk.extend_from_slice(std::slice::from_raw_parts(data, len));
                 }
                 capture.ReleaseBuffer(frames)?;
@@ -139,8 +150,12 @@ impl Audio {
             data: Arc::new(AsyncMutex::new(rx)),
         });
         thread::spawn(move || {
+            // SAFETY: This new thread has no other apartment. Success is paired
+            // with the CoUninitialize below.
             if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
                 let _ = pump(pid, tx);
+                // SAFETY: Balances the successful CoInitializeEx on this
+                // thread. pump has dropped every COM interface it created.
                 unsafe { CoUninitialize() };
             }
         });
