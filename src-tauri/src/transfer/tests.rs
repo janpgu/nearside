@@ -39,8 +39,18 @@ type Stream = TlsStream<TcpStream>;
 
 impl Client {
     async fn start(identity: Identity, destination: Arc<Desktop>) -> (Server, Self) {
+        Self::start_with(identity, destination, |listener| listener).await
+    }
+    async fn start_with<I: wire::Incoming>(
+        identity: Identity,
+        destination: Arc<Desktop>,
+        incoming: impl FnOnce(TcpListener) -> I,
+    ) -> (Server, Self) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let SocketAddr::V4(local) = addr else {
+            unreachable!()
+        };
         let mut roots = RootCertStore::empty();
         roots.add(identity.cert.clone().into()).unwrap();
         let config = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
@@ -48,8 +58,14 @@ impl Client {
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let server =
-            Server::start(listener, identity, destination, "test-invitation".into()).unwrap();
+        let server = Server::start(
+            incoming(listener),
+            local,
+            identity,
+            destination,
+            "test-invitation".into(),
+        )
+        .unwrap();
         (
             server,
             Self {
@@ -542,4 +558,63 @@ async fn paired_observer_sees_only_metadata_and_cannot_collect_a_replacement_by_
             .unwrap()
             .is_err()
     );
+}
+
+/// Fails a number of times before accepting real connections.
+struct Unreliable {
+    listener: TcpListener,
+    errors: Vec<io::ErrorKind>,
+}
+impl wire::Incoming for Unreliable {
+    async fn accept(&mut self) -> io::Result<(TcpStream, SocketAddr)> {
+        match self.errors.pop() {
+            Some(kind) => Err(kind.into()),
+            None => TcpListener::accept(&self.listener).await,
+        }
+    }
+}
+
+#[tokio::test]
+async fn listener_survives_transient_accept_errors() {
+    let mut errors = vec![io::ErrorKind::ConnectionReset; 20];
+    errors.extend([io::ErrorKind::OutOfMemory; 2]);
+    let (server, client) = Client::start_with(paired(), Arc::default(), |listener| Unreliable {
+        listener,
+        errors,
+    })
+    .await;
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut stream).await["status"], "empty");
+    assert!(matches!(server.view(), View::Ready { .. }));
+}
+
+#[tokio::test]
+async fn persistent_accept_errors_stop_with_a_reason_instead_of_expiring() {
+    let mut failures = wire::Failures::default();
+    let reset = io::ErrorKind::ConnectionReset.into();
+    let broken = io::ErrorKind::OutOfMemory.into();
+    // Peers cannot end the listener, however often they reset their connections.
+    assert!((0..1000).all(|_| failures.pause(&reset).is_some_and(|pause| !pause.is_zero())));
+    let pauses: Vec<_> = std::iter::from_fn(|| failures.pause(&broken)).collect();
+    assert_eq!(pauses.len(), 7);
+    assert!(pauses.is_sorted() && !pauses[0].is_zero());
+
+    let (server, _client) = Client::start_with(paired(), Arc::default(), |listener| Unreliable {
+        listener,
+        errors: vec![io::ErrorKind::OutOfMemory; 8],
+    })
+    .await;
+    server
+        .offer(Offer::clipboard(Kind::Text, b"secret".to_vec()).unwrap())
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !matches!(server.view(), View::Stopped { reason } if reason.contains("network")) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(server.panel.lock().unwrap().offer.is_none());
 }

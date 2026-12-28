@@ -246,6 +246,9 @@ pub enum View {
         message: Option<String>,
     },
     Expired,
+    Stopped {
+        reason: &'static str,
+    },
 }
 
 struct Prompt {
@@ -273,6 +276,7 @@ struct Panel {
     busy: bool,
     progress: Option<FileProgress>,
     message: Option<String>,
+    stopped: Option<&'static str>,
     closed: bool,
 }
 
@@ -313,11 +317,13 @@ impl Server {
         if !ip.is_private() {
             return Err(io::Error::other("Choose a private IPv4 address."));
         }
-        let listener = TcpListener::bind(SocketAddrV4::new(ip, PORT)).await?;
+        let addr = SocketAddrV4::new(ip, PORT);
+        let listener = TcpListener::bind(addr).await?;
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         Self::start(
             listener,
+            addr,
             identity,
             destination,
             URL_SAFE_NO_PAD.encode(secret),
@@ -325,12 +331,12 @@ impl Server {
     }
 
     fn start(
-        listener: TcpListener,
+        incoming: impl wire::Incoming,
+        addr: SocketAddrV4,
         identity: Identity,
         destination: Arc<dyn Destination>,
         invite: String,
     ) -> io::Result<Self> {
-        let addr = listener.local_addr()?;
         let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
         let payload = format!("nearside:1:{}:{}:{pin}:{invite}", addr.ip(), addr.port());
         let image = QrCode::new(payload)
@@ -345,7 +351,7 @@ impl Server {
         }));
         let expires = Instant::now() + TTL;
         let worker = tokio::spawn(wire::listen(
-            listener,
+            incoming,
             tls,
             identity,
             invite,
@@ -390,6 +396,9 @@ impl Server {
         }
         if state.busy {
             return View::Busy;
+        }
+        if let Some(reason) = state.stopped {
+            return View::Stopped { reason };
         }
         if self.worker.is_finished() || (!state.paired && Instant::now() >= self.expires) {
             return View::Expired;

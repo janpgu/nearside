@@ -28,6 +28,7 @@ type View =
       total: number;
       receiving: boolean;
     }
+  | { state: "stopped"; reason: string }
   | { state: "busy" | "expired" };
 type Setup = { addresses: string[]; paired: boolean };
 type Snapshot = {
@@ -290,9 +291,13 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                   ))}
               </details>
             </>
-          ) : view.state === "expired" ? (
+          ) : view.state === "expired" || view.state === "stopped" ? (
             <>
-              <p>The pairing code expired or the connection closed.</p>
+              <p>
+                {view.state === "stopped"
+                  ? view.reason
+                  : "The pairing code expired or the connection closed."}
+              </p>
               <button onClick={() => run({ type: "close" })}>
                 Back to setup
               </button>

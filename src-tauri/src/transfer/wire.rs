@@ -1,10 +1,45 @@
 use super::*;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use subtle::ConstantTimeEq;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpStream,
     time::timeout,
 };
+
+/// Source of connections. Tests replace it to inject listener failures.
+pub(super) trait Incoming: Send + 'static {
+    fn accept(&mut self) -> impl Future<Output = io::Result<(TcpStream, SocketAddr)>> + Send;
+}
+
+impl Incoming for TcpListener {
+    async fn accept(&mut self) -> io::Result<(TcpStream, SocketAddr)> {
+        TcpListener::accept(self).await
+    }
+}
+
+/// Decides whether to keep listening after a failed accept.
+#[derive(Default)]
+pub(super) struct Failures(u32);
+
+impl Failures {
+    /// Pause before the next attempt, or `None` when the listener is unusable.
+    pub(super) fn pause(&mut self, error: &io::Error) -> Option<Duration> {
+        // A peer that resets its own connection says nothing about the listener,
+        // so it must not be able to end it.
+        if matches!(
+            error.kind(),
+            io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::Interrupted
+        ) {
+            return Some(Duration::from_millis(20));
+        }
+        self.0 += 1;
+        (self.0 < 8).then(|| Duration::from_millis((25 << self.0).min(1000)))
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
@@ -58,7 +93,7 @@ struct Session {
 }
 
 pub(super) async fn listen(
-    listener: TcpListener,
+    mut incoming: impl Incoming,
     tls: TlsAcceptor,
     identity: Identity,
     invite: String,
@@ -76,12 +111,24 @@ pub(super) async fn listen(
         panel,
         destination,
     };
+    let mut failures = Failures::default();
     loop {
         // Only one connection can own the transfer slot. Limit unauthenticated
         // peers to a short handshake and a single bounded request.
-        let (socket, peer) = match timeout(Duration::from_secs(5), listener.accept()).await {
+        let (socket, peer) = match timeout(Duration::from_secs(5), incoming.accept()).await {
             Ok(Ok(connection)) => connection,
-            Ok(Err(_)) => break,
+            Ok(Err(error)) => {
+                let Some(pause) = failures.pause(&error) else {
+                    let mut state = session.panel.lock().unwrap();
+                    state.offer = None;
+                    state.stopped = Some(
+                        "Windows stopped accepting connections. Check your network, then start Transfers again.",
+                    );
+                    break;
+                };
+                tokio::time::sleep(pause).await;
+                continue;
+            }
             Err(_) => {
                 if session.identity.peer.is_none() && Instant::now() >= expires {
                     break;
@@ -90,6 +137,7 @@ pub(super) async fn listen(
                 continue;
             }
         };
+        failures = Failures::default();
         let accept = async {
             if !matches!(peer.ip(),std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback())
             {
