@@ -51,6 +51,7 @@ jobs:
       version: ${{ steps.receipt.outputs.version }}
       setup: ${{ steps.setup.outputs.artifact-url }}
       sources: ${{ steps.sources.outputs.artifact-url }}
+      release: ${{ steps.tests.outputs.release }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -91,6 +92,27 @@ jobs:
         env:
           NEARSIDE_CACHE_RECEIVER: "1"
         run: packaging/windows/build.sh
+      # Cargo passes each test binary to the runner, which collects it instead.
+      - name: Cross-compile the GNU tests
+        id: tests
+        working-directory: src-tauri
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER: cp -t ../artifacts/tests
+        run: |
+          release=$PWD/target/x86_64-pc-windows-gnu/release
+          mkdir ../artifacts/tests
+          # Keep the packaged app. Building the tests can relink nearside.exe.
+          cp "$release/nearside.exe" "$release/WebView2Loader.dll" ../artifacts/tests
+          cargo test --locked --release --target x86_64-pc-windows-gnu --features custom-protocol --lib --bins --tests
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - name: Upload GNU tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gnu-tests
+          path: artifacts/tests
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
       - name: Read verified receipt
         id: receipt
         run: |
@@ -134,7 +156,7 @@ jobs:
   smoke:
     needs: package
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -144,6 +166,22 @@ jobs:
           name: Nearside-Setup-win-x64.exe
           path: artifacts
           skip-decompress: true
+      # The tests embed the absolute path of nearside.exe in the build container.
+      # Windows resolves it on the workspace drive.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gnu-tests
+          path: ${{ needs.package.outputs.release }}
+      - name: Run the GNU tests with the packaged app
+        env:
+          RELEASE: ${{ needs.package.outputs.release }}
+        run: |
+          $tests = Get-ChildItem $env:RELEASE -Filter *.exe | Where-Object Name -ne nearside.exe
+          if (!$tests) { throw "No GNU tests found" }
+          foreach ($test in $tests) {
+            & $test.FullName
+            if ($LASTEXITCODE) { throw "$($test.Name) exited with code $LASTEXITCODE" }
+          }
       - name: Install, reinstall, verify app version and uninstall
         env:
           NEARSIDE_RUNNER: ${{ runner.environment }}
