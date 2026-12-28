@@ -32,12 +32,12 @@ jobs:
       - run: npm run build
       - run: cargo fmt --check
         working-directory: src-tauri
-      - run: cargo clippy --locked --release --all-targets --features custom-protocol,bundled-receiver -- -D warnings
+      - run: cargo clippy --locked --release --all-targets --features custom-protocol -- -D warnings
         working-directory: src-tauri
-      - run: cargo test --locked --release --features custom-protocol,bundled-receiver
+      - run: cargo test --locked --release --features custom-protocol
         working-directory: src-tauri
       - name: Close a recording in WebView2
         run: node tests/windows/run.mjs
-      - name: Check external receiver build
-        run: cargo check --locked --release --features custom-protocol
+      - name: Check development build
+        run: cargo check --locked
         working-directory: src-tauri

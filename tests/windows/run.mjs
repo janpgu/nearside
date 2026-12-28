@@ -29,7 +29,7 @@ try {
       "--locked",
       "--release",
       "--features",
-      "custom-protocol,bundled-receiver",
+      "custom-protocol",
       "--bin",
       "nearside",
       "--",

@@ -16,10 +16,6 @@ pub enum Request {
         area: Rect,
         viewport: Rect,
     },
-    Attach {
-        area: Rect,
-    },
-    Detach,
     StartReceiver,
     #[serde(skip)]
     Standby(bool),
@@ -84,13 +80,14 @@ pub struct Display {
 impl Request {
     // Invalidate queued gestures immediately, before the Windows worker can
     // finish a previous drag. A picture change never grants or clears consent.
-    pub fn interrupt(&self, gate: &Gate, bundled: bool) {
+    pub fn interrupt(&self, gate: &Gate) {
         match self {
             Self::Blur => gate.blur(),
-            Self::Pause | Self::Picture { .. } | Self::Reverse { .. } | Self::Configure { .. } => {
-                gate.pause()
-            }
-            Self::Layout { .. } if bundled => gate.pause(),
+            Self::Pause
+            | Self::Layout { .. }
+            | Self::Picture { .. }
+            | Self::Reverse { .. }
+            | Self::Configure { .. } => gate.pause(),
             Self::VideoFailed { .. }
             | Self::Standby(_)
             | Self::Automation(_)
@@ -98,10 +95,7 @@ impl Request {
             | Self::Edge { .. }
             | Self::Enable { .. }
             | Self::Volume { .. } => {}
-            Self::Layout { .. }
-            | Self::Attach { .. }
-            | Self::Detach
-            | Self::StartReceiver
+            Self::StartReceiver
             | Self::StopReceiver
             | Self::Forget
             | Self::ForgetDevice { .. }
@@ -110,8 +104,11 @@ impl Request {
         }
     }
 
-    pub fn current_for(&self, display: Option<&Display>) -> bool {
+    pub fn current_for(&self, display: Option<&Display>, active: Option<u64>) -> bool {
         match self {
+            Self::Volume { stream, .. }
+            | Self::Picture { stream, .. }
+            | Self::VideoFailed { stream } => Some(*stream) == active,
             Self::Edge { revision, .. } => Some(*revision) == display.map(|d| d.revision),
             Self::Input { revision, .. } | Self::Layout { revision, .. } => {
                 *revision == display.map(|d| d.revision)
@@ -131,6 +128,41 @@ mod tests {
         reports::{self, Report},
     };
     use std::cell::RefCell;
+
+    #[test]
+    fn only_the_managed_receiver_can_start_a_mirror() {
+        for request in [
+            r#"{"type":"attach","area":{"x":0,"y":0,"width":200,"height":200}}"#,
+            r#"{"type":"detach"}"#,
+        ] {
+            assert!(serde_json::from_str::<Request>(request).is_err());
+        }
+        assert!(matches!(
+            serde_json::from_str::<Request>(r#"{"type":"startReceiver"}"#),
+            Ok(Request::StartReceiver)
+        ));
+    }
+
+    #[test]
+    fn late_video_callbacks_cannot_interrupt_a_replacement_receiver() {
+        for event in [
+            Request::VideoFailed { stream: 1 },
+            Request::Picture {
+                stream: 1,
+                inner: false,
+                width: 320,
+                height: 480,
+            },
+            Request::Volume {
+                stream: 1,
+                percent: 50,
+            },
+        ] {
+            assert!(event.current_for(None, Some(1)));
+            assert!(!event.current_for(None, Some(2)));
+            assert!(!event.current_for(None, None));
+        }
+    }
 
     #[derive(Default)]
     struct Touches(RefCell<Vec<Vec<u8>>>);
@@ -152,7 +184,7 @@ mod tests {
             token: before.token,
             settings: Settings::for_view(false),
         }
-        .interrupt(&gate, true);
+        .interrupt(&gate);
         assert!(!gate.allows(before, true, false));
         assert_eq!(gate.stamp().token, before.token);
         assert!(!gate.allows(gate.stamp(), false, false));
@@ -195,7 +227,7 @@ mod tests {
                 width,
                 height,
             }
-            .interrupt(&gate, true);
+            .interrupt(&gate);
             assert!(!gate.allows(previous, true, false));
             assert_eq!(gate.stamp().token, start.token);
             session.pause(&out).unwrap();
@@ -225,18 +257,18 @@ mod tests {
                 viewport: area,
             };
             let stale = Some(display.revision - 1);
-            assert!(!layout(stale).current_for(Some(&display)));
+            assert!(!layout(stale).current_for(Some(&display), Some(1)));
             assert!(
                 !Request::Input {
                     revision: stale,
                     token: start.token,
                     input: tap(50, 50)
                 }
-                .current_for(Some(&display))
+                .current_for(Some(&display), Some(1))
             );
             let current = layout(Some(display.revision));
-            assert!(current.current_for(Some(&display)));
-            current.interrupt(&gate, true);
+            assert!(current.current_for(Some(&display), Some(1)));
+            current.interrupt(&gate);
             session.remap(area);
             session.handle(tap(10, 20), &out).unwrap();
             let corner = if width > height { (0, 10000) } else { (0, 0) };
@@ -249,14 +281,14 @@ mod tests {
                 .handle(tap(10 + width / 2, 20 + height / 2), &out)
                 .unwrap();
         }
-        Request::Disable.interrupt(&gate, true);
+        Request::Disable.interrupt(&gate);
         Request::Picture {
             stream: 1,
             inner: false,
             width: 101,
             height: 201,
         }
-        .interrupt(&gate, true);
+        .interrupt(&gate);
         assert_ne!(gate.stamp().token, start.token);
     }
 

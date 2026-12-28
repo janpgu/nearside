@@ -8,7 +8,7 @@ const KEY: Option<&str> = option_env!("NEARSIDE_UPDATE_PUBKEY");
 const CONFIG_ERROR: &str = "This build has no valid update feed.";
 
 pub fn configured() -> bool {
-    cfg!(feature = "bundled-receiver")
+    cfg!(feature = "custom-protocol")
         && FEED.is_some_and(|url| url.starts_with("https://"))
         && KEY.is_some_and(|key| !key.trim().is_empty())
 }

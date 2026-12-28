@@ -46,13 +46,10 @@ pub fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         enabled,
         None::<&str>,
     )?;
-    let mut menu = MenuBuilder::new(app).text("open", "Open Nearside");
-    if cfg!(feature = "bundled-receiver") {
-        menu = menu
-            .text("connect", "Connect iPhone")
-            .text("stop", "Stop receiver");
-    }
-    let menu = menu
+    let menu = MenuBuilder::new(app)
+        .text("open", "Open Nearside")
+        .text("connect", "Connect iPhone")
+        .text("stop", "Stop receiver")
         .separator()
         .item(&startup)
         .separator()

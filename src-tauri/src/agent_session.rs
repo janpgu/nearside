@@ -377,7 +377,7 @@ mod tests {
             done,
         };
 
-        Request::Blur.interrupt(&gate, true);
+        Request::Blur.interrupt(&gate);
         assert!(!gate.allows(initial, true, false));
         assert!(job.allows(initial, gate.stamp(), Some(1)));
         assert!(!job.allows(initial, gate.stamp(), Some(2)));
@@ -388,7 +388,7 @@ mod tests {
             area: Default::default(),
             viewport: Default::default(),
         }
-        .interrupt(&gate, true);
+        .interrupt(&gate);
         assert!(!job.allows(initial, gate.stamp(), Some(1)));
         let resized = gate.stamp();
         assert!(job.allows(resized, gate.stamp(), Some(1)));

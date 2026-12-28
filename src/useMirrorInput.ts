@@ -163,7 +163,7 @@ export function useMirrorInput(
     return () => window.removeEventListener("keydown", escape);
   }, [send, status.token, status.stream]);
 
-  const canReverse = status.bundled && armed && settings.mode !== "pointer";
+  const canReverse = armed && settings.mode !== "pointer";
   function reverse() {
     if (canReverse && !paused && !document.querySelector("dialog[open]"))
       send({ type: "reverse", ticket: status.ticket });
@@ -185,11 +185,7 @@ export function useMirrorInput(
       if (canReverse && event.code === "KeyR") {
         event.preventDefault();
         if (!event.repeat) reverse();
-      } else if (
-        status.bundled &&
-        keyboard &&
-        (event.code === "KeyC" || event.code === "KeyV")
-      ) {
+      } else if (keyboard && (event.code === "KeyC" || event.code === "KeyV")) {
         event.preventDefault();
         if (!event.repeat)
           input({ type: "edit", paste: event.code === "KeyV" });
