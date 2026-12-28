@@ -63,7 +63,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           cache-bin: false
@@ -73,6 +74,12 @@ jobs:
         with:
           path: artifacts/windows-cache
           key: receiver-x64-${{ steps.tools.outputs.toolchain }}-${{ hashFiles('packaging/windows/inputs.sha256', 'packaging/windows/uxplay.patch', 'packaging/windows/build.sh') }}
+      - name: Rust cache hit
+        if: steps.rust.outputs.cache-hit == 'true'
+        run: echo "Restored Rust dependencies" >> "$GITHUB_STEP_SUMMARY"
+      - name: Receiver cache hit
+        if: steps.receiver.outputs.cache-hit == 'true'
+        run: echo "Restored UxPlay and FFmpeg" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and verify unsigned installer
         env:
           NEARSIDE_CACHE_RECEIVER: "1"
@@ -91,6 +98,7 @@ jobs:
         id: sources
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: Nearside-Receiver-Sources.zip
           path: artifacts/Nearside-Receiver-Sources.zip
           archive: false
           overwrite: true
@@ -100,6 +108,7 @@ jobs:
         id: setup
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: Nearside-Setup-win-x64.exe
           path: artifacts/Nearside-Setup-win-x64.exe
           archive: false
           overwrite: true
@@ -107,11 +116,9 @@ jobs:
           if-no-files-found: error
       - name: Summarize build inputs
         env:
-          CACHE_HIT: ${{ steps.receiver.outputs.cache-hit }}
           SOURCES_SHA: ${{ steps.receipt.outputs.sources_sha256 }}
         run: |
           {
-            echo "Receiver cache hit: ${CACHE_HIT:-false}"
             echo "Sources SHA-256: $SOURCES_SHA"
             echo "### Recent changes at $GITHUB_SHA"
             git -c safe.directory="$GITHUB_WORKSPACE" log --first-parent -8 --format='%h %s%n%b' | sed 's/^/    /'
