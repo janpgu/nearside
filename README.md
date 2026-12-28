@@ -187,6 +187,15 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
+### Internal TestFlight
+
+1. After Apple activates the developer membership, register the explicit App ID `app.nearside.companion` and create its iOS app record in [App Store Connect](https://appstoreconnect.apple.com/). If the identifier is unavailable, update the project and archive check together before proceeding.
+2. Use a protected GitHub environment named `testflight` restricted to reviewed `main` builds. Configure `APPLE_TEAM_ID` as an environment variable. Store the [team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) ID, issuer UUID and original multiline .p8 contents in environment secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY`. The key must permit app upload and [cloud signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/). Never commit the key or share it in chat.
+3. After the changes land on main and the Apple checks pass, choose **Actions → Internal TestFlight → Run workflow**, select **main** and explicitly check the upload box. This uses the workflow run number as the build number. Start a fresh run for a new build. Only the export step gets Apple credentials. PR checks use unsigned builds and test doubles.
+4. After processing, review any export compliance questions in App Store Connect. The app uses system TLS and CryptoKit. Add the build and your Apple account to an [internal test group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) and accept the invitation in TestFlight. The workflow requests an internal-only build. It does not publish to the App Store or invite testers.
+
+### Build validation
+
 For the companion, run `python3 ios/Release/verify.py` to check the icon, launch assets and privacy manifest. On a Mac with Xcode, run `RUNNER_TEMP="$(mktemp -d)" ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO` to verify a generic arm64 device archive. This checks packaging without Apple credentials. It does not sign, install or upload the app.
 
 The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it.
