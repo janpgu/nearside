@@ -636,6 +636,35 @@ it("stops a bundled session if video decoding is unavailable", async () => {
   });
 });
 
+it("clears a decoder failure after a replacement picture without restoring control", async () => {
+  status.stream = 11;
+  status.receiverPin = "1111";
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  await render();
+  expect(document.body.textContent).toContain("WebView2");
+  status.stream = status.receiverPin = null;
+  status.standby = status.recovering = true;
+  await tick();
+  expect(stage().textContent).toContain("Starting AirPlay");
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    {} as CanvasRenderingContext2D,
+  );
+  vi.stubGlobal(
+    "VideoDecoder",
+    class {
+      close() {}
+    },
+  );
+  status.stream = 12;
+  status.standby = status.recovering = false;
+  status.attached = true;
+  await tick();
+  expect(document.body.textContent).not.toContain("WebView2");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
+  });
+});
+
 it("coalesces resize events and measures the final bounds without restarting input", async () => {
   status.attached = true;
   status.bluetooth = true;

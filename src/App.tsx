@@ -36,7 +36,7 @@ export function App() {
     stats,
     starting,
     pending,
-    error,
+    error: problem,
     setError,
     dispatch,
     connect,
@@ -132,7 +132,6 @@ export function App() {
     }
   });
 
-  const problem = error || status.error || "";
   const waiting =
     status.recovering || status.receiverPin !== null || status.stream !== null;
   const stateLabel = paused
