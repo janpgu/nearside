@@ -26,11 +26,16 @@ pub struct Transfers(Mutex<Panel>);
 
 impl Transfers {
     pub fn close(&self) {
-        let mut panel = self.0.lock().unwrap();
-        *panel = Panel {
-            generation: panel.generation.wrapping_add(1),
-            ..Default::default()
+        let closed = {
+            let mut panel = self.0.lock().unwrap();
+            let next = Panel {
+                generation: panel.generation.wrapping_add(1),
+                ..Default::default()
+            };
+            std::mem::replace(&mut *panel, next)
         };
+        // Stopping the server can wait for a clipboard write. Do that without the lock.
+        drop(closed);
     }
 
     pub fn drop_files(&self, paths: &[PathBuf]) {

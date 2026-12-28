@@ -2,7 +2,7 @@ use arboard::{Clipboard, ImageData};
 use image::{
     DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder,
 };
-use nearside::transfer::{Destination, Identity, Kind, Offer};
+use nearside::transfer::{Destination, Identity, Kind, Offer, Publish};
 use std::{
     ffi::OsString,
     fs,
@@ -95,21 +95,25 @@ impl Destination for Desktop {
         Ok(self.downloads.join("Nearside"))
     }
 
-    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<()> {
-        match kind {
-            Kind::Text => Clipboard::new()
-                .map_err(io::Error::other)?
-                .set_text(String::from_utf8(bytes).map_err(io::Error::other)?),
+    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<Publish> {
+        Ok(match kind {
+            Kind::Text => {
+                let text = String::from_utf8(bytes).map_err(io::Error::other)?;
+                publish(|mut clipboard| clipboard.set_text(text))
+            }
             Kind::Png => {
                 let pixels = decode(&bytes)?;
-                Clipboard::new()
-                    .map_err(io::Error::other)?
-                    .set_image(pixels)
+                publish(|mut clipboard| clipboard.set_image(pixels))
             }
             Kind::File => return Err(io::ErrorKind::InvalidInput.into()),
-        }
-        .map_err(io::Error::other)
+        })
     }
+}
+
+fn publish(
+    write: impl FnOnce(Clipboard) -> Result<(), arboard::Error> + Send + 'static,
+) -> Publish {
+    Box::new(|| Clipboard::new().and_then(write).map_err(io::Error::other))
 }
 
 fn dimensions(width: usize, height: usize) -> bool {

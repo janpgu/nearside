@@ -167,6 +167,9 @@ pub(super) struct Session {
     pub(super) expires: Instant,
     pub(super) panel: Arc<Mutex<Panel>>,
     pub(super) destination: Arc<dyn Destination>,
+    /// Held while writing to the clipboard, so closing the panel can wait for it.
+    /// The panel lock stays free for status requests.
+    pub(super) publishing: Arc<Mutex<()>>,
     /// Held by the one connection that may prompt or transfer
     pub(super) slot: Arc<tokio::sync::Mutex<()>>,
 }
@@ -566,11 +569,18 @@ impl Session {
         if item.kind == Kind::Text && (bytes.contains(&0) || std::str::from_utf8(&bytes).is_err()) {
             return Err(invalid());
         }
-        let state = self.panel.lock().unwrap();
-        if state.closed {
-            return Err(invalid());
-        }
-        self.destination.clipboard(item.kind, bytes)?;
+        let destination = self.destination.clone();
+        let panel = self.panel.clone();
+        let publishing = self.publishing.clone();
+        tokio::task::spawn_blocking(move || {
+            let publish = destination.clipboard(item.kind, bytes)?;
+            let _publishing = publishing.lock().unwrap();
+            if panel.lock().unwrap().closed {
+                return Err(invalid());
+            }
+            publish()
+        })
+        .await??;
         Ok("Copied to the Windows clipboard.".into())
     }
 }

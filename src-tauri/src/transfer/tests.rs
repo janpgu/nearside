@@ -14,17 +14,30 @@ use tokio_rustls::{
 #[derive(Default)]
 struct Desktop {
     saved: Mutex<Vec<u8>>,
-    copied: Mutex<Vec<u8>>,
+    copied: Arc<Mutex<Vec<u8>>>,
+    decoding: Mutex<Option<Gate>>,
     directory: Option<PathBuf>,
+}
+/// Holds a clipboard item in the decoding step.
+struct Gate {
+    reached: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
 }
 impl Destination for Desktop {
     fn remember(&self, id: &Identity) -> io::Result<()> {
         *self.saved.lock().unwrap() = serde_json::to_vec(id)?;
         Ok(())
     }
-    fn clipboard(&self, _: Kind, bytes: Vec<u8>) -> io::Result<()> {
-        *self.copied.lock().unwrap() = bytes;
-        Ok(())
+    fn clipboard(&self, _: Kind, bytes: Vec<u8>) -> io::Result<Publish> {
+        if let Some(gate) = self.decoding.lock().unwrap().take() {
+            gate.reached.send(()).unwrap();
+            let _ = gate.release.recv();
+        }
+        let copied = self.copied.clone();
+        Ok(Box::new(move || {
+            *copied.lock().unwrap() = bytes;
+            Ok(())
+        }))
     }
     fn folder(&self) -> io::Result<PathBuf> {
         Ok(self.directory.clone().unwrap())
@@ -803,4 +816,54 @@ async fn only_one_of_two_phones_with_the_invitation_can_pair() {
     assert_eq!(read(&mut first).await["status"], "ok");
     assert_eq!(read(&mut second).await["status"], "denied");
     assert!(matches!(server.view(), View::Ready { .. }));
+}
+
+#[tokio::test]
+async fn decoding_keeps_the_panel_responsive_and_closing_prevents_the_copy() {
+    use std::sync::mpsc::channel;
+    for close in [false, true] {
+        let (reached, decoding) = channel();
+        let (finish, release) = channel();
+        let pc = Arc::new(Desktop {
+            decoding: Mutex::new(Some(Gate { reached, release })),
+            ..Default::default()
+        });
+        let (server, client) = Client::start(paired(), pc.clone()).await;
+        let mut stream = client
+            .request(json!({"action":"put","token":token(),"item":{"kind":"png","size":5}}))
+            .await;
+        let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        server.answer(id, true).unwrap();
+        assert_eq!(read(&mut stream).await["status"], "ready");
+        stream.write_all(b"hello").await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            decoding.recv_timeout(Duration::from_secs(3)).unwrap();
+        })
+        .await
+        .unwrap();
+        // Both would deadlock here if decoding held the panel lock.
+        assert!(matches!(server.view(), View::Busy));
+        assert!(pc.copied.lock().unwrap().is_empty());
+        if close {
+            let publishing = server.publishing.clone();
+            drop(server);
+            finish.send(()).unwrap();
+            // The blocking task drops its handle when it is done.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while Arc::strong_count(&publishing) > 1 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(pc.copied.lock().unwrap().is_empty());
+        } else {
+            finish.send(()).unwrap();
+            assert_eq!(read(&mut stream).await["status"], "ok");
+            assert_eq!(&*pc.copied.lock().unwrap(), b"hello");
+        }
+    }
 }

@@ -15,7 +15,7 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
     ops::RangeInclusive,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
@@ -207,10 +207,15 @@ impl Offer {
     }
 }
 
+/// Writes prepared data to the clipboard.
+pub type Publish = Box<dyn FnOnce() -> io::Result<()> + Send>;
+
 // Implementations keep storage and clipboard access local to the desktop.
 pub trait Destination: Send + Sync + 'static {
     fn remember(&self, identity: &Identity) -> io::Result<()>;
-    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<()>;
+    /// Decodes and checks the data without touching the clipboard. The returned step
+    /// runs only if the panel is still open.
+    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<Publish>;
     fn folder(&self) -> io::Result<PathBuf>;
 }
 
@@ -296,6 +301,7 @@ impl Panel {
 
 pub struct Server {
     panel: Arc<Mutex<Panel>>,
+    publishing: Arc<Mutex<()>>,
     worker: JoinHandle<()>,
     qr: String,
     expires: Instant,
@@ -352,6 +358,7 @@ impl Server {
             ..Default::default()
         }));
         let expires = Instant::now() + TTL;
+        let publishing = Arc::default();
         let session = wire::Session {
             limits,
             identity: Mutex::new(identity),
@@ -359,12 +366,14 @@ impl Server {
             expires,
             panel: panel.clone(),
             destination,
+            publishing: Arc::clone(&publishing),
             slot: Default::default(),
         };
         let worker = tokio::spawn(wire::listen(incoming, tls, Arc::new(session)));
         Ok(Self {
             worker,
             panel,
+            publishing,
             qr,
             expires,
         })
@@ -469,6 +478,11 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // A clipboard write that already started ends first. None can start afterwards.
+        let _publishing = self
+            .publishing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.panel.lock().unwrap().closed = true;
         self.worker.abort();
     }
