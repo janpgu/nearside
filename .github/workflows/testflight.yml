@@ -3,6 +3,10 @@ name: Internal TestFlight
 on:
   workflow_dispatch:
     inputs:
+      windows:
+        description: Build and verify a matching Windows installer before uploading
+        type: boolean
+        default: true
       upload:
         description: Upload this main build for internal TestFlight testing
         type: boolean
@@ -17,8 +21,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows:
+    if: github.ref == 'refs/heads/main' && inputs.upload && inputs.windows
+    uses: ./.github/workflows/installer.yml
+
   distribute:
-    if: github.ref == 'refs/heads/main' && inputs.upload
+    needs: windows
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.upload &&
+      ((inputs.windows && needs.windows.result == 'success') ||
+       (!inputs.windows && needs.windows.result == 'skipped')) }}
     environment: testflight
     runs-on: xcode-27
     timeout-minutes: 30
@@ -35,6 +47,13 @@ jobs:
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split(".")[:2])) < (27, 1))' "$sdk"
           ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+      - name: Match the verified Windows version
+        if: inputs.windows
+        env:
+          WINDOWS_VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Nearside.xcarchive/Products/Applications/Nearside.app/Info.plist")
+          test "$version" = "$WINDOWS_VERSION" || { echo "::error::Windows and iOS versions differ"; exit 1; }
       - name: Cloud sign and upload for internal testing
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}

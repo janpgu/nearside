@@ -189,6 +189,8 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ### Internal TestFlight
 
+For a combined internal release, use **Actions → Internal TestFlight → Run workflow** on `main`. Leave the Windows option on and confirm the upload. The installer and companion use the same commit. Windows verification and matching release versions are required before the Apple upload. The summary includes recent changes and both Windows downloads. Uncheck Windows for an iOS-only release.
+
 1. After Apple activates the developer membership, register the explicit App ID `app.nearside.companion` and create its iOS app record in [App Store Connect](https://appstoreconnect.apple.com/). If the identifier is unavailable, update the project and archive check together before proceeding.
 2. Use a protected GitHub environment named `testflight` restricted to reviewed `main` builds. Configure `APPLE_TEAM_ID` as an environment variable. Store the [team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) ID, issuer UUID and original multiline .p8 contents in environment secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY`. The key must permit app upload and [cloud signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/). Never commit the key or share it in chat.
 3. After the changes land on main and the Apple checks pass, choose **Actions → Internal TestFlight → Run workflow**, select **main** and explicitly check the upload box. This uses the workflow run number as the build number. Start a fresh run for a new build. Only the upload and status step gets Apple credentials. The run summary reports the exact build’s processing and internal testing status. If it is still processing or the status check fails, check App Store Connect before retrying. PR checks use unsigned builds and test doubles.
@@ -207,6 +209,12 @@ The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-b
 Run `npm run test:windows` on a Windows desktop with WebView2 after `npm ci`. The [test harness](src-tauri/src/windows_tests.rs) opens Nearside with a temporary profile, records a synthetic canvas, waits for the encoder’s start event and requests a native close while frames are still arriving. It checks the resulting WebM for a header and video cluster, then removes the temporary files. The test binary alone accepts the synthetic source.
 
 The [Windows workflow](.github/workflows/windows.yml) runs this check on desktop and shared-code pull requests alongside frontend tests, WinRT timeout tests and a [child process](src-tauri/tests/receiver_process.rs) that exercises PIN, volume, video and shutdown over real pipes. The development build runs in parallel. Changes to dependency inputs or the workflow refresh shared caches on `main`. Use **Actions → Windows integration → Run workflow** to run all checks manually. Physical Bluetooth, AirPlay and playback quality still require the [hardware checks](#hardware-checks).
+
+### Download a Windows test build
+
+Open **Actions → Windows installer** and choose a successful run. The Windows verification summary links the unsigned x64 installer and matching receiver sources for seven days. It also shows the installer checksum. Use the commit SHA to identify the build. The workflow runs on relevant changes to `main`, packaging pull requests and manual dispatches. It verifies a fresh installation, reinstall, installed MCP startup and version, then uninstall on a disposable Windows runner.
+
+CI caches compiled UxPlay and FFmpeg by toolchain, input checksums, patch and build script. Local builds compile them from source by default. These test builds never publish to the signed update feed.
 
 ### Build the Windows installer on Linux
 

@@ -1,0 +1,152 @@
+name: Windows installer
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: Verified installer version
+        value: ${{ jobs.package.outputs.version }}
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/windows/**"
+      - ".github/workflows/installer.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "assets/**"
+      - "packaging/windows/**"
+      - "package*.json"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite.config.ts"
+      - "LICENSE"
+      - "THIRD-PARTY-NOTICES.txt"
+      - "**/.cargo/**"
+      - "**/rust-toolchain*"
+      - ".github/workflows/installer.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    container: rust:1-trixie
+    timeout-minutes: 50
+    outputs:
+      digest: ${{ steps.receipt.outputs.sha256 }}
+      version: ${{ steps.receipt.outputs.version }}
+      setup: ${{ steps.setup.outputs.artifact-url }}
+      sources: ${{ steps.sources.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Install Windows cross-compilation tools
+        id: tools
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends cmake pkg-config nasm zstd patch nsis 7zip python3 \
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          rustup target add x86_64-pc-windows-gnu
+          echo "toolchain=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
+      - name: Restore pinned archives and compiled receiver
+        id: receiver
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: artifacts/windows-cache
+          key: receiver-x64-${{ steps.tools.outputs.toolchain }}-${{ hashFiles('packaging/windows/inputs.sha256', 'packaging/windows/uxplay.patch', 'packaging/windows/build.sh') }}
+      - name: Rust cache hit
+        if: steps.rust.outputs.cache-hit == 'true'
+        run: echo "Restored Rust dependencies" >> "$GITHUB_STEP_SUMMARY"
+      - name: Receiver cache hit
+        if: steps.receiver.outputs.cache-hit == 'true'
+        run: echo "Restored UxPlay and FFmpeg" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and verify unsigned installer
+        env:
+          NEARSIDE_CACHE_RECEIVER: "1"
+        run: packaging/windows/build.sh
+      - name: Read verified receipt
+        id: receipt
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          with open("artifacts/installer.json") as receipt:
+              data = json.load(receipt)
+          for field in ("version", "sha256", "sources_sha256"):
+              print(f"{field}={data[field]}")
+          PY
+      - name: Upload matching receiver sources
+        id: sources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nearside-Receiver-Sources.zip
+          path: artifacts/Nearside-Receiver-Sources.zip
+          archive: false
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload installer for Windows verification
+        id: setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nearside-Setup-win-x64.exe
+          path: artifacts/Nearside-Setup-win-x64.exe
+          archive: false
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+      - name: Summarize build inputs
+        env:
+          SOURCES_SHA: ${{ steps.receipt.outputs.sources_sha256 }}
+        run: |
+          {
+            echo "Sources SHA-256: $SOURCES_SHA"
+            echo "### Recent changes at $GITHUB_SHA"
+            git -c safe.directory="$GITHUB_WORKSPACE" log --first-parent -8 --format='%h %s%n%b' | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Nearside-Setup-win-x64.exe
+          path: artifacts
+          skip-decompress: true
+      - name: Install, reinstall, verify app version and uninstall
+        env:
+          NEARSIDE_RUNNER: ${{ runner.environment }}
+          DIGEST: ${{ needs.package.outputs.digest }}
+          VERSION: ${{ needs.package.outputs.version }}
+          SETUP: ${{ needs.package.outputs.setup }}
+          SOURCES: ${{ needs.package.outputs.sources }}
+        run: |
+          python packaging/windows/smoke.py artifacts/Nearside-Setup-win-x64.exe $env:DIGEST $env:VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "### Nearside $env:VERSION · Windows x64 (unsigned)" >> $env:GITHUB_STEP_SUMMARY
+          "[Download installer]($env:SETUP) · [Receiver sources]($env:SOURCES)" >> $env:GITHUB_STEP_SUMMARY
+          "SHA-256: $env:DIGEST" >> $env:GITHUB_STEP_SUMMARY
