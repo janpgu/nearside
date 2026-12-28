@@ -196,6 +196,8 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ### Build validation
 
+The [Apple companion workflow](.github/workflows/ios.yml) runs the unsigned archive, iPhone Duo simulator and Swift/Rust interoperability checks in parallel for companion and shared transfer pull requests. Changes to Rust dependencies, toolchain configuration or the workflow refresh the interoperability cache on `main`. Use **Actions → Apple companion → Run workflow** to repeat the full suite without uploading to TestFlight.
+
 For the companion, run `python3 ios/Release/verify.py` to check the icon, launch assets and privacy manifest. On a Mac with Xcode, run `RUNNER_TEMP="$(mktemp -d)" ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO` to verify a generic arm64 device archive. This checks packaging without Apple credentials. It does not sign, install or upload the app.
 
 The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it.

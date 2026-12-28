@@ -5,15 +5,35 @@ on:
     paths:
       - "ios/**"
       - "src-tauri/src/transfer/**"
+      - "src-tauri/src/lib.rs"
+      - "src-tauri/build.rs"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "**/.cargo/**"
+      - "**/rust-toolchain*"
       - ".github/workflows/ios.yml"
       - ".github/workflows/testflight.yml"
+  # Seed the Rust interop cache for future PRs without rebuilding the app.
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "**/.cargo/**"
+      - "**/rust-toolchain*"
+      - ".github/workflows/ios.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   archive:
+    if: github.event_name != 'push'
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -38,11 +58,16 @@ jobs:
           "$RUNNER_TEMP/protocol-tests"
           swiftc ios/Nearside/TransferLayout.swift ios/Tests/LayoutTests.swift -o "$RUNNER_TEMP/layout-tests"
           "$RUNNER_TEMP/layout-tests"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
       - name: Exercise Apple Network against the Rust TLS listener
         working-directory: src-tauri
         run: cargo test --locked --lib transfer::tests
 
   duo:
+    if: github.event_name != 'push'
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
