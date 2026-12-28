@@ -1930,6 +1930,46 @@ it("requires a decision for an incoming clipboard and a dropped file", async () 
   expect(button("Start transfers")).toBeTruthy();
 });
 
+it("tracks the accepted file through progress and returns to a connected transfer panel", async () => {
+  const panel = mockTransfers(undefined, true);
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  panel.update({
+    view: {
+      state: "incoming",
+      id: 64,
+      item: { kind: "file", name: "sample.mov", size: 4000 },
+    },
+  });
+  await act(async () => button("Receive from device").click());
+  expect(document.body.textContent).toContain("sample.mov");
+  expect(panel.actions).toHaveLength(1);
+  panel.update({
+    view: {
+      state: "progress",
+      id: 64,
+      sent: 1000,
+      total: 4000,
+      receiving: true,
+    },
+  });
+  await act(async () => button("Save file").click());
+  expect(panel.actions.at(-1)).toEqual({
+    action: { type: "answer", id: 64, allow: true },
+  });
+  expect(document.querySelector("progress")?.position).toBe(0.25);
+  panel.update({
+    view: { state: "ready", connected: true, message: "Saved sample.mov" },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(document.querySelector("progress")).toBeNull();
+  expect(document.body.textContent).toContain("Saved sample.mov");
+  expect(button("Send clipboard").disabled).toBe(false);
+  expect(panel.actions).toHaveLength(2);
+});
+
 it("cancels the specific active file without closing the transfers panel", async () => {
   const panel = mockTransfers();
   await render();
