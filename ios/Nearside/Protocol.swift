@@ -1,7 +1,20 @@
 import Foundation
 
+struct FileProgress {
+  let total: Int
+  private(set) var percent = 0
+
+  mutating func update(remaining: Int) -> Int? {
+    let next = (total - remaining) * 100 / total
+    guard next > percent else { return nil }
+    percent = next
+    return next
+  }
+}
+
 enum TransferError: LocalizedError {
   case invitation, invalid, tooLarge, denied, declined, empty, network, storage, unsupported
+  case address, localNetwork, identity, file, unconfirmed
   var errorDescription: String? {
     switch self {
     case .invitation: return "Scan a new pairing code from Transfers on your PC."
@@ -11,6 +24,12 @@ enum TransferError: LocalizedError {
       return "Pairing was rejected. Forget the pairing on both devices and scan a new code."
     case .declined: return "The PC declined the request or the request expired."
     case .empty: return "On your PC, choose Send clipboard or select a file first."
+    case .address: return "Enter the private IPv4 address shown in Transfers on your PC."
+    case .localNetwork: return "Allow Local Network in Settings, then try again."
+    case .identity:
+      return "This PC’s identity doesn’t match. Check its address before pairing again."
+    case .file: return "Check that the file is available locally and there’s enough free space."
+    case .unconfirmed: return "Delivery wasn’t confirmed. Check your PC before sending again."
     case .network:
       return
         "Couldn’t reach the paired PC. Open Transfers, check Wi-Fi, Local Network access and the PC address."

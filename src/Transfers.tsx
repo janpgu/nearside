@@ -13,10 +13,18 @@ type View =
   | { state: "ready"; message: string | null }
   | { state: "offering"; item: Item }
   | { state: "incoming"; id: number; item: Item }
+  | {
+      state: "progress";
+      id: number;
+      sent: number;
+      total: number;
+      receiving: boolean;
+    }
   | { state: "busy" | "expired" };
 type Snapshot = { view: View; dropped: string | null; dropError: boolean };
 type Action =
   | { type: "open"; address: string }
+  | { type: "cancelFile"; id: number }
   | { type: "answer"; id: number; allow: boolean }
   | {
       type:
@@ -279,8 +287,23 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                 </>
               )}
             </>
+          ) : view.state === "progress" ? (
+            <>
+              <h2>
+                {view.receiving ? "Receiving file" : "Sending file"} ·{" "}
+                {Math.floor((view.sent * 100) / view.total)}%
+              </h2>
+              <progress
+                aria-label="File transfer"
+                value={view.sent}
+                max={view.total}
+              />
+              <button onClick={() => run({ type: "cancelFile", id: view.id })}>
+                Cancel transfer
+              </button>
+            </>
           ) : (
-            <p role="status">Transferring…</p>
+            <p role="status">Finishing…</p>
           )}
           {active && (
             <p className="privacy">

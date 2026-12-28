@@ -164,12 +164,30 @@ pub trait Destination: Send + Sync + 'static {
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum View {
-    Pair { qr: String },
-    Confirm { id: u64, code: String },
-    Incoming { id: u64, item: Item },
-    Offering { item: Item },
+    Pair {
+        qr: String,
+    },
+    Confirm {
+        id: u64,
+        code: String,
+    },
+    Incoming {
+        id: u64,
+        item: Item,
+    },
+    Offering {
+        item: Item,
+    },
+    Progress {
+        id: u64,
+        sent: u64,
+        total: u64,
+        receiving: bool,
+    },
     Busy,
-    Ready { message: Option<String> },
+    Ready {
+        message: Option<String>,
+    },
     Expired,
 }
 
@@ -180,12 +198,21 @@ struct Prompt {
     answer: oneshot::Sender<bool>,
 }
 
+struct FileProgress {
+    id: u64,
+    sent: u64,
+    total: u64,
+    receiving: bool,
+    cancel: oneshot::Sender<()>,
+}
+
 #[derive(Default)]
 struct Panel {
     paired: bool,
     prompt: Option<Prompt>,
     offer: Option<Offer>,
     busy: bool,
+    progress: Option<FileProgress>,
     message: Option<String>,
     closed: bool,
 }
@@ -282,6 +309,14 @@ impl Server {
                 code: p.code.clone().unwrap_or_default(),
             };
         }
+        if let Some(p) = &state.progress {
+            return View::Progress {
+                id: p.id,
+                sent: p.sent,
+                total: p.total,
+                receiving: p.receiving,
+            };
+        }
         if state.busy {
             return View::Busy;
         }
@@ -324,6 +359,17 @@ impl Server {
         state.offer = Some(offer);
         state.message = None;
         Ok(())
+    }
+
+    pub fn cancel_file(&self, id: u64) -> Result<(), &'static str> {
+        let mut state = self.panel.lock().unwrap();
+        let Some(progress) = state.progress.take_if(|p| p.id == id) else {
+            return Err("This transfer already ended.");
+        };
+        progress
+            .cancel
+            .send(())
+            .map_err(|_| "This transfer already ended.")
     }
 
     pub fn cancel_offer(&self) {
