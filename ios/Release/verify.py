@@ -22,7 +22,11 @@ def plist(path):
         return plistlib.load(stream)
 
 
-def check_launch(info):
+def check_info(info):
+    require(
+        info.get("ITSAppUsesNonExemptEncryption") is False,
+        "Review the companion export compliance declaration",
+    )
     screen = info.get("UILaunchScreen", {})
     require(screen.get("UIColorName") == "LaunchBackground", "Missing launch color")
     require(screen.get("UIImageName") == "LaunchMark", "Missing launch image")
@@ -33,7 +37,7 @@ def check_launch(info):
 
 
 def check_sources():
-    check_launch(plist(ROOT / "Info.plist"))
+    check_info(plist(ROOT / "Info.plist"))
     catalog = APP / "Assets.xcassets"
     for folder in (
         "AppIcon.appiconset",
@@ -66,7 +70,7 @@ def check_sources():
 def check_archive(archive):
     bundle = archive / "Products/Applications/Nearside.app"
     info = plist(bundle / "Info.plist")
-    check_launch(info)
+    check_info(info)
     require(info["CFBundleIdentifier"] == "app.nearside.companion", "Unexpected app ID")
     require(
         info["CFBundleSupportedPlatforms"] == ["iPhoneOS"],
