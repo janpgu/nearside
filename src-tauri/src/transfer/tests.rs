@@ -294,7 +294,7 @@ async fn cancelled_files_are_unavailable_and_large_files_are_streamed_intact() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn apple_network_client_checks_pin_and_collects_rust_offer() {
+async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("interop");
@@ -311,18 +311,40 @@ async fn apple_network_client_checks_pin_and_collects_rust_offer() {
     assert!(compiled.success());
     let identity = paired();
     let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
-    let (server, client) = Client::start(identity, Arc::default()).await;
+    let file = dir.path().join("sample.mov");
+    let payload: Vec<u8> = (0u8..=255).cycle().take(262_147).collect();
+    std::fs::write(&file, &payload).unwrap();
+    let received = dir.path().join("received");
+    let pc = Arc::new(Desktop {
+        directory: Some(received.clone()),
+        ..Default::default()
+    });
+    let (server, client) = Client::start(identity, pc.clone()).await;
     server
         .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
         .unwrap();
     let port = client.addr.port().to_string();
     let child = tokio::task::spawn_blocking(move || {
-        Command::new(executable).args([port, pin]).status().unwrap()
+        Command::new(executable)
+            .args([port, pin])
+            .arg(file)
+            .status()
+            .unwrap()
     });
+    for kind in [Kind::Text, Kind::File] {
+        let View::Incoming { id, item } =
+            wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        assert_eq!(item.kind, kind);
+        server.answer(id, true).unwrap();
+    }
     assert!(child.await.unwrap().success());
-    wait(
-        &server,
-        |s| matches!(s, View::Ready {message:Some(m)} if m=="Received on iPhone."),
-    )
-    .await;
+    assert_eq!(
+        &*pc.copied.lock().unwrap(),
+        "Hello from Swift ✨".as_bytes()
+    );
+    let saved = received.read_dir().unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(saved).unwrap(), payload);
 }

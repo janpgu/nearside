@@ -25,5 +25,25 @@ struct Interop {
     let bytes = try await socket.read(item.size)
     precondition(bytes == Data("Grüezi 👋".utf8))
     try await socket.send(Request(action: "done").frame())
+
+    let clipboard = Channel(peer: peer, port: port)
+    defer { clipboard.close() }
+    let text = Data("Hello from Swift ✨".utf8)
+    let request = Request(
+      action: "put", token: peer.token, item: Item(kind: .text, size: text.count))
+    try await clipboard.send(request.frame())
+    _ = try await clipboard.reply("ready")
+    try await clipboard.send(text)
+    _ = try await clipboard.reply("ok")
+
+    let file = URL(fileURLWithPath: CommandLine.arguments[3])
+    let movie = Channel(peer: peer, port: port)
+    defer { movie.close() }
+    let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize!
+    let media = Item(kind: .file, size: size, name: "test.mov")
+    try await movie.send(Request(action: "put", token: peer.token, item: media).frame())
+    _ = try await movie.reply("ready")
+    try await movie.upload(file, size: size)
+    _ = try await movie.reply("ok")
   }
 }
