@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   companion:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -23,8 +23,22 @@ jobs:
         run: |
           swiftc ios/Nearside/Protocol.swift ios/Tests/ProtocolTests.swift -o "$RUNNER_TEMP/protocol-tests"
           "$RUNNER_TEMP/protocol-tests"
-      - name: Compile the companion for iPhone and iPad
-        run: xcodebuild -quiet -project ios/Nearside.xcodeproj -target Nearside -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+          swiftc ios/Nearside/TransferLayout.swift ios/Tests/LayoutTests.swift -o "$RUNNER_TEMP/layout-tests"
+          "$RUNNER_TEMP/layout-tests"
+      - name: Build and launch on iPhone Duo
+        run: |
+          xcodebuild -version
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices[] | .[] | select(.name == "iPhone Duo")][0].udid')
+          xcrun simctl boot "$device"
+          xcodebuild -quiet -project ios/Nearside.xcodeproj -scheme Nearside \
+            -configuration Debug -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/build" build
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/Nearside.app"
+          xcrun simctl launch "$device" app.nearside.companion
+          sleep 5
+          xcrun simctl spawn "$device" launchctl list | grep -E '^[0-9]+[[:space:]].*app\.nearside\.companion'
+          xcrun simctl shutdown "$device"
       - name: Exercise Apple Network against the Rust TLS listener
         working-directory: src-tauri
         run: cargo test --locked --lib transfer::tests

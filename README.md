@@ -46,6 +46,8 @@ One device and one item at a time. Limits are 1 MiB of UTF-8 text, 16 MiB of PNG
 
 The PC listens on the selected private IPv4 address on TCP 48372 while sharing. The QR pins its certificate for TLS 1.3. The phone saves its credential in the device-only Keychain. Windows protects the certificate key and credential digest with [DPAPI](https://learn.microsoft.com/en-us/windows/desktop/api/dpapi/nf-dpapi-cryptprotectdata) in `%LOCALAPPDATA%\Nearside\companion.dat`. Closing the panel or minimizing Nearside stops the listener. Uninstalling removes the Windows pairing. If the address changes, edit **Address** on the phone for that session. To replace a pairing, choose **Forget phone** on Windows and **Forget PC** on the device.
 
+**Duo and iPad** — Build with the [iOS 27.1 SDK or newer](https://developer.apple.com/videos/play/tech-talks/111461/) for the full Duo display. Transfers adapts to the available width and text size. In [Device Hub](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub), switch between closed, partially open and open in both orientations. Check the pairing instructions, large text and keyboard. On hardware, fold while comparing codes, during a file transfer and with the save sheet open. Check that the code, progress and selection persist without a second request. Backgrounding still cancels work.
+
 **Device checks still needed** — Test without a mirror. Decline a send and check that the clipboard stays unchanged. Round-trip multilingual text, a transparent PNG and a short video. Compare saved file hashes. Cancel mid-transfer, reopen both apps, then verify that forgetting the phone blocks the old credential. Check first-use permissions and Photos export on hardware.
 
 ## Mirror tools
