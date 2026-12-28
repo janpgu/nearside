@@ -89,6 +89,7 @@ Section "Uninstall"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Nearside"
   ; A reinstall must require a fresh opt-in before advertising at launch.
   DeleteRegValue HKCU "Software\Nearside" "Standby"
+  Delete "$LOCALAPPDATA\Nearside\companion.dat"
   DeleteRegKey HKCU "${NOTIFYKEY}"
   DeleteRegKey HKCU "${REGKEY}"
   !include "${MANIFEST}"

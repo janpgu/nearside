@@ -79,7 +79,7 @@ impl Network {
         false
     }
 }
-fn addresses() -> windows::core::Result<Vec<std::net::Ipv4Addr>> {
+pub fn addresses() -> windows::core::Result<Vec<std::net::Ipv4Addr>> {
     use windows::Networking::HostNameType;
     let hosts = NetworkInformation::GetHostNames()?;
     let mut result = Vec::new();
