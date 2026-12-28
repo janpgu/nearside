@@ -82,7 +82,7 @@ The bottom bar has **Home**, **App switcher**, a **Control** switch and **Contro
 
 ### Match the device screen
 
-The installed app sizes the picture from the AirPlay frame and keeps its proportions during edge and corner drags. Nearside saves the window position and manual scale in `%LOCALAPPDATA%\Nearside\window.json` after a move or resize. The scale follows the phone through folds and rotations within the available desktop. **Apply size** and **1:1** clear the manual scale. Maximize and Windows Snap can leave margins. Choose the ruler in the header to set up **physical size**.
+The installed app sizes the picture from the AirPlay frame and keeps its proportions during edge and corner drags. Nearside saves the window position and manual scale in `%LOCALAPPDATA%\Nearside\window.json` after a move or resize. Position is shared. Each device keeps its own manual scale through folds and rotations. The first device you mirror after upgrading inherits your previous scale. **Apply size** and **1:1** reset only the current device. Maximize and Windows Snap can leave margins. Choose the ruler in the header to set up **physical size**.
 
 - **iPhone Duo** uses the frame proportions to estimate which [display](https://support.apple.com/en-us/148588) is active. The rectangular diagonals are 5.36″ closed and 7.58″ open. Use the manual Outer or Inner setting if detection misses. AirPlay can pad the picture or keep the same frame through a fold. The app cannot detect those changes reliably.
 - **Other devices** start fitted to the desktop unless the frame resembles a Duo. Select an [iPad preset](https://www.apple.com/ipad/compare/) or enter the rectangular screen diagonal in inches under **Other screen**. The frame alone cannot identify physical size.
