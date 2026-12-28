@@ -168,6 +168,11 @@ struct TransfersView: View {
           TransferOrbit(
             symbol: preview.item.kind == .file ? "doc" : "doc.on.clipboard", compact: compact)
           incoming(preview)
+        case .unsupported(let error):
+          TransferOrbit(symbol: "exclamationmark.triangle", compact: compact)
+          heading("Can’t receive this item")
+          Text(error.localizedDescription)
+          Text("Cancel the offer on Windows or send another item.").foregroundStyle(.secondary)
         case .blocked(let error):
           heading("Check connection")
           Text(error.localizedDescription)
@@ -265,9 +270,13 @@ struct TransfersView: View {
   }
 
   private var sendingDisabled: Bool {
-    if case .incoming = model.inbox, model.peer != nil { return true }
-    if case .blocked = model.inbox, model.peer != nil { return true }
-    return model.busy
+    if model.busy { return true }
+    guard model.peer != nil else { return false }
+    switch model.inbox {
+    // Windows declines a send while its own offer is pending.
+    case .incoming, .unsupported, .blocked: return true
+    case .checking, .waiting, .connected: return false
+    }
   }
 
   var body: some View {

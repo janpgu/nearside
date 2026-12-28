@@ -346,26 +346,42 @@ async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
     assert!(compiled.success());
     let identity = paired();
     let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
-    let file = dir.path().join("sample.mov");
+    let sample = dir.path().join("sample.mov");
     let payload: Vec<u8> = (0u8..=255).cycle().take(262_147).collect();
-    std::fs::write(&file, &payload).unwrap();
+    std::fs::write(&sample, &payload).unwrap();
     let received = dir.path().join("received");
     let pc = Arc::new(Desktop {
         directory: Some(received.clone()),
         ..Default::default()
     });
     let (server, client) = Client::start(identity, pc.clone()).await;
+    // A desktop with another filename rule could offer this.
     server
-        .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
+        .offer(Offer {
+            id: 7,
+            item: file("bad:name"),
+            contents: Contents::Clipboard(b"x".to_vec()),
+            expires: Instant::now() + TTL,
+        })
         .unwrap();
     let port = client.addr.port().to_string();
     let child = tokio::task::spawn_blocking(move || {
         Command::new(executable)
             .args([port, pin])
-            .arg(file)
+            .arg(sample)
             .status()
             .unwrap()
     });
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !matches!(server.view(), View::Ready { .. }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server
+        .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
+        .unwrap();
     for kind in [Kind::Text, Kind::File] {
         let View::Incoming { id, item } =
             wait(&server, |s| matches!(s, View::Incoming { .. })).await

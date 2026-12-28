@@ -19,7 +19,15 @@ struct Interop {
     let observer = Channel(peer: peer, port: port)
     defer { observer.close() }
     try await observer.send(Request(action: "watch", token: peer.token).frame())
-    guard let preview = try await observer.nextOffer(), preview.item.kind == .text else {
+    // The first offer has a name this app refuses. The same connection must recover from it.
+    guard case .unsupported = try await observer.nextOffer() else { throw TransferError.invalid }
+    let legacy = Channel(peer: peer, port: port)
+    try await legacy.send(Request(action: "get", token: peer.token).frame())
+    _ = try await legacy.reply("item")
+    legacy.close()
+    var next = try await observer.nextOffer()
+    while case .idle = next { next = try await observer.nextOffer() }
+    guard case .available(let preview) = next, preview.item.kind == .text else {
       throw TransferError.invalid
     }
     let socket = Channel(peer: peer, port: port)

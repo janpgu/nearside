@@ -73,24 +73,39 @@ struct Tests {
     for bytes: [UInt8] in [[0, 0, 0], [0, 0, 0, 0], [0, 0, 16, 1]] {
       precondition((try? Response.length(Data(bytes))) == nil)
     }
-    func preview(_ raw: String) throws -> PendingItem? {
-      try JSONDecoder().decode(Response.self, from: Data(raw.utf8)).pendingItem()
+    func preview(_ raw: String) throws -> Preview {
+      try JSONDecoder().decode(Response.self, from: Data(raw.utf8)).preview()
     }
-    let idle = try preview(#"{"status":"idle"}"#)
-    precondition(idle == nil)
-    let available = try preview(
-      #"{"status":"available","offer":18446744073709551615,"item":{"kind":"text","size":8}}"#)
-    precondition(available?.id == UInt64.max && available?.item.size == 8)
-    for bad in [
-      #"{"status":"available","item":{"kind":"text","size":8}}"#,
-      #"{"status":"available","offer":1,"item":{"kind":"file","name":"../foo","size":1}}"#,
-      #"{"status":"denied"}"#,
+    guard case .idle = try preview(#"{"status":"idle"}"#) else { fatalError("Expected idle") }
+    guard
+      case .available(let pending) = try preview(
+        #"{"status":"available","offer":18446744073709551615,"item":{"kind":"text","size":8}}"#)
+    else { fatalError("Expected an item") }
+    precondition(pending.id == UInt64.max && pending.item.size == 8)
+    // An item this version cannot take must not end the observer.
+    for item in [
+      #"{"kind":"file","name":"../foo","size":1}"#,
+      #"{"kind":"file","name":"photo\u200Egpj.exe","size":1}"#,
+      #"{"kind":"text","size":8000000}"#,
+      #"{"kind":"folder","name":"later","size":1}"#,
+    ] {
+      guard case .unsupported = try preview(#"{"status":"available","offer":1,"item":\#(item)}"#)
+      else { fatalError("Expected an unsupported item") }
+    }
+    for (bad, stops) in [
+      (#"{"status":"available","item":{"kind":"text","size":8}}"#, false),
+      (#"{"status":"declined"}"#, false),
+      (#"{"status":"denied"}"#, true),
     ] {
       do {
         _ = try preview(bad)
         fatalError("Invalid preview")
-      } catch is TransferError {}
+      } catch let error as TransferError {
+        precondition(error.stopsObserving == stops)
+      }
     }
+    precondition(TransferError.identity.stopsObserving)
+    precondition(!TransferError.network.stopsObserving)
     print("Companion protocol tests passed")
   }
 }

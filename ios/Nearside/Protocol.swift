@@ -37,6 +37,14 @@ enum TransferError: LocalizedError {
     case .unsupported: return "Choose plain text or an image, or send a file instead."
     }
   }
+
+  // Checking for items again cannot fix these. The person has to act first.
+  var stopsObserving: Bool {
+    switch self {
+    case .identity, .denied, .localNetwork: return true
+    default: return false
+    }
+  }
 }
 
 extension Data {
@@ -135,6 +143,13 @@ struct PendingItem {
   let item: Item
 }
 
+enum Preview {
+  case idle
+  case available(PendingItem)
+  // The PC offers something this version cannot receive. A later offer may be fine.
+  case unsupported(TransferError)
+}
+
 struct Request: Encodable {
   let action: String
   var token: String?
@@ -156,12 +171,28 @@ struct Response: Decodable {
   let offer: UInt64?
   let item: Item?
 
-  func pendingItem() throws -> PendingItem? {
-    if status == "idle" { return nil }
+  private enum CodingKeys: String, CodingKey { case status, code, offer, item }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    status = try fields.decode(String.self, forKey: .status)
+    code = try fields.decodeIfPresent(String.self, forKey: .code)
+    offer = try fields.decodeIfPresent(UInt64.self, forKey: .offer)
+    // A newer PC may describe an item this version cannot read.
+    item = try? fields.decodeIfPresent(Item.self, forKey: .item)
+  }
+
+  func preview() throws -> Preview {
+    if status == "idle" { return .idle }
     try require("available")
-    guard let offer, let item else { throw TransferError.invalid }
-    try item.validate()
-    return PendingItem(id: offer, item: item)
+    guard let offer else { throw TransferError.invalid }
+    guard let item else { return .unsupported(.invalid) }
+    do {
+      try item.validate()
+    } catch let error as TransferError {
+      return .unsupported(error)
+    }
+    return .available(PendingItem(id: offer, item: item))
   }
 
   static func length(_ data: Data) throws -> Int {

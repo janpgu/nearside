@@ -100,12 +100,12 @@ final class Channel {
     return try await JSONDecoder().decode(Response.self, from: read(count))
   }
 
-  func nextOffer() async throws -> PendingItem? {
+  func nextOffer() async throws -> Preview {
     // The PC sends a heartbeat every ten seconds, even with no pending item.
     let deadline = DispatchWorkItem { [connection] in connection.cancel() }
     DispatchQueue.global().asyncAfter(deadline: .now() + 16, execute: deadline)
     defer { deadline.cancel() }
-    return try await response().pendingItem()
+    return try await response().preview()
   }
 
   func reply(_ expected: String) async throws -> Response {

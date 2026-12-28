@@ -9,6 +9,7 @@ final class Transfers: ObservableObject {
   enum Inbox {
     case checking, waiting, connected
     case incoming(PendingItem)
+    case unsupported(TransferError)
     case blocked(TransferError)
   }
 
@@ -29,10 +30,11 @@ final class Transfers: ObservableObject {
       // No usable address, credentials or keychain access in UI fixtures.
       if let scene = ProcessInfo.processInfo.environment["NEARSIDE_UI_TEST"] {
         peer = Peer(host: "", pin: "", token: "")
-        inbox =
-          scene == "incoming"
-          ? .incoming(PendingItem(id: 1, item: Item(kind: .text, size: 12)))
-          : .waiting
+        switch scene {
+        case "incoming": inbox = .incoming(PendingItem(id: 1, item: Item(kind: .text, size: 12)))
+        case "unsupported": inbox = .unsupported(.invalid)
+        default: inbox = .waiting
+        }
         return
       }
     #endif
@@ -56,9 +58,13 @@ final class Transfers: ObservableObject {
         try await withTaskCancellationHandler {
           try await socket.send(Request(action: "watch", token: pc.token).frame())
           while !Task.isCancelled {
-            let item = try await socket.nextOffer()
+            let preview = try await socket.nextOffer()
             try Task.checkCancellation()
-            inbox = item.map(Inbox.incoming) ?? .connected
+            switch preview {
+            case .idle: inbox = .connected
+            case .available(let item): inbox = .incoming(item)
+            case .unsupported(let error): inbox = .unsupported(error)
+            }
             backoff = 1
           }
         } onCancel: {
@@ -67,7 +73,7 @@ final class Transfers: ObservableObject {
       } catch {
         if Task.isCancelled { return }
         socket.close()
-        if let failure = error as? TransferError, failure != .network {
+        if let failure = error as? TransferError, failure.stopsObserving {
           inbox = .blocked(failure)
           return
         }
