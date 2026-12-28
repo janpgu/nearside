@@ -19,6 +19,45 @@ class Installer(unittest.TestCase):
             package.check_versions(package.REPO, "0.0.0")
 
 
+    def test_upgrade_keeps_exactly_the_staged_receiver_binaries(self):
+        files = [
+            Path("Nearside.exe"),
+            Path("receiver/bin/uxplay.exe"),
+            Path("receiver/bin/avcodec-63.dll"),
+            Path("receiver/lib/gstreamer-1.0/libgstapp.dll"),
+            Path("receiver/licenses/zlib/LICENSE"),
+        ]
+        script = list(package.upgrade_script(files))
+        begin = script.index('!insertmacro ObsoleteBegin "receiver\\bin"')
+        self.assertEqual(
+            script[begin + 1 : begin + 4],
+            [
+                '${AndIf} $1 != "uxplay.exe"',
+                '${AndIf} $1 != "avcodec-63.dll"',
+                '!insertmacro ObsoleteEnd "receiver\\bin"',
+            ],
+        )
+        self.assertEqual(sum("$1 !=" in line for line in script), 3)
+        # A folder that lost its last binary is still cleaned.
+        self.assertIn(
+            '!insertmacro ObsoleteBegin "receiver\\libexec\\gstreamer-1.0"', script
+        )
+
+    def test_upgrade_unlinks_parents_first_and_never_recursively(self):
+        script = list(package.upgrade_script([]))
+        links = script[1 : script.index("!macroend")]
+        self.assertEqual(links[0], 'RMDir "$INSTDIR\\receiver"')
+        self.assertLess(
+            links.index('RMDir "$INSTDIR\\receiver\\lib"'),
+            links.index('RMDir "$INSTDIR\\receiver\\lib\\gstreamer-1.0"'),
+        )
+        self.assertFalse([line for line in links if "/r" in line])
+
+    def test_new_code_folder_requires_upgrade_cleanup(self):
+        with self.assertRaisesRegex(ValueError, "RECEIVER_CODE"):
+            list(package.upgrade_script([Path("receiver/plugins/new.dll")]))
+
+
 class Publication(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
