@@ -352,16 +352,16 @@ impl Server {
             ..Default::default()
         }));
         let expires = Instant::now() + TTL;
-        let worker = tokio::spawn(wire::listen(
-            incoming,
+        let session = wire::Session {
             limits,
-            tls,
-            identity,
+            identity: Mutex::new(identity),
             invite,
             expires,
-            panel.clone(),
+            panel: panel.clone(),
             destination,
-        ));
+            slot: Default::default(),
+        };
+        let worker = tokio::spawn(wire::listen(incoming, tls, Arc::new(session)));
         Ok(Self {
             worker,
             panel,

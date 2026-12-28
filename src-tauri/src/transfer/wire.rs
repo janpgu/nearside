@@ -1,12 +1,18 @@
 use super::*;
 use serde_json::{Value, json};
-use std::net::SocketAddr;
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+};
 use subtle::ConstantTimeEq;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
+    sync::OwnedMutexGuard,
+    task::JoinSet,
     time::timeout,
 };
+use tokio_rustls::server::TlsStream;
 
 /// Source of connections. Tests replace it to inject listener failures.
 pub(super) trait Incoming: Send + 'static {
@@ -46,6 +52,8 @@ impl Failures {
 pub(super) struct Limits {
     /// Handshake and first request, before the peer is authenticated
     pub(super) setup: Duration,
+    /// Waiting for another transfer to finish
+    pub(super) turn: Duration,
     /// Moving one chunk of content
     pub(super) idle: Duration,
     /// Confirming delivery, which can include data still buffered by the network
@@ -58,6 +66,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             setup: Duration::from_secs(5),
+            turn: Duration::from_secs(5),
             idle: Duration::from_secs(30),
             confirm: Duration::from_secs(120),
             grace: Duration::from_secs(300),
@@ -133,6 +142,12 @@ async fn reply(stream: &mut (impl AsyncWrite + Unpin), message: Value) -> io::Re
     .await?
 }
 
+async fn refuse(stream: &mut (impl AsyncWrite + Unpin), status: &str) {
+    if reply(stream, json!({"status":status})).await.is_ok() {
+        let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
+    }
+}
+
 fn token_hash(token: &str) -> io::Result<[u8; 32]> {
     let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| invalid())?;
     if bytes.len() != 32 {
@@ -145,116 +160,100 @@ fn authenticated(identity: &Identity, token: &str) -> bool {
     matches!((identity.peer,token_hash(token)), (Some(expected),Ok(actual)) if bool::from(expected.ct_eq(&actual)))
 }
 
-struct Session {
-    limits: Limits,
-    identity: Identity,
-    invite: String,
-    expires: Instant,
-    panel: Arc<Mutex<Panel>>,
-    destination: Arc<dyn Destination>,
+pub(super) struct Session {
+    pub(super) limits: Limits,
+    pub(super) identity: Mutex<Identity>,
+    pub(super) invite: String,
+    pub(super) expires: Instant,
+    pub(super) panel: Arc<Mutex<Panel>>,
+    pub(super) destination: Arc<dyn Destination>,
+    /// Held by the one connection that may prompt or transfer
+    pub(super) slot: Arc<tokio::sync::Mutex<()>>,
 }
 
-pub(super) async fn listen(
-    mut incoming: impl Incoming,
-    limits: Limits,
-    tls: TlsAcceptor,
-    identity: Identity,
-    invite: String,
-    expires: Instant,
-    panel: Arc<Mutex<Panel>>,
-    destination: Arc<dyn Destination>,
-) {
+/// A connection whose first request passed the credential check.
+enum Admitted {
+    Watch(TlsStream<TcpStream>),
+    Transfer(TlsStream<TcpStream>, Request, OwnedMutexGuard<()>),
+}
+
+// Handshakes are the only work an unpaired peer can cause. One address cannot
+// take every place, and a full set delays new connections instead of failing them.
+const HANDSHAKES: usize = 16;
+const HANDSHAKES_PER_PEER: usize = 4;
+
+pub(super) async fn listen(mut incoming: impl Incoming, tls: TlsAcceptor, session: Arc<Session>) {
+    // Dropping these sets cancels their connections with the listener.
+    let mut handshakes = JoinSet::new();
+    let mut peers = HashMap::new();
+    let mut transfer = JoinSet::new();
     // One foreground companion can observe offers without occupying the transfer slot.
-    // Dropping the listener cancels its observer as well.
-    let mut observer = tokio::task::JoinSet::new();
-    let mut session = Session {
-        limits,
-        identity,
-        invite,
-        expires,
-        panel,
-        destination,
-    };
+    let mut observer = JoinSet::new();
     let mut failures = Failures::default();
-    loop {
-        // Only one connection can own the transfer slot. Limit unauthenticated
-        // peers to a short handshake and a single bounded request.
-        let (socket, peer) = match timeout(Duration::from_secs(5), incoming.accept()).await {
-            Ok(Ok(connection)) => connection,
-            Ok(Err(error)) => {
-                let Some(pause) = failures.pause(&error) else {
-                    let mut state = session.panel.lock().unwrap();
-                    state.offer = None;
-                    state.stopped = Some(
-                        "Windows stopped accepting connections. Check your network, then start Transfers again.",
-                    );
-                    break;
-                };
-                tokio::time::sleep(pause).await;
-                continue;
-            }
-            Err(_) => {
-                if session.identity.peer.is_none() && Instant::now() >= expires {
-                    break;
-                }
-                session.panel.lock().unwrap().expire();
-                continue;
-            }
-        };
-        failures = Failures::default();
+    let mut resume = Instant::now();
+    let stopped = loop {
+        if transfer.is_empty() && session.invitation_expired() {
+            break None;
+        }
+        session.panel.lock().unwrap().expire();
         let accept = async {
-            if !matches!(peer.ip(),std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback())
-            {
-                return Err(invalid());
-            }
-            let mut stream = tls.accept(socket).await?;
-            let request = read(&mut stream).await?;
-            Ok::<_, io::Error>((stream, request))
+            tokio::time::sleep_until(resume.into()).await;
+            incoming.accept().await
         };
-        let Some((mut stream, request)) = timeout(limits.setup, accept)
-            .await
-            .ok()
-            .and_then(Result::ok)
-        else {
-            if session.identity.peer.is_none() && Instant::now() >= expires {
-                break;
-            }
-            session.panel.lock().unwrap().expire();
-            continue;
-        };
-        if let Request::Watch { ref token } = request
-            && authenticated(&session.identity, token)
-        {
-            observer.shutdown().await;
-            let mut state = session.panel.lock().unwrap();
-            state.verified = true;
-            let changes = state.updates.subscribe();
-            observer.spawn(watch_offers(stream, session.panel.clone(), changes));
-            continue;
-        }
-        let result = session.handle(&mut stream, request).await;
-        {
-            let mut state = session.panel.lock().unwrap();
-            if state.busy {
-                state.busy = false;
-                state.prompt = None;
-                state.progress = None;
-                state.message = Some(match result {
-                    Ok(message) => message,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-                        "Transfer cancelled. Select the item again to retry.".into()
+        tokio::select! {
+            accepted = accept, if handshakes.len() < HANDSHAKES => match accepted {
+                Ok((socket, peer)) => {
+                    failures = Failures::default();
+                    let ip = peer.ip();
+                    let local = matches!(ip, IpAddr::V4(ip) if ip.is_private() || ip.is_loopback());
+                    let open = peers.values().filter(|&&other| other == ip).count();
+                    if local && open < HANDSHAKES_PER_PEER {
+                        let task = handshakes.spawn(session.clone().admit(tls.clone(), socket));
+                        peers.insert(task.id(), ip);
                     }
-                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {
-                        "Your device stopped responding. Check both devices and try again.".into()
+                }
+                Err(error) => match failures.pause(&error) {
+                    Some(pause) => resume = Instant::now() + pause,
+                    None => break Some(
+                        "Windows stopped accepting connections. Check your network, then start Transfers again.",
+                    ),
+                },
+            },
+            Some(finished) = handshakes.join_next_with_id() => {
+                let (id, admitted) = match finished {
+                    Ok(finished) => finished,
+                    Err(error) => (error.id(), None),
+                };
+                peers.remove(&id);
+                match admitted {
+                    Some(Admitted::Watch(stream)) => {
+                        observer.shutdown().await;
+                        let mut state = session.panel.lock().unwrap();
+                        state.verified = true;
+                        let changes = state.updates.subscribe();
+                        observer.spawn(watch_offers(stream, session.panel.clone(), changes));
                     }
-                    _ => "Transfer interrupted. Check both devices and try again.".into(),
-                });
-            }
+                    Some(Admitted::Transfer(stream, request, slot)) => {
+                        transfer.spawn(session.clone().serve(stream, request, slot));
+                    }
+                    None => {}
+                }
+            },
+            Some(finished) = transfer.join_next() => if finished.is_err() {
+                break Some("Transfers stopped unexpectedly. Start again when ready.");
+            },
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
         }
-        let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
-        if session.identity.peer.is_none() && Instant::now() >= expires {
-            break;
-        }
+    };
+    // Let an accepted transfer finish even though no new one can start.
+    while transfer.join_next().await.is_some() {}
+    if stopped.is_some() {
+        let mut state = session.panel.lock().unwrap();
+        state.busy = false;
+        state.prompt = None;
+        state.progress = None;
+        state.offer = None;
+        state.stopped = stopped;
     }
 }
 
@@ -290,6 +289,80 @@ async fn watch_offers(
 }
 
 impl Session {
+    fn invitation_expired(&self) -> bool {
+        self.identity.lock().unwrap().peer.is_none() && Instant::now() >= self.expires
+    }
+
+    /// Whether the request carries the invitation or the credential of the paired phone.
+    fn admits(&self, request: &Request) -> bool {
+        let identity = self.identity.lock().unwrap();
+        match request {
+            Request::Pair { invite, .. } => {
+                identity.peer.is_none()
+                    && Instant::now() < self.expires
+                    && bool::from(self.invite.as_bytes().ct_eq(invite.as_bytes()))
+            }
+            Request::Watch { token } | Request::Get { token, .. } | Request::Put { token, .. } => {
+                authenticated(&identity, token)
+            }
+            Request::Done => false,
+        }
+    }
+
+    /// Limits a new peer to one handshake and one bounded request. Only an admitted
+    /// request then waits for the transfer slot.
+    async fn admit(self: Arc<Self>, tls: TlsAcceptor, socket: TcpStream) -> Option<Admitted> {
+        let open = async {
+            let mut stream = tls.accept(socket).await?;
+            let request = read(&mut stream).await?;
+            let admitted = self.admits(&request);
+            if !admitted {
+                refuse(&mut stream, "denied").await;
+            }
+            Ok::<_, io::Error>(admitted.then_some((stream, request)))
+        };
+        let (mut stream, request) = timeout(self.limits.setup, open).await.ok()?.ok()??;
+        if matches!(request, Request::Watch { .. }) {
+            return Some(Admitted::Watch(stream));
+        }
+        match timeout(self.limits.turn, self.slot.clone().lock_owned()).await {
+            Ok(slot) => Some(Admitted::Transfer(stream, request, slot)),
+            Err(_) => {
+                refuse(&mut stream, "declined").await;
+                None
+            }
+        }
+    }
+
+    async fn serve(
+        self: Arc<Self>,
+        mut stream: TlsStream<TcpStream>,
+        request: Request,
+        slot: OwnedMutexGuard<()>,
+    ) {
+        let result = self.handle(&mut stream, request).await;
+        {
+            let mut state = self.panel.lock().unwrap();
+            if state.busy {
+                state.busy = false;
+                state.prompt = None;
+                state.progress = None;
+                state.message = Some(match result {
+                    Ok(message) => message,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                        "Transfer cancelled. Select the item again to retry.".into()
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                        "Your device stopped responding. Check both devices and try again.".into()
+                    }
+                    _ => "Transfer interrupted. Check both devices and try again.".into(),
+                });
+            }
+        }
+        drop(slot);
+        let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
+    }
+
     async fn approve(
         &self,
         stream: &mut (impl AsyncRead + Unpin),
@@ -327,16 +400,17 @@ impl Session {
     }
 
     async fn handle(
-        &mut self,
+        &self,
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
         request: Request,
     ) -> io::Result<String> {
+        // Another phone may have paired while this request waited for the slot.
+        if !self.admits(&request) {
+            reply(stream, json!({"status":"denied"})).await?;
+            return Err(invalid());
+        }
         match request {
-            Request::Pair { invite, token }
-                if self.identity.peer.is_none()
-                    && Instant::now() < self.expires
-                    && bool::from(self.invite.as_bytes().ct_eq(invite.as_bytes())) =>
-            {
+            Request::Pair { token, .. } => {
                 let peer = token_hash(&token)?;
                 let code = format!(
                     "{:06}",
@@ -353,9 +427,10 @@ impl Session {
                     if state.closed {
                         return Err(invalid());
                     }
-                    self.identity.peer = Some(peer);
-                    if let Err(e) = self.destination.remember(&self.identity) {
-                        self.identity.peer = None;
+                    let mut identity = self.identity.lock().unwrap();
+                    identity.peer = Some(peer);
+                    if let Err(e) = self.destination.remember(&identity) {
+                        identity.peer = None;
                         return Err(e);
                     }
                     state.paired = true;
@@ -365,9 +440,8 @@ impl Session {
                 Ok("Phone paired.".into())
             }
             Request::Get {
-                token,
-                offer: expected,
-            } if authenticated(&self.identity, &token) => {
+                offer: expected, ..
+            } => {
                 let offer = {
                     let mut state = self.panel.lock().unwrap();
                     state.expire();
@@ -412,7 +486,7 @@ impl Session {
                 }
                 Ok("Received on iPhone.".into())
             }
-            Request::Put { token, item } if authenticated(&self.identity, &token) => {
+            Request::Put { item, .. } => {
                 self.panel.lock().unwrap().verified = true;
                 if item.validate().is_err() {
                     reply(stream, json!({"status":"invalid"})).await?;
@@ -427,10 +501,7 @@ impl Session {
                 reply(stream, json!({"status":"ok"})).await?;
                 Ok(message)
             }
-            _ => {
-                reply(stream, json!({"status":"denied"})).await?;
-                Err(invalid())
-            }
+            Request::Watch { .. } | Request::Done => Err(invalid()),
         }
     }
 

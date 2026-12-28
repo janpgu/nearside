@@ -705,3 +705,102 @@ async fn authenticated_peers_are_cut_off_when_they_stall_or_trickle() {
     wait(&server, stalled).await;
     assert!(pc.copied.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn silent_peers_cannot_hold_up_the_paired_phone() {
+    let (server, client) = Client::start(paired(), Arc::default()).await;
+    // Occupies every handshake this address is allowed, except one.
+    let mut silent = Vec::new();
+    for _ in 0..3 {
+        silent.push(TcpStream::connect(client.addr).await.unwrap());
+    }
+    let request = async {
+        let mut stream = client
+            .request(json!({"action":"get","token":token()}))
+            .await;
+        read(&mut stream).await
+    };
+    let reply = tokio::time::timeout(Duration::from_secs(2), request)
+        .await
+        .unwrap();
+    assert_eq!(reply["status"], "empty");
+    drop(server);
+}
+
+#[tokio::test]
+async fn one_address_has_a_fixed_number_of_handshakes_and_recovers_them() {
+    let limits = wire::Limits {
+        setup: Duration::from_millis(1500),
+        ..Default::default()
+    };
+    let (_server, client) =
+        Client::start_with(paired(), Arc::default(), limits, |listener| listener).await;
+    let mut silent = Vec::new();
+    for _ in 0..4 {
+        silent.push(TcpStream::connect(client.addr).await.unwrap());
+    }
+    // The fifth connection is closed at once, long before the handshake limit.
+    let mut extra = TcpStream::connect(client.addr).await.unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(1), extra.read_u8()).await;
+    assert!(closed.unwrap().is_err());
+    for stream in &mut silent {
+        let closed = tokio::time::timeout(Duration::from_secs(5), stream.read_u8()).await;
+        assert!(closed.unwrap().is_err());
+    }
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut stream).await["status"], "empty");
+}
+
+#[tokio::test]
+async fn a_second_request_cannot_replace_or_join_the_active_prompt() {
+    let limits = wire::Limits {
+        turn: Duration::from_millis(200),
+        ..Default::default()
+    };
+    let pc = Arc::new(Desktop::default());
+    let (server, client) =
+        Client::start_with(paired(), pc.clone(), limits, |listener| listener).await;
+    let put = || json!({"action":"put","token":token(),"item":{"kind":"text","size":5}});
+    let mut first = client.request(put()).await;
+    let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+    else {
+        unreachable!()
+    };
+    let mut second = client.request(put()).await;
+    assert_eq!(read(&mut second).await["status"], "declined");
+    // Unpaired peers get an answer without waiting for the slot.
+    let mut wrong = client
+        .request(json!({"action":"put","token":"wrong","item":{"kind":"text","size":5}}))
+        .await;
+    assert_eq!(read(&mut wrong).await["status"], "denied");
+    // The companion can start observing during a transfer.
+    let mut watch = client
+        .request(json!({"action":"watch","token":token()}))
+        .await;
+    assert_eq!(read(&mut watch).await["status"], "idle");
+    assert!(matches!(server.view(), View::Incoming { id: current, .. } if current == id));
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut first).await["status"], "ready");
+    first.write_all(b"hello").await.unwrap();
+    assert_eq!(read(&mut first).await["status"], "ok");
+    assert_eq!(&*pc.copied.lock().unwrap(), b"hello");
+}
+
+#[tokio::test]
+async fn only_one_of_two_phones_with_the_invitation_can_pair() {
+    let (server, client) = Client::start(Identity::new().unwrap(), Arc::default()).await;
+    let pair = |byte| json!({"action":"pair","invite":"test-invitation","token":URL_SAFE_NO_PAD.encode([byte;32])});
+    let mut first = client.request(pair(1)).await;
+    assert_eq!(read(&mut first).await["status"], "confirm");
+    let mut second = client.request(pair(2)).await;
+    let View::Confirm { id, .. } = wait(&server, |s| matches!(s, View::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut first).await["status"], "ok");
+    assert_eq!(read(&mut second).await["status"], "denied");
+    assert!(matches!(server.view(), View::Ready { .. }));
+}
