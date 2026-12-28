@@ -1,5 +1,5 @@
 use crate::{
-    bluetooth::{self, Discovery, Peripheral},
+    bluetooth::{self, Peripheral},
     receiver::{self, Mirror},
 };
 use nearside::{
@@ -7,9 +7,13 @@ use nearside::{
     automation::{self, Job},
     connection::Connection,
     control::{Display, Request},
+    edge::Edge,
+    geometry::Rect,
     inbox::Inbox,
-    input::{Mode, Output, SendError, Session, Settings},
+    input::{Input, Mode, Output, SendError, Session, Settings},
+    link::Discovery,
     listener::{End, Listener},
+    policy::{self, Conditions, Upkeep},
     recovery::{Action, Recovery},
     reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
@@ -17,10 +21,8 @@ use nearside::{
     video::Video,
 };
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
-    fmt::Write,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -32,7 +34,9 @@ use std::{
 use windows::Win32::{
     Foundation::HWND,
     System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
-    UI::WindowsAndMessaging::GetForegroundWindow,
+    UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsIconic, IsWindowVisible, SW_SHOWNOACTIVATE, ShowWindowAsync,
+    },
 };
 
 #[derive(Clone, Serialize, Default)]
@@ -57,6 +61,12 @@ pub struct Status {
     ticket: u64,
     pub token: Option<u64>,
     error: Option<String>,
+}
+
+fn foreground(window: HWND) -> bool {
+    // SAFETY: The call takes no arguments. Its handle is only compared, so it
+    // may be null or refer to a window that closes meanwhile.
+    unsafe { GetForegroundWindow() == window }
 }
 
 // Publish the stream handle and its UI state under a single lock. Never hold
@@ -93,6 +103,8 @@ impl Controller {
         let handle = window.0 as isize;
         thread::spawn(move || {
             // Keep synchronous WinRT waits off the WebView's STA.
+            // SAFETY: This thread is new, so it has no apartment yet. A successful
+            // call is balanced below, on the same thread.
             if let Err(e) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
                 state.inbox.close();
                 state.snapshot.lock().unwrap().status.error =
@@ -100,6 +112,8 @@ impl Controller {
                 return;
             }
             Worker::default().run(HWND(handle as *mut _), &state);
+            // SAFETY: RoInitialize succeeded on this thread. `run` consumed the
+            // worker, so the Bluetooth objects it owned are already released.
             unsafe { RoUninitialize() };
             let _ = finished.send(());
         });
@@ -117,7 +131,7 @@ impl Controller {
     }
 
     pub fn focused(&self) -> bool {
-        unsafe { GetForegroundWindow().0 as isize == self.handle }
+        foreground(HWND(self.handle as *mut _))
     }
 
     pub fn agent_window_ready(&self) -> bool {
@@ -220,27 +234,13 @@ impl Controller {
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
         request.interrupt(&self.shared.gate);
-        if matches!(
-            request,
-            Request::Disable
-                | Request::StopReceiver
-                | Request::Forget
-                | Request::ForgetDevice { .. }
-                | Request::Bluetooth { .. }
-        ) {
+        if policy::stops_agent(&request) {
             self.agent.stop();
         }
         let stamp = self.shared.gate.stamp();
         // Reject background events at arrival as well as immediately before transmission.
-        if matches!(
-            request,
-            Request::Edge { .. }
-                | Request::Input { .. }
-                | Request::Enable { .. }
-                | Request::Reverse { .. }
-                | Request::Configure { .. }
-        ) && (self.click_through.load(Ordering::Acquire)
-            || unsafe { GetForegroundWindow().0 as isize } != self.handle)
+        if policy::needs_foreground(&request)
+            && (self.click_through.load(Ordering::Acquire) || !self.focused())
         {
             self.blur();
             return Ok(());
@@ -256,6 +256,16 @@ impl Drop for Controller {
     fn drop(&mut self) {
         self.revoke();
         self.shared.inbox.close();
+    }
+}
+
+fn show_inactive(window: HWND) {
+    // SAFETY: These calls take the handle by value and access no memory through
+    // it. Windows rejects the handle of a window that has already closed.
+    unsafe {
+        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+            let _ = ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+        }
     }
 }
 
@@ -321,10 +331,7 @@ impl Output for Sender<'_> {
                 ready && self.current()
             }) {
             Ok(true) => {
-                if release
-                    && (matches!(report, Report::Mouse | Report::Absolute)
-                        || (report == Report::Touch && bytes == Report::Touch.idle()))
-                {
+                if release && report.ends_gesture(bytes) {
                     self.last_gesture.set(Some((self.mode, Instant::now())));
                 }
                 Ok(())
@@ -375,10 +382,16 @@ impl Worker {
     fn sync_focus(&mut self, gate: &Gate) {
         let Some(s) = &self.session else { return };
         let stamp = gate.stamp();
-        if s.stamp.token != stamp.token || !self.receiver.mirror().is_some_and(Mirror::current) {
-            self.stop(gate);
-        } else if stamp != s.stamp || !self.receiver.mirror().is_some_and(Mirror::focused) {
-            self.pause(gate, stamp);
+        let mirror = self.receiver.mirror();
+        match policy::upkeep(
+            s.stamp,
+            stamp,
+            mirror.is_some_and(Mirror::current),
+            mirror.is_some_and(Mirror::focused),
+        ) {
+            Upkeep::Keep => {}
+            Upkeep::Pause => self.pause(gate, stamp),
+            Upkeep::Stop => self.stop(gate),
         }
     }
 
@@ -455,13 +468,12 @@ impl Worker {
         self.stop(gate);
         self.restore.cancel();
         self.receiver.end(reason, || {
-            if crate::preferences::standby_enabled() {
-                Some(Recovery::standby(Instant::now()))
-            } else if crate::preferences::recovery_enabled() {
-                Some(Recovery::new(Instant::now(), self.bluetooth.is_some()))
-            } else {
-                None
-            }
+            policy::recovery(
+                Instant::now(),
+                crate::preferences::standby_enabled(),
+                crate::preferences::recovery_enabled(),
+                self.bluetooth.is_some(),
+            )
         });
         self.status.stream = None;
         self.status.display = None;
@@ -503,18 +515,12 @@ impl Worker {
         };
         match bluetooth.refresh() {
             Ok(next) => {
-                if next.revision != self.discovery.revision
-                    || next.available != self.discovery.available
-                    || next.device != self.discovery.device
-                    || next.ambiguous != self.discovery.ambiguous
-                {
+                if self.discovery.changed(&next) {
                     self.restore.changed(Instant::now());
                     self.stop(gate);
                     self.status.ticket += 1;
                 }
-                if next.ambiguous
-                    || (self.discovery.device.is_some() && self.discovery.device != next.device)
-                {
+                if self.discovery.replaced(&next) {
                     self.restore.cancel();
                 }
                 if next.revision.is_some() {
@@ -591,15 +597,7 @@ impl Worker {
         if !request.current_for(self.status.display.as_ref(), self.status.stream) {
             return Ok(());
         }
-        if !matches!(
-            request,
-            Request::Automation(_)
-                | Request::Edge { .. }
-                | Request::Input { .. }
-                | Request::Layout { .. }
-                | Request::Blur
-                | Request::Pause
-        ) {
+        if policy::clears_error(&request) {
             self.status.error = None;
         }
         match request {
@@ -607,16 +605,7 @@ impl Worker {
                 let result = self.automate(gate, stamp, &job);
                 let _ = job.done.send(result);
             }
-            Request::Layout { area, viewport, .. } => {
-                self.restore.changed(Instant::now());
-                if let Listener::Live(_, m) = &mut self.receiver {
-                    m.layout(area, viewport);
-                    // dispatch paused the gesture before the mapping changed.
-                    if let Some(session) = &mut self.session {
-                        session.remap(m.preview);
-                    }
-                }
-            }
+            Request::Layout { area, viewport, .. } => self.layout(area, viewport),
             Request::Volume { percent, .. } => {
                 if let Listener::Live(receiver, _) = &mut self.receiver
                     && let Err(error) = receiver.volume(percent)
@@ -624,13 +613,7 @@ impl Worker {
                     self.status.error = Some(error);
                 }
             }
-            Request::Standby(enabled) => {
-                if enabled && matches!(self.receiver, Listener::Stopped) {
-                    self.receiver = Listener::Waiting(Recovery::standby(Instant::now()));
-                } else if !enabled && self.receiver.recovery().is_some_and(Recovery::is_standby) {
-                    self.disconnect(gate, End::Stop);
-                }
-            }
+            Request::Standby(enabled) => self.standby(gate, enabled),
             Request::StartReceiver => {
                 if self.receiver.process().is_some() {
                     return Err("Receiver cannot start in this state.".into());
@@ -643,143 +626,15 @@ impl Worker {
                 width,
                 height,
                 ..
-            } => {
-                let video = self
-                    .receiver
-                    .process()
-                    .ok_or("Receiver stopped.")?
-                    .video
-                    .clone();
-                self.restore.changed(Instant::now());
-                let sender = video.sender().ok_or("Video source unavailable.")?;
-                let key = Sha256::new()
-                    .chain_update(b"Nearside display settings")
-                    .chain_update(sender)
-                    .finalize();
-                let from_tray = self.receiver.recovery().is_some_and(Recovery::is_standby);
-                self.receiver
-                    .picture(Mirror::video(window, video, width, height)?);
-                self.status.ticket += 1;
-                self.status.display = Some(Display {
-                    revision: self.status.ticket,
-                    view: View::new(inner, width > height),
-                    key: key.iter().fold(String::with_capacity(64), |mut out, b| {
-                        write!(out, "{b:02x}").unwrap();
-                        out
-                    }),
-                    width,
-                    height,
-                });
-                if from_tray {
-                    // Show only after authenticated video, without stealing keyboard focus.
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        IsIconic, IsWindowVisible, SW_SHOWNOACTIVATE, ShowWindowAsync,
-                    };
-                    unsafe {
-                        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
-                            let _ = ShowWindowAsync(window, SW_SHOWNOACTIVATE);
-                        }
-                    }
-                    match Peripheral::start() {
-                        Ok(link) => self.bluetooth = Some(link),
-                        Err(e) => self.status.error = Some(bluetooth::message(e)),
-                    }
-                }
-                self.refresh(gate);
-                let settings = self.saved_settings();
-                if let Some(session) = &mut self.session
-                    && !session.change_view(settings, self.discovery.available)
-                {
-                    self.stop(gate);
-                }
-            }
+            } => self.picture(window, gate, inner, width, height)?,
             Request::VideoFailed { .. } => self.disconnect(gate, End::StreamLost),
             Request::StopReceiver => self.disconnect(gate, End::Stop),
-            Request::Forget | Request::ForgetDevice { .. } => {
-                self.restore.cancel();
-                self.stop(gate);
-                let next = if let Request::ForgetDevice { ticket } = request {
-                    if ticket != self.status.ticket {
-                        return Err("Device changed. Check the mirror.".into());
-                    }
-                    self.profiles
-                        .without(self.target().ok_or("Device disconnected.")?)
-                } else {
-                    Profiles::default()
-                };
-                next.save()
-                    .map_err(|e| format!("Cannot remove approval: {e}"))?;
-                self.profiles = next;
-                self.status.ticket += 1;
-            }
-            Request::Bluetooth { start } => {
-                self.link_retry = None;
-                if let Some(recovery) = self.receiver.recovery_mut() {
-                    recovery.bluetooth = start;
-                }
-                self.restore.cancel();
-                self.bluetooth = None;
-                self.discovery = Discovery::default();
-                self.status.ticket += 1;
-                if start {
-                    self.bluetooth = Some(Peripheral::start().map_err(bluetooth::message)?);
-                    self.refresh(gate);
-                }
-            }
-            Request::Enable { ticket, settings } => {
-                self.restore.cancel();
-                self.refresh(gate);
-                let Some(mirror) = self.receiver.mirror() else {
-                    return Err("Wait for the first frame.".into());
-                };
-                if self.session.is_some()
-                    || !gate.allows(stamp, mirror.focused(), false)
-                    || self.status.ticket != ticket
-                    || self.discovery.revision.is_none()
-                    || !settings.supported(self.discovery.available)
-                {
-                    return Err(
-                        "Check the focused mirror and paired phone, then enable again.".into(),
-                    );
-                }
-                let preview = mirror.preview;
-                self.remember(settings)?;
-                self.session = Some(Session::new(stamp, settings, preview));
-            }
-            Request::Reverse { ticket } | Request::Configure { ticket, .. } => {
-                self.refresh(gate);
-                let (Some(session), Some(mirror)) = (&self.session, self.receiver.mirror()) else {
-                    return Ok(());
-                };
-                if self.status.ticket != ticket
-                    || session.stamp != stamp
-                    || !gate.allows(stamp, mirror.focused(), false)
-                    || self.saved_settings().is_none()
-                {
-                    return Ok(());
-                }
-                let settings = if let Request::Configure {
-                    token, settings, ..
-                } = request
-                {
-                    if token != stamp.token || !settings.supported(self.discovery.available) {
-                        return Ok(());
-                    }
-                    settings
-                } else {
-                    let mut settings = session.settings;
-                    if settings.mode == Mode::Pointer {
-                        return Ok(());
-                    }
-                    settings.reverse();
-                    settings
-                };
-                let preview = mirror.preview;
-                self.remember(settings)?;
-                if let Some(session) = &mut self.session {
-                    session.settings = settings;
-                    session.remap(preview);
-                }
+            Request::Forget => self.forget(gate, None)?,
+            Request::ForgetDevice { ticket } => self.forget(gate, Some(ticket))?,
+            Request::Bluetooth { start } => self.share_bluetooth(gate, start)?,
+            Request::Enable { ticket, settings } => self.enable(gate, stamp, ticket, settings)?,
+            Request::Reverse { .. } | Request::Configure { .. } => {
+                self.change_settings(gate, stamp, &request)?
             }
             // The message wakes the worker. sync_focus already handled the latest blur.
             Request::Blur | Request::Pause => {}
@@ -787,51 +642,216 @@ impl Worker {
                 self.restore.cancel();
                 self.stop(gate);
             }
-            Request::Edge { token, side, .. } => {
-                if let (Some(s), Some(mirror)) = (&self.session, self.receiver.mirror())
-                    && token == stamp.token
-                    && stamp == s.stamp
-                    && let Some(picture) = s.idle_pointer()
-                    && gate.allows(stamp, mirror.focused(), false)
-                {
-                    crate::window_size::cross_edge(
-                        window,
-                        &mut self.crossing,
-                        side,
-                        picture,
-                        || gate.allows(stamp, mirror.focused(), false),
-                    )
-                    .map_err(|_| "Cannot move the pointer. Enable control again to retry.")?;
-                } else {
-                    self.crossing = Default::default();
-                }
+            Request::Edge { token, side, .. } => self.edge(window, gate, stamp, token, side)?,
+            Request::Input { token, input, .. } => self.input(gate, stamp, token, input)?,
+        }
+        Ok(())
+    }
+
+    fn layout(&mut self, area: Rect, viewport: Rect) {
+        self.restore.changed(Instant::now());
+        if let Listener::Live(_, m) = &mut self.receiver {
+            m.layout(area, viewport);
+            // dispatch paused the gesture before the mapping changed.
+            if let Some(session) = &mut self.session {
+                session.remap(m.preview);
             }
-            Request::Input { token, input, .. } => {
-                if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
-                    &mut self.session,
-                    self.receiver.mirror(),
-                    &self.bluetooth,
-                    self.discovery.revision,
-                ) && token == stamp.token
-                    && stamp == s.stamp
-                    && gate.allows(stamp, mirror.focused(), false)
-                {
-                    let sender = Sender {
-                        agent: None,
-                        mode: s.settings.mode,
-                        last_gesture: &self.last_gesture,
-                        gate,
-                        mirror,
-                        bluetooth,
-                        revision,
-                        stamp,
-                    };
-                    match s.handle(input, &sender) {
-                        Ok(()) => {}
-                        Err(SendError::Interrupted) => self.pause(gate, gate.stamp()),
-                        Err(SendError::Transport(e)) => return Err(e),
-                    }
-                }
+        }
+    }
+
+    fn standby(&mut self, gate: &Gate, enabled: bool) {
+        if enabled && matches!(self.receiver, Listener::Stopped) {
+            self.receiver = Listener::Waiting(Recovery::standby(Instant::now()));
+        } else if !enabled && self.receiver.recovery().is_some_and(Recovery::is_standby) {
+            self.disconnect(gate, End::Stop);
+        }
+    }
+
+    fn picture(
+        &mut self,
+        window: HWND,
+        gate: &Gate,
+        inner: bool,
+        width: i32,
+        height: i32,
+    ) -> Result<(), String> {
+        let video = self
+            .receiver
+            .process()
+            .ok_or("Receiver stopped.")?
+            .video
+            .clone();
+        self.restore.changed(Instant::now());
+        let key = policy::display_key(video.sender().ok_or("Video source unavailable.")?);
+        let from_tray = self.receiver.recovery().is_some_and(Recovery::is_standby);
+        self.receiver
+            .picture(Mirror::video(window, video, width, height)?);
+        self.status.ticket += 1;
+        self.status.display = Some(Display {
+            revision: self.status.ticket,
+            view: View::new(inner, width > height),
+            key,
+            width,
+            height,
+        });
+        if from_tray {
+            // Show only after authenticated video, without stealing keyboard focus.
+            show_inactive(window);
+            match Peripheral::start() {
+                Ok(link) => self.bluetooth = Some(link),
+                Err(e) => self.status.error = Some(bluetooth::message(e)),
+            }
+        }
+        self.refresh(gate);
+        let settings = self.saved_settings();
+        if let Some(session) = &mut self.session
+            && !session.change_view(settings, self.discovery.available)
+        {
+            self.stop(gate);
+        }
+        Ok(())
+    }
+
+    /// Remove the approval of the device shown under `ticket`, or all approvals.
+    fn forget(&mut self, gate: &Gate, ticket: Option<u64>) -> Result<(), String> {
+        self.restore.cancel();
+        self.stop(gate);
+        let next = if let Some(ticket) = ticket {
+            if ticket != self.status.ticket {
+                return Err("Device changed. Check the mirror.".into());
+            }
+            self.profiles
+                .without(self.target().ok_or("Device disconnected.")?)
+        } else {
+            Profiles::default()
+        };
+        next.save()
+            .map_err(|e| format!("Cannot remove approval: {e}"))?;
+        self.profiles = next;
+        self.status.ticket += 1;
+        Ok(())
+    }
+
+    fn share_bluetooth(&mut self, gate: &Gate, start: bool) -> Result<(), String> {
+        self.link_retry = None;
+        if let Some(recovery) = self.receiver.recovery_mut() {
+            recovery.bluetooth = start;
+        }
+        self.restore.cancel();
+        self.bluetooth = None;
+        self.discovery = Discovery::default();
+        self.status.ticket += 1;
+        if start {
+            self.bluetooth = Some(Peripheral::start().map_err(bluetooth::message)?);
+            self.refresh(gate);
+        }
+        Ok(())
+    }
+
+    fn conditions(&self, gate: &Gate, stamp: Stamp, mirror: &Mirror) -> Conditions<'_> {
+        Conditions {
+            permitted: gate.allows(stamp, mirror.focused(), false),
+            ticket: self.status.ticket,
+            discovery: &self.discovery,
+        }
+    }
+
+    fn enable(
+        &mut self,
+        gate: &Gate,
+        stamp: Stamp,
+        ticket: u64,
+        settings: Settings,
+    ) -> Result<(), String> {
+        self.restore.cancel();
+        self.refresh(gate);
+        let Some(mirror) = self.receiver.mirror() else {
+            return Err("Wait for the first frame.".into());
+        };
+        if !self
+            .conditions(gate, stamp, mirror)
+            .enable(self.session.as_ref(), ticket, settings)
+        {
+            return Err("Check the focused mirror and paired phone, then enable again.".into());
+        }
+        let preview = mirror.preview;
+        self.remember(settings)?;
+        self.session = Some(Session::new(stamp, settings, preview));
+        Ok(())
+    }
+
+    fn change_settings(
+        &mut self,
+        gate: &Gate,
+        stamp: Stamp,
+        request: &Request,
+    ) -> Result<(), String> {
+        self.refresh(gate);
+        let (Some(session), Some(mirror)) = (&self.session, self.receiver.mirror()) else {
+            return Ok(());
+        };
+        let approved = self.saved_settings().is_some();
+        let Some(settings) = self
+            .conditions(gate, stamp, mirror)
+            .change(session, stamp, approved, request)
+        else {
+            return Ok(());
+        };
+        let preview = mirror.preview;
+        self.remember(settings)?;
+        if let Some(session) = &mut self.session {
+            session.settings = settings;
+            session.remap(preview);
+        }
+        Ok(())
+    }
+
+    fn edge(
+        &mut self,
+        window: HWND,
+        gate: &Gate,
+        stamp: Stamp,
+        token: u64,
+        side: Edge,
+    ) -> Result<(), String> {
+        if let (Some(s), Some(mirror)) = (&self.session, self.receiver.mirror())
+            && s.accepts(stamp, token)
+            && let Some(picture) = s.idle_pointer()
+            && gate.allows(stamp, mirror.focused(), false)
+        {
+            crate::window_size::cross_edge(window, &mut self.crossing, side, picture, || {
+                gate.allows(stamp, mirror.focused(), false)
+            })
+            .map_err(|_| "Cannot move the pointer. Enable control again to retry.")?;
+        } else {
+            self.crossing = Default::default();
+        }
+        Ok(())
+    }
+
+    fn input(&mut self, gate: &Gate, stamp: Stamp, token: u64, input: Input) -> Result<(), String> {
+        if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
+            &mut self.session,
+            self.receiver.mirror(),
+            &self.bluetooth,
+            self.discovery.revision,
+        ) && s.accepts(stamp, token)
+            && gate.allows(stamp, mirror.focused(), false)
+        {
+            let sender = Sender {
+                agent: None,
+                mode: s.settings.mode,
+                last_gesture: &self.last_gesture,
+                gate,
+                mirror,
+                bluetooth,
+                revision,
+                stamp,
+            };
+            match s.handle(input, &sender) {
+                Ok(()) => {}
+                Err(SendError::Interrupted) => self.pause(gate, gate.stamp()),
+                Err(SendError::Transport(e)) => return Err(e),
             }
         }
         Ok(())
@@ -843,21 +863,17 @@ impl Worker {
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
-            // The inbox wakes immediately for commands. Only an active input
-            // session needs frequent foreground checks between commands.
-            let wait = if self.session.is_some() {
-                Duration::from_millis(40)
-            } else if !matches!(self.receiver, Listener::Stopped) || self.bluetooth.is_some() {
-                Duration::from_millis(400).saturating_sub(last.elapsed())
-            } else {
-                Duration::from_secs(1)
-            };
+            let wait = policy::poll_interval(
+                self.session.is_some(),
+                !matches!(self.receiver, Listener::Stopped) || self.bluetooth.is_some(),
+                last.elapsed(),
+            );
             let message = shared.inbox.recv_timeout(wait);
             // Hold through publish so installation never sees a stale idle snapshot.
-            let _starting = if matches!(
-                message,
-                Ok((_, Request::StartReceiver | Request::Standby(true)))
-            ) {
+            let _starting = if message
+                .as_ref()
+                .is_ok_and(|(_, request)| policy::starts_receiver(request))
+            {
                 match shared.receiver_start.try_lock() {
                     Ok(guard) => Some(guard),
                     Err(_) => {
@@ -915,7 +931,7 @@ impl Worker {
             );
             if !explicit_stop
                 && let Some(message) = previous.message(next)
-                && unsafe { GetForegroundWindow() } != window
+                && !foreground(window)
             {
                 crate::notifications::notify(message);
             }
@@ -948,11 +964,7 @@ impl Worker {
             .map(|r| r.pin.clone());
         self.status.bluetooth = self.bluetooth.is_some();
         self.status.connection.clone_from(&self.discovery.message);
-        self.status.available = if self.discovery.revision.is_some() {
-            self.discovery.available
-        } else {
-            [false; Report::ALL.len()]
-        };
+        self.status.available = self.discovery.subscriptions();
         self.status.token = self.session.as_ref().map(|s| s.stamp.token);
         let mut snapshot = shared.snapshot.lock().unwrap();
         snapshot.status.clone_from(&self.status);
