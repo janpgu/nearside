@@ -1929,3 +1929,27 @@ it("requires a decision for an incoming clipboard and a dropped file", async () 
   expect(document.body.textContent).toContain("Transfers stopped");
   expect(button("Start transfers")).toBeTruthy();
 });
+
+it("cancels the specific active file without closing the transfers panel", async () => {
+  const panel = mockTransfers();
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  panel.update({
+    view: {
+      state: "progress",
+      id: 89,
+      sent: 70000,
+      total: 140000,
+      receiving: true,
+    },
+  });
+  await act(async () => button("Start transfers").click());
+  expect(document.querySelector("progress")?.position).toBe(0.5);
+  expect(document.body.textContent).toContain("Receiving file · 50%");
+  panel.update({ view: { state: "ready", message: "Transfer cancelled." } });
+  await act(async () => button("Cancel transfer").click());
+  expect(panel.actions.at(-1)).toEqual({
+    action: { type: "cancelFile", id: 89 },
+  });
+  expect(button("Send clipboard")).toBeTruthy();
+});

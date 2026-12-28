@@ -111,6 +111,7 @@ pub enum Action {
     SendDrop,
     ClearDrop,
     Cancel,
+    CancelFile { id: u64 },
     Forget,
     Close,
 }
@@ -147,6 +148,7 @@ pub async fn transfer_action(
             let server = panel.server.as_ref().ok_or(CLOSED)?;
             match action {
                 Action::Answer { id, allow } => return server.answer(id, allow),
+                Action::CancelFile { id } => return server.cancel_file(id),
                 Action::Cancel => {
                     server.cancel_offer();
                     return Ok(());

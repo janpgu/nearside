@@ -1236,6 +1236,10 @@ dialog label:has(input[type="checkbox"]) {
   height: auto;
   min-height: 38px;
 }
+.transfers progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
 .transfers .privacy {
   white-space: normal;
 }

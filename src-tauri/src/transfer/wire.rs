@@ -116,8 +116,12 @@ pub(super) async fn listen(
             if state.busy {
                 state.busy = false;
                 state.prompt = None;
+                state.progress = None;
                 state.message = Some(match result {
                     Ok(Ok(message)) => message,
+                    Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        "Transfer cancelled. Select the item again to retry.".into()
+                    }
                     _ => "Transfer interrupted. Check both devices and try again.".into(),
                 });
             }
@@ -130,7 +134,12 @@ pub(super) async fn listen(
 }
 
 impl Session {
-    async fn approve(&self, code: Option<String>, item: Option<Item>) -> io::Result<bool> {
+    async fn approve(
+        &self,
+        stream: &mut (impl AsyncRead + Unpin),
+        code: Option<String>,
+        item: Option<Item>,
+    ) -> io::Result<bool> {
         let (answer, rx) = oneshot::channel();
         // Keep the ID exactly representable in JavaScript.
         let id = getrandom::u64().map_err(io::Error::other)? >> 11;
@@ -153,7 +162,12 @@ impl Session {
                 answer,
             });
         }
-        Ok(matches!(timeout(wait, rx).await, Ok(Ok(true))))
+        // The sender must wait for consent. EOF or early data invalidates this prompt.
+        tokio::select! {
+            biased;
+            _ = stream.read_u8() => Err(invalid()),
+            decision = timeout(wait, rx) => Ok(matches!(decision, Ok(Ok(true)))),
+        }
     }
 
     async fn handle(
@@ -173,7 +187,8 @@ impl Session {
                     getrandom::u32().map_err(io::Error::other)? % 1_000_000
                 );
                 reply(stream, json!({"status":"confirm","code":code})).await?;
-                if !self.approve(Some(code), None).await? || Instant::now() >= self.expires {
+                if !self.approve(stream, Some(code), None).await? || Instant::now() >= self.expires
+                {
                     reply(stream, json!({"status":"declined"})).await?;
                     return Ok("Pairing declined.".into());
                 }
@@ -208,10 +223,9 @@ impl Session {
                 match offer.contents {
                     Contents::Clipboard(bytes) => stream.write_all(&bytes).await?,
                     Contents::File(file) => {
-                        let mut source = tokio::fs::File::from_std(file).take(offer.item.size);
-                        if tokio::io::copy(&mut source, stream).await? != offer.item.size {
-                            return Err(invalid());
-                        }
+                        let mut source = tokio::fs::File::from_std(file);
+                        self.copy_file(&mut source, stream, offer.item.size, false)
+                            .await?;
                     }
                 }
                 stream.flush().await?;
@@ -225,7 +239,7 @@ impl Session {
                     reply(stream, json!({"status":"invalid"})).await?;
                     return Err(invalid());
                 }
-                if !self.approve(None, Some(item.clone())).await? {
+                if !self.approve(stream, None, Some(item.clone())).await? {
                     reply(stream, json!({"status":"declined"})).await?;
                     return Ok("Transfer declined.".into());
                 }
@@ -241,6 +255,48 @@ impl Session {
         }
     }
 
+    async fn copy_file(
+        &self,
+        source: &mut (impl AsyncRead + Unpin),
+        target: &mut (impl AsyncWrite + Unpin),
+        total: u64,
+        receiving: bool,
+    ) -> io::Result<()> {
+        let (cancel, stopped) = oneshot::channel();
+        let id = getrandom::u64().map_err(io::Error::other)? >> 11;
+        self.panel.lock().unwrap().progress = Some(FileProgress {
+            id,
+            sent: 0,
+            total,
+            receiving,
+            cancel,
+        });
+        let copy = async {
+            let mut buffer = vec![0; 65536];
+            let mut sent = 0;
+            while sent < total {
+                let count = buffer.len().min((total - sent) as usize);
+                source.read_exact(&mut buffer[..count]).await?;
+                target.write_all(&buffer[..count]).await?;
+                sent += count as u64;
+                if let Some(progress) = self.panel.lock().unwrap().progress.as_mut() {
+                    progress.sent = sent;
+                }
+            }
+            target.flush().await
+        };
+        tokio::select! {
+            biased;
+            _ = stopped => return Err(io::ErrorKind::Interrupted.into()),
+            result = copy => result?,
+        }
+        // Linearize the last write against a simultaneous cancel before publishing a file.
+        if self.panel.lock().unwrap().progress.take().is_none() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
+    }
+
     async fn receive(
         &self,
         stream: &mut (impl AsyncRead + Unpin),
@@ -251,11 +307,7 @@ impl Session {
             std::fs::create_dir_all(&folder)?;
             let temp = tempfile::NamedTempFile::new_in(&folder)?;
             let mut output = tokio::fs::File::from_std(temp.reopen()?);
-            let mut limited = stream.take(item.size);
-            if tokio::io::copy(&mut limited, &mut output).await? != item.size {
-                return Err(invalid());
-            }
-            output.flush().await?;
+            self.copy_file(stream, &mut output, item.size, true).await?;
             drop(output);
             let state = self.panel.lock().unwrap();
             if state.closed {
