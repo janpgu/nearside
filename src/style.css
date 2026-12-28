@@ -7,7 +7,8 @@
   color-scheme: dark;
   color: #f5f7fb;
   background: #101115;
-  --accent: #70ebd5;
+  --accent: #c4a8ff;
+  --on-accent: #211439;
   --muted: #a4acba;
   --border: #ffffff19;
   user-select: none;
@@ -32,8 +33,8 @@ main {
 main.simple {
   grid-template-rows: 60px minmax(0, 1fr);
   background:
-    radial-gradient(ellipse at 42% 34%, #14384085, transparent 56%),
-    radial-gradient(ellipse at 85% 32%, #1c245860, transparent 62%), #101115;
+    radial-gradient(ellipse at 42% 34%, #512e7285, transparent 56%),
+    radial-gradient(ellipse at 85% 32%, #38296a60, transparent 62%), #101115;
 }
 header,
 footer,
@@ -59,11 +60,6 @@ footer {
 .simple header {
   padding: 0 20px;
   gap: 10px;
-}
-header strong {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
 }
 .end,
 .size-actions,
@@ -121,12 +117,12 @@ input:focus-visible {
 button.primary {
   background: var(--accent);
   border: 0;
-  color: #042c29;
+  color: var(--on-accent);
   font-weight: 650;
 }
 button.primary:enabled:hover {
-  background: #99f5e3;
-  color: #022821;
+  background: #d8c6ff;
+  color: var(--on-accent);
 }
 .icon,
 .subtle {
@@ -220,7 +216,7 @@ h1 {
   gap: 10px;
   box-shadow:
     inset 0 1px 0 #ffffff66,
-    0 5px 25px #43dbc51a;
+    0 5px 25px #a879ff26;
 }
 .connect svg {
   width: 19px;
@@ -255,7 +251,7 @@ h1 {
 .signal {
   width: 64px;
   height: 64px;
-  background: linear-gradient(150deg, #24484f, #123a39);
+  background: linear-gradient(150deg, #493370, #2c2248);
   color: var(--accent);
   border-radius: 20px;
   box-shadow: inset 0 1px 0 #ffffff20;
@@ -347,7 +343,7 @@ output span {
   background: #7faeff;
 }
 .active i {
-  background: var(--accent);
+  background: #70ebd5;
   box-shadow: 0 0 9px #46f7d654;
 }
 .paused i {
@@ -407,7 +403,7 @@ output span {
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: #0d2826;
+  background: var(--on-accent);
 }
 footer > button {
   flex-shrink: 0;
@@ -581,7 +577,7 @@ dialog .primary {
     font-size: 12px;
     gap: 4px;
   }
-  .simple header img,
+  .simple header .app-icon,
   .reset-size span,
   .connection {
     display: none;
@@ -641,8 +637,8 @@ dialog .primary {
   .requirements {
     flex-direction: column;
   }
-  .simple header strong {
-    font-size: 14px;
+  .simple header .wordmark {
+    width: 68px;
   }
 }
 @media (max-height: 540px) {
@@ -764,7 +760,7 @@ dialog .primary {
 }
 .tool-group [aria-checked="true"] i:before {
   margin-left: auto;
-  background: #112321;
+  background: var(--on-accent);
 }
 header:has(.tools-button) .disconnect {
   margin-left: 0;
@@ -938,8 +934,8 @@ main.compact {
 .notice.capture-feedback {
   pointer-events: none;
   color: #f5f7fb;
-  border-color: #70ebd53d;
-  background: #101a1afa;
+  border-color: #c4a8ff3d;
+  background: #181427fa;
   z-index: 3;
 }
 .output-picker {
@@ -1275,7 +1271,7 @@ dialog label:has(input[type="checkbox"]) {
     gap: 4px;
     padding: 0 6px;
   }
-  .simple header:has(.transfer-button):has(.disconnect) strong {
+  .simple header:has(.transfer-button):has(.disconnect) .wordmark {
     display: none;
   }
 }
