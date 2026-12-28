@@ -6,11 +6,11 @@ on:
       - "ios/**"
       - ".github/workflows/ios.yml"
       - ".github/workflows/testflight.yml"
-      - ".github/workflows/performance.yml"
-      - ".github/scripts/*performance.py"
       - "README.md"
       - "LICENSE"
       - "THIRD-PARTY-NOTICES.txt"
+      - ".github/workflows/performance.yml"
+      - ".github/scripts/*performance.py"
   # Refresh caches that other PRs can restore from the default branch.
   push:
     branches: [main]
