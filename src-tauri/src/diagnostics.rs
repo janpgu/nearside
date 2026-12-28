@@ -25,12 +25,16 @@ fn has_network() -> windows::core::Result<bool> {
 #[tauri::command]
 pub async fn check_connection() -> Result<Checks, &'static str> {
     tauri::async_runtime::spawn_blocking(|| {
+        // SAFETY: The pointer-free call affects this blocking thread only. Success, including
+        // an already initialized apartment, is balanced below.
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
             .map_err(|_| "Windows device checks unavailable.")?;
         let checks = Checks {
             network: has_network().ok(),
             bluetooth: bluetooth::check_adapter().err().map(bluetooth::message),
         };
+        // SAFETY: This balances the successful call above on the same thread. checks holds
+        // only plain values, no WinRT objects.
         unsafe { RoUninitialize() };
         Ok(checks)
     })

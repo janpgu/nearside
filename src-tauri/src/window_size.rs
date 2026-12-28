@@ -30,7 +30,10 @@ pub struct Monitor {
 pub fn monitor(hwnd: HWND) -> Option<Monitor> {
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: No pointers are passed and Windows validates hwnd.
     let handle = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    // SAFETY: cbSize announces the MONITORINFOEXW behind the pointer, and info
+    // outlives the call. A disconnected monitor makes it fail.
     unsafe {
         GetMonitorInfoW(handle, std::ptr::from_mut(&mut info).cast())
             .ok()
@@ -47,6 +50,7 @@ pub fn monitor(hwnd: HWND) -> Option<Monitor> {
     // Raw density is an estimate from the monitor. Windows UI scale is
     // unrelated to physical size, so allow a user-calibrated value per display.
     let (mut x, mut y) = (0, 0);
+    // SAFETY: x and y are live, writable u32 values. An invalid monitor returns an error.
     let ppi = unsafe { GetDpiForMonitor(handle, MDT_RAW_DPI, &mut x, &mut y) }
         .ok()
         .filter(|_| (30..=600).contains(&x))
@@ -90,6 +94,8 @@ fn bounds(hwnd: HWND, frame: Frame) -> Option<(Rect, Sizing)> {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
+    // SAFETY: The rectangles and monitor, whose cbSize is set, are live locals of the
+    // expected types. Closed windows and monitors return errors.
     unsafe {
         GetWindowRect(hwnd, &mut outer).ok()?;
         GetClientRect(hwnd, &mut client).ok()?;
@@ -98,6 +104,7 @@ fn bounds(hwnd: HWND, frame: Frame) -> Option<(Rect, Sizing)> {
     }
     let outer = rect(outer);
     let work = rect(monitor.rcWork);
+    // SAFETY: No pointers are passed. Windows returns 0 for an invalid window, checked below.
     let dpi = unsafe { GetDpiForWindow(hwnd) } as i32;
     if dpi == 0 || work.width <= 0 || work.height <= 0 {
         return None;
@@ -130,6 +137,7 @@ fn save(placement: &Placement) {
 }
 
 fn remember(hwnd: HWND) {
+    // SAFETY: These only query window state and return false for an invalid window.
     if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
         return;
     }
@@ -149,6 +157,7 @@ fn remember(hwnd: HWND) {
         });
     } else {
         let mut r = RECT::default();
+        // SAFETY: r is a live, writable RECT. A closed window returns an error.
         if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
             return;
         }
@@ -175,6 +184,8 @@ fn restore_home(hwnd: HWND, saved: &Placement) -> windows::core::Result<()> {
         ..Default::default()
     };
     let mut current = RECT::default();
+    // SAFETY: Every pointer refers to a live local of the expected type and info.cbSize
+    // is set. Windows validates both handles.
     unsafe {
         let monitor = MonitorFromRect(&region, MONITOR_DEFAULTTONEAREST);
         GetMonitorInfoW(monitor, &mut info).ok()?;
@@ -182,6 +193,8 @@ fn restore_home(hwnd: HWND, saved: &Placement) -> windows::core::Result<()> {
     }
     let home = saved.home.unwrap_or(rect(current));
     let target = rect(info.rcWork).centered(anchor, (home.width, home.height));
+    // SAFETY: No pointers are passed. This runs on the thread that owns hwnd, before
+    // the subclass is installed.
     unsafe {
         SetWindowPos(
             hwnd,
@@ -195,6 +208,8 @@ fn restore_home(hwnd: HWND, saved: &Placement) -> windows::core::Result<()> {
     }
 }
 
+// SAFETY: Only comctl32 may call this, on the thread that owns hwnd, with the
+// arguments of a real window message.
 unsafe extern "system" fn sizing_proc(
     hwnd: HWND,
     msg: u32,
@@ -222,7 +237,8 @@ unsafe extern "system" fn sizing_proc(
             if let Some(frame) = LIVE.with_borrow(|live| live.as_ref().map(|s| s.frame))
                 && let Some((current, sizing)) = bounds(hwnd, frame)
             {
-                // WM_SIZING supplies a writable screen-space RECT for this call.
+                // SAFETY: WM_SIZING supplies a writable screen-space RECT for this call, and
+                // l is non-null. Nothing else accesses it while the message is handled.
                 let proposal = unsafe { &mut *(l.0 as *mut RECT) };
                 let next = sizing.drag(current, rect(*proposal), w.0 as u32);
                 *proposal = RECT {
@@ -244,10 +260,13 @@ unsafe extern "system" fn sizing_proc(
         WM_NCDESTROY => {
             POWER.take();
             LIVE.set(None);
+            // SAFETY: This is the owning thread, and id is the one comctl32 stored for this
+            // procedure. DefSubclassProc below stays valid during the removal.
             let _ = unsafe { RemoveWindowSubclass(hwnd, Some(sizing_proc), id) };
         }
         _ => {}
     }
+    // SAFETY: Called inside the subclass procedure with its own, unchanged arguments.
     unsafe { DefSubclassProc(hwnd, msg, w, l) }
 }
 
@@ -259,6 +278,8 @@ pub fn install(hwnd: HWND, power: impl Fn(bool) + 'static) -> windows::core::Res
     // Ask Windows to retain rounded corners even without the title bar.
     // The compositor can decline this hint, e.g. on a remote desktop.
     let corners = DWMWCP_ROUND;
+    // SAFETY: The pointer and size describe corners, which outlives the call and has the
+    // type this attribute expects.
     if unsafe {
         DwmSetWindowAttribute(
             hwnd,
@@ -278,6 +299,8 @@ pub fn install(hwnd: HWND, power: impl Fn(bool) + 'static) -> windows::core::Res
         }
         PLACEMENT.set(saved);
     }
+    // SAFETY: setup calls this on the thread that owns hwnd. sizing_proc has the required
+    // signature, keeps its state in that thread's statics and removes itself on destroy.
     unsafe { SetWindowSubclass(hwnd, Some(sizing_proc), 1, 0).ok() }
 }
 
@@ -293,13 +316,17 @@ pub fn update(hwnd: HWND, picture: Option<(Frame, String)>, reset: bool) -> Resu
     let Some(source) = frame.or_else(|| previous.as_ref().map(|s| s.frame)) else {
         return Ok(());
     };
+    // SAFETY: This only queries window state and returns false for an invalid window.
     if unsafe { IsIconic(hwnd) }.as_bool() {
         if frame.is_none() {
             LIVE.set(None);
         }
         return Ok(());
     }
+    // SAFETY: This only queries window state and returns false for an invalid window.
     if (reset || frame.is_some_and(|f| f.floating)) && unsafe { IsZoomed(hwnd) }.as_bool() {
+        // SAFETY: No pointers are passed and Windows validates hwnd. No RefCell is borrowed
+        // while this re-enters sizing_proc.
         let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
     }
     let (current, sizing) = bounds(hwnd, source).ok_or("Cannot measure the Nearside window.")?;
@@ -313,6 +340,7 @@ pub fn update(hwnd: HWND, picture: Option<(Frame, String)>, reset: bool) -> Resu
         frame: *frame,
         previous_size,
     }));
+    // SAFETY: This only queries window state and returns false for an invalid window.
     if unsafe { IsZoomed(hwnd) }.as_bool() {
         return Ok(());
     }
@@ -335,6 +363,8 @@ pub fn update(hwnd: HWND, picture: Option<(Frame, String)>, reset: bool) -> Resu
         None => sizing.work.centered(normal, previous_size),
     };
     if target != current {
+        // SAFETY: No pointers are passed and Windows validates hwnd. No RefCell is borrowed
+        // while this re-enters sizing_proc.
         unsafe {
             SetWindowPos(
                 hwnd,
@@ -369,6 +399,8 @@ pub fn cross_edge(
         cbSize: size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
     };
+    // SAFETY: Every pointer refers to a live local of the expected type, with cbSize set
+    // where required. The handles are only compared or validated by Windows.
     unsafe {
         GetGUIThreadInfo(0, &mut gui)?;
         if gui.hwndActive != hwnd
