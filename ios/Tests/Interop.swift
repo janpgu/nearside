@@ -16,9 +16,15 @@ struct Interop {
       fatalError("An incorrect pin was accepted")
     } catch TransferError.identity { rejected.close() }
 
+    let observer = Channel(peer: peer, port: port)
+    defer { observer.close() }
+    try await observer.send(Request(action: "watch", token: peer.token).frame())
+    guard let preview = try await observer.nextOffer(), preview.item.kind == .text else {
+      throw TransferError.invalid
+    }
     let socket = Channel(peer: peer, port: port)
     defer { socket.close() }
-    try await socket.send(Request(action: "get", token: peer.token).frame())
+    try await socket.send(Request(action: "get", token: peer.token, offer: preview.id).frame())
     let reply = try await socket.reply("item")
     guard let item = reply.item, item.kind == .text else { throw TransferError.invalid }
     try item.validate()

@@ -95,6 +95,7 @@ pub async fn transfer_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     view: View,
+    verified: bool,
     dropped: Option<String>,
     drop_error: bool,
 }
@@ -102,14 +103,15 @@ pub struct Snapshot {
 #[tauri::command]
 pub fn transfer_status(transfers: State<'_, Transfers>) -> Option<Snapshot> {
     let panel = transfers.0.lock().unwrap();
-    let view = panel.server.as_ref()?.view();
+    let server = panel.server.as_ref()?;
     let dropped = panel
         .dropped
         .as_ref()
         .and_then(|path| path.file_name())
         .map(|name| name.to_string_lossy().into_owned());
     Some(Snapshot {
-        view,
+        view: server.view(),
+        verified: server.verified(),
         dropped,
         drop_error: panel.drop_error,
     })

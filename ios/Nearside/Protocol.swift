@@ -23,7 +23,7 @@ enum TransferError: LocalizedError {
     case .denied:
       return "Pairing was rejected. Forget the pairing on both devices and scan a new code."
     case .declined: return "The PC declined the request or the request expired."
-    case .empty: return "On your PC, choose Send clipboard or select a file first."
+    case .empty: return "Nothing is waiting. Send the item again from Windows."
     case .address: return "Enter the private IPv4 address shown in Transfers on your PC."
     case .localNetwork: return "Allow Local Network in Settings, then try again."
     case .identity:
@@ -32,7 +32,7 @@ enum TransferError: LocalizedError {
     case .unconfirmed: return "Delivery wasn’t confirmed. Check your PC before sending again."
     case .network:
       return
-        "Couldn’t reach the paired PC. Open Transfers, check Wi-Fi, Local Network access and the PC address."
+        "Can’t reach Windows. Start Transfers on the same network and check the PC address."
     case .storage: return "Couldn’t access the saved pairing. Unlock your device and try again."
     case .unsupported: return "Choose plain text or an image, or send a file instead."
     }
@@ -81,7 +81,7 @@ struct Invitation {
   }
 }
 
-struct Peer: Codable {
+struct Peer: Codable, Equatable {
   let host: String
   let pin: String
   let token: String
@@ -109,10 +109,16 @@ struct Item: Codable {
   }
 }
 
+struct PendingItem {
+  let id: UInt64
+  let item: Item
+}
+
 struct Request: Encodable {
   let action: String
   var token: String?
   var invite: String?
+  var offer: UInt64?
   var item: Item?
 
   func frame() throws -> Data {
@@ -126,7 +132,16 @@ struct Request: Encodable {
 struct Response: Decodable {
   let status: String
   let code: String?
+  let offer: UInt64?
   let item: Item?
+
+  func pendingItem() throws -> PendingItem? {
+    if status == "idle" { return nil }
+    try require("available")
+    guard let offer, let item else { throw TransferError.invalid }
+    try item.validate()
+    return PendingItem(id: offer, item: item)
+  }
 
   static func length(_ data: Data) throws -> Int {
     guard data.count == 4 else { throw TransferError.invalid }

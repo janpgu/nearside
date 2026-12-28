@@ -125,6 +125,7 @@ enum Contents {
     File(File),
 }
 pub struct Offer {
+    id: u64,
     item: Item,
     contents: Contents,
     expires: Instant,
@@ -147,6 +148,7 @@ impl Offer {
         item.validate()?;
         Ok(Self {
             item,
+            id: getrandom::u64().map_err(|_| "Cannot prepare this item.")?,
             contents: Contents::File(file),
             expires: Instant::now() + TTL,
         })
@@ -161,6 +163,7 @@ impl Offer {
         item.validate()?;
         Ok(Self {
             item,
+            id: getrandom::u64().map_err(|_| "Cannot prepare this item.")?,
             contents: Contents::Clipboard(bytes),
             expires: Instant::now() + TTL,
         })
@@ -199,6 +202,7 @@ pub enum View {
     },
     Busy,
     Ready {
+        connected: bool,
         message: Option<String>,
     },
     Expired,
@@ -222,6 +226,8 @@ struct FileProgress {
 #[derive(Default)]
 struct Panel {
     paired: bool,
+    verified: bool,
+    updates: tokio::sync::watch::Sender<()>,
     prompt: Option<Prompt>,
     offer: Option<Offer>,
     busy: bool,
@@ -238,6 +244,7 @@ impl Panel {
             .is_some_and(|o| Instant::now() >= o.expires)
         {
             self.offer = None;
+            self.updates.send_replace(());
             self.message = Some("Offer expired. Send it again when ready.".into());
         }
     }
@@ -307,6 +314,10 @@ impl Server {
         })
     }
 
+    pub fn verified(&self) -> bool {
+        self.panel.lock().unwrap().verified
+    }
+
     pub fn view(&self) -> View {
         let mut state = self.panel.lock().unwrap();
         state.expire();
@@ -347,6 +358,7 @@ impl Server {
             };
         }
         View::Ready {
+            connected: state.updates.receiver_count() > 0,
             message: state.message.clone(),
         }
     }
@@ -370,6 +382,7 @@ impl Server {
             return Err("Finish the current transfer first.");
         }
         state.offer = Some(offer);
+        state.updates.send_replace(());
         state.message = None;
         Ok(())
     }
@@ -386,7 +399,9 @@ impl Server {
     }
 
     pub fn cancel_offer(&self) {
-        self.panel.lock().unwrap().offer = None;
+        let mut state = self.panel.lock().unwrap();
+        state.offer = None;
+        state.updates.send_replace(());
     }
 }
 
