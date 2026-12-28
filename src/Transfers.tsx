@@ -157,7 +157,7 @@ export function Transfers({ onClose }: { onClose: () => void }) {
     };
   }, [active, pending, updateSnapshot]);
 
-  async function run(action: Action) {
+  async function perform(action: Action) {
     if (pending) return;
     setError("");
     setPending(true);
@@ -183,6 +183,7 @@ export function Transfers({ onClose }: { onClose: () => void }) {
       setPending(false);
     }
   }
+  const run = (action: Action) => void perform(action);
   const sendActions = (
     <div className="transfer-actions">
       <button

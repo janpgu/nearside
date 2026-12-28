@@ -128,9 +128,17 @@ const durations = [10, 30, 60, 120];
 const preference = "nearside.mcp.launcher";
 function preferredDuration(digest?: string) {
   try {
-    const saved = JSON.parse(localStorage.getItem(preference) ?? "null");
-    if (digest && saved?.digest === digest && durations.includes(saved.minutes))
-      return Number(saved.minutes);
+    const saved = JSON.parse(localStorage.getItem(preference) ?? "null") as {
+      digest?: unknown;
+      minutes?: unknown;
+    } | null;
+    if (
+      digest &&
+      saved?.digest === digest &&
+      typeof saved.minutes === "number" &&
+      durations.includes(saved.minutes)
+    )
+      return saved.minutes;
   } catch {
     /* Preferences are optional. */
   }

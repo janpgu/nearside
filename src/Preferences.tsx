@@ -31,9 +31,13 @@ const defaults: Gestures = {
 
 function load(): Gestures {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null") as Record<
+      string,
+      unknown
+    > | null;
     if (
       saved &&
+      typeof saved.speed === "number" &&
       [0.5, 1, 1.5].includes(saved.speed) &&
       typeof saved.reverse === "boolean" &&
       typeof saved.swipe === "boolean"
@@ -242,6 +246,18 @@ function ConnectionSetting({
       .then(setEnabled)
       .catch((e) => setProblem(String(e)));
   }, [name]);
+  async function save(next: boolean) {
+    setSaving(true);
+    try {
+      await invoke("set_" + name, { enabled: next });
+      setEnabled(next);
+      setProblem("");
+    } catch (e) {
+      setProblem(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <>
       <label>
@@ -249,19 +265,7 @@ function ConnectionSetting({
           type="checkbox"
           checked={enabled ?? false}
           disabled={saving || enabled === undefined}
-          onChange={async (event) => {
-            const next = event.target.checked;
-            setSaving(true);
-            try {
-              await invoke("set_" + name, { enabled: next });
-              setEnabled(next);
-              setProblem("");
-            } catch (e) {
-              setProblem(String(e));
-            } finally {
-              setSaving(false);
-            }
-          }}
+          onChange={(event) => void save(event.target.checked)}
         />
         {label}
       </label>

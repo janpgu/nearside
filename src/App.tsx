@@ -213,7 +213,7 @@ export function App() {
                 agent={!!status.agent}
                 shortcuts={shortcuts.values}
                 notify={setNotice}
-                change={changeMode}
+                change={(next) => void changeMode(next)}
                 pause={() => send({ type: "pause" })}
                 restoreFocus={focusMirror}
                 onError={setError}

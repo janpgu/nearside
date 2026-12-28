@@ -81,9 +81,13 @@ it("remaps mirror shortcuts, reserves assigned keys and resets defaults", async 
     home.value = "F2";
     home.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  expect(JSON.parse(localStorage.getItem("nearside.shortcuts")!).home).toBe(
-    "F2",
-  );
+  expect(
+    (
+      JSON.parse(localStorage.getItem("nearside.shortcuts")!) as {
+        home: string;
+      }
+    ).home,
+  ).toBe("F2");
   press("F2", "F2");
   clickLabel("Close preferences");
   calls.mockClear();

@@ -24,12 +24,16 @@ const keys = ["F2", "F3", "F4", "F6", "F7", "F8", "F9", "F10", "F11"];
 
 function load(): Bindings {
   try {
-    const saved = JSON.parse(localStorage.getItem(storage) ?? "null");
+    const saved = JSON.parse(localStorage.getItem(storage) ?? "null") as Record<
+      string,
+      unknown
+    > | null;
     if (!saved) return defaults;
     const bindings = { ...defaults };
     const used = new Set<string>();
     for (const action of actions) {
       const key = saved[action];
+      if (typeof key !== "string") return defaults;
       if (key !== "") {
         if (!keys.includes(key) || used.has(key)) return defaults;
         used.add(key);
