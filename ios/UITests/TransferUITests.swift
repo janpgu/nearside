@@ -20,8 +20,9 @@ final class TransferUITests: XCTestCase {
     XCTAssertTrue(receive.waitForExistence(timeout: 15))
     receive.tap()
     XCTAssertTrue(
-      app.staticTexts["Enter the private IPv4 address shown in Transfers."].waitForExistence(
-        timeout: 5))
+      app.staticTexts["Enter the private IPv4 address shown in Transfers on your PC."]
+        .waitForExistence(
+          timeout: 5))
     app.buttons["Paired PC settings"].tap()
     let address = app.textFields["PC address"]
     XCTAssertTrue(address.waitForExistence(timeout: 5))
