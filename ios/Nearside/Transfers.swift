@@ -25,6 +25,17 @@ final class Transfers: ObservableObject {
   private var operation: Task<Void, Never>?
 
   init() {
+    #if DEBUG && targetEnvironment(simulator)
+      // No usable address, credentials or keychain access in UI fixtures.
+      if let scene = ProcessInfo.processInfo.environment["NEARSIDE_UI_TEST"] {
+        peer = Peer(host: "", pin: "", token: "")
+        inbox =
+          scene == "incoming"
+          ? .incoming(PendingItem(id: 1, item: Item(kind: .text, size: 12)))
+          : .waiting
+        return
+      }
+    #endif
     do {
       peer = try Pairing.load()
       address = peer?.host ?? ""

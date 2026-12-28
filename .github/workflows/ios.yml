@@ -75,17 +75,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Build and launch on iPhone Duo
+      - name: Exercise transfers on iPhone Duo
         run: |
           xcodebuild -version
           device=$(xcrun simctl list devices available -j | jq -er '
             [.devices[] | .[] | select(.name == "iPhone Duo")][0].udid')
-          xcrun simctl boot "$device"
-          xcodebuild -quiet -project ios/Nearside.xcodeproj -scheme Nearside \
-            -configuration Debug -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/build" build
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/Nearside.app"
-          xcrun simctl launch "$device" app.nearside.companion
-          sleep 5
-          xcrun simctl spawn "$device" launchctl list | grep -E '^[0-9]+[[:space:]].*app\.nearside\.companion'
-          xcrun simctl shutdown "$device"
+          xcodebuild -quiet -project ios/Nearside.xcodeproj -scheme TransferUI \
+            -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/build" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Transfers.xcresult" test
+      - name: Save simulator screenshots and test results
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Duo-transfer-tests
+          path: ${{ runner.temp }}/Transfers.xcresult
+          retention-days: 7
+          if-no-files-found: warn
