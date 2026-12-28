@@ -1,6 +1,6 @@
 import { defaults, encoding } from "./recordOptions";
 import type { FrameStats } from "./video";
-import { MirrorAudio } from "./recordAudio";
+import { MirrorAudio, reason } from "./recordAudio";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 // Keep the encoder size constant through changes in AirPlay resolution and
@@ -64,6 +64,8 @@ export function record(
   let stopped = false;
   let released = false;
   let failure = "";
+  // A lost chunk leaves a gap. Nothing after it can be appended safely.
+  let broken = false;
   let pending = 0;
   let writes = Promise.resolve();
   function release() {
@@ -72,6 +74,11 @@ export function record(
     sound?.close();
     window.clearInterval(timer);
     media.getTracks().forEach((track) => track.stop());
+  }
+  // Keep the first failure. Later ones are usually its consequences.
+  function fail(message: string) {
+    failure ||= message;
+    stop();
   }
   function stop() {
     if (stopped) return;
@@ -90,7 +97,7 @@ export function record(
       });
     } catch (e) {
       release();
-      done(String(e));
+      done(reason(e));
       return;
     }
     async function finish() {
@@ -98,21 +105,24 @@ export function record(
       try {
         await writes;
       } catch (e) {
-        failure = String(e);
+        failure ||= reason(e);
       }
       try {
         const file = await invoke<string | null>("finish_recording", {
           id,
           failed: Boolean(failure),
         });
-        done(
-          failure ||
-            (file
-              ? "Saved to Videos → Nearside → " + file
-              : "Recording stopped before the first frame."),
-        );
+        const path = "Videos → Nearside → " + file;
+        if (!file) done(failure || "Recording stopped before the first frame.");
+        else if (failure)
+          done(
+            failure.replace(/[^.!?]$/, "$&.") +
+              " Partial video saved to " +
+              path,
+          );
+        else done("Saved to " + path);
       } catch (e) {
-        done(String(e));
+        done(failure || reason(e));
       }
     }
     if (stopped) {
@@ -123,8 +133,8 @@ export function record(
       if (options.audio) {
         sound = new MirrorAudio();
         await sound.attach(id, media, (message) => {
-          if (message) failure = message;
-          stop();
+          if (message) fail(message);
+          else stop();
         });
         if (stopped) {
           await finish();
@@ -133,11 +143,11 @@ export function record(
       }
       recorder = new MediaRecorder(media, settings);
       recorder.ondataavailable = ({ data }) => {
-        if (!data.size || failure) return;
+        if (!data.size || broken) return;
         // Serialize writes and cap the queue if storage or IPC stalls.
         if (pending + data.size > 16 * 1024 * 1024) {
-          failure = "Recording stopped. Storage could not keep up.";
-          stop();
+          broken = true;
+          fail("Recording stopped. Storage could not keep up.");
           return;
         }
         pending += data.size;
@@ -152,14 +162,12 @@ export function record(
             pending -= data.size;
           });
         void writes.catch((e) => {
-          failure = String(e);
-          stop();
+          broken = true;
+          fail(reason(e));
         });
       };
-      recorder.onerror = () => {
-        failure = "Recording interrupted by the video encoder.";
-        stop();
-      };
+      recorder.onerror = () =>
+        fail("Recording interrupted by the video encoder.");
       recorder.onstart = () => {
         if (!stopped) started?.();
       };
@@ -171,12 +179,11 @@ export function record(
         try {
           draw();
         } catch {
-          failure = "Recording interrupted. Cannot draw the mirror.";
-          stop();
+          fail("Recording interrupted. Cannot draw the mirror.");
         }
       }, 1000 / 30);
     } catch (e) {
-      failure = String(e);
+      failure ||= reason(e);
       if (recorder?.state === "recording") stop();
       else await finish();
     }
