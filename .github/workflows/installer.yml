@@ -37,7 +37,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
   package:
+    needs: checks
     runs-on: ubuntu-latest
     # Debian build host. rust-toolchain.toml selects the compiler.
     container: rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f

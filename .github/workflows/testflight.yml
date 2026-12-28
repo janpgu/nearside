@@ -21,16 +21,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The installer workflow runs these checks itself, so only iOS-only releases
+  # need them here.
+  checks:
+    if: github.ref == 'refs/heads/main' && inputs.upload && !inputs.windows
+    uses: ./.github/workflows/checks.yml
+
   windows:
     if: github.ref == 'refs/heads/main' && inputs.upload && inputs.windows
     uses: ./.github/workflows/installer.yml
 
   distribute:
-    needs: windows
+    needs: [checks, windows]
+    # One gate is always skipped, which would skip this job without !cancelled().
+    # Require success from the other. Never accept a skipped or failed gate.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.upload &&
       ((inputs.windows && needs.windows.result == 'success') ||
-       (!inputs.windows && needs.windows.result == 'skipped')) }}
+       (!inputs.windows && needs.checks.result == 'success')) }}
     environment: testflight
     runs-on: xcode-27
     timeout-minutes: 30
