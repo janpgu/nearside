@@ -24,6 +24,7 @@ import { PerformancePanel } from "./PerformancePanel";
 import { Diagnostics, ConnectionHelp } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
+import wordmark from "../assets/wordmark.svg";
 import {
   MirrorTools,
   borderless,
@@ -287,8 +288,19 @@ export function App() {
           </>
         ) : (
           <>
-            <img src={logo} width={26} height={26} alt="" />
-            <strong>Nearside</strong>
+            <img
+              className="app-icon"
+              src={logo}
+              width={28}
+              height={28}
+              alt=""
+            />
+            <img
+              className="wordmark"
+              src={wordmark}
+              width={86}
+              alt="Nearside"
+            />
             <button
               className="icon end transfer-button"
               title="Transfers"

@@ -6,12 +6,25 @@ on:
       - "ios/**"
       - "src-tauri/src/transfer/**"
       - ".github/workflows/ios.yml"
+      - ".github/workflows/testflight.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test upload guards without credentials
+        run: python3 ios/Tests/test_release.py
+      - name: Verify unsigned arm64 iPhone and iPad archive
+        run: ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO
+
   companion:
     runs-on: macos-26
     timeout-minutes: 20

@@ -7,7 +7,7 @@ import VisionKit
 struct Companion: App {
   init() { try? FileManager.default.removeItem(at: SharedFile.root) }
   var body: some Scene {
-    WindowGroup { TransfersView().tint(Color(red: 0.02, green: 0.56, blue: 0.51)) }
+    WindowGroup { TransfersView() }
   }
 }
 

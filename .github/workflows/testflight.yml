@@ -1,0 +1,40 @@
+name: Internal TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload this main build for internal TestFlight testing
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: internal-testflight
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    if: github.ref == 'refs/heads/main' && inputs.upload
+    environment: testflight
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require Duo SDK and build the device archive
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split(".")[:2])) < (27, 1))' "$sdk"
+          ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+      - name: Cloud sign and upload for internal testing
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: ios/Release/upload.sh
