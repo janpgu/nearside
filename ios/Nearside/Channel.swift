@@ -2,20 +2,16 @@ import CryptoKit
 import Foundation
 import Network
 import Security
+import os
 
 final class Channel {
-  // TLS verification, connection state and I/O completions share the same serial queue.
-  private final class Failure {
-    var reason = TransferError.network
-  }
-  private let failure: Failure
+  private let failure = OSAllocatedUnfairLock(initialState: TransferError.network)
   private let connection: NWConnection
   private let timeout: DispatchWorkItem
 
   init(peer: Peer, port: NWEndpoint.Port = 48372) {
     let queue = DispatchQueue(label: "app.nearside.transfer")
-    let failure = Failure()
-    self.failure = failure
+    let failure = self.failure
     let tls = NWProtocolTLS.Options()
     sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
     sec_protocol_options_set_verify_block(
@@ -30,7 +26,7 @@ final class Channel {
         }
         let der = SecCertificateCopyData(certificate) as Data
         let matches = Data(SHA256.hash(data: der)).base64URL == peer.pin
-        if !matches { failure.reason = .identity }
+        if !matches { failure.withLock { $0 = .identity } }
         complete(matches)
       }, queue)
     let socket = NWConnection(
@@ -39,16 +35,19 @@ final class Channel {
     connection = socket
     timeout = DispatchWorkItem { socket.cancel() }
     queue.asyncAfter(deadline: .now() + 300, execute: timeout)
-    // Give the first-use Local Network prompt time to resolve.
+    // Do not let a stalled handshake consume the entire transfer deadline.
     let connecting = DispatchWorkItem { [weak socket] in socket?.cancel() }
     queue.asyncAfter(deadline: .now() + 20, execute: connecting)
     socket.stateUpdateHandler = { [weak socket] state in
       switch state {
       case .waiting, .failed:
         if socket?.currentPath?.unsatisfiedReason == .localNetworkDenied {
-          failure.reason = .localNetwork
-          socket?.cancel()
+          failure.withLock { $0 = .localNetwork }
         }
+        // Network may keep a failed TLS attempt in waiting for automatic retry.
+        // Our requests are single-use and only the user can start another one.
+        connecting.cancel()
+        socket?.cancel()
       case .ready, .cancelled: connecting.cancel()
       default: break
       }
@@ -68,7 +67,7 @@ final class Channel {
         content: bytes,
         completion: .contentProcessed { [failure] error in
           if error != nil {
-            continuation.resume(throwing: failure.reason)
+            continuation.resume(throwing: failure.withLock { $0 })
           } else {
             continuation.resume()
           }
@@ -85,7 +84,7 @@ final class Channel {
         connection.receive(minimumIncompleteLength: 1, maximumLength: count) {
           [failure] data, _, _, error in
           guard error == nil, let data, !data.isEmpty else {
-            continuation.resume(throwing: failure.reason)
+            continuation.resume(throwing: failure.withLock { $0 })
             return
           }
           continuation.resume(returning: data)
