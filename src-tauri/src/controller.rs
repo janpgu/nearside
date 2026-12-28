@@ -399,7 +399,7 @@ impl Worker {
 
     fn start_receiver(&mut self, bluetooth: bool, restore: bool) -> Result<(), String> {
         // Establish a fresh baseline after an explicit stop or a network move.
-        self.network.poll(true);
+        self.network.poll(true, false);
         self.receiver = Some(receiver::start()?);
         self.status.ticket += 1;
         self.status.stream = Some(self.status.ticket);
@@ -906,7 +906,7 @@ impl Worker {
             if (self.receiver.is_some() || self.recovery.is_some())
                 && (resumed || last.elapsed() >= Duration::from_millis(400))
             {
-                let moved = self.network.poll(resumed);
+                let moved = self.network.poll(resumed, self.mirror.is_some());
                 if self.receiver.is_some() && (resumed || moved || self.network.offline) {
                     self.plan_recovery();
                     if self.recovery.is_none() {
