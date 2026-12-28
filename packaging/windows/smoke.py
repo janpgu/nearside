@@ -141,13 +141,13 @@ def main(setup, digest, version):
     check_version(root, version)
 
     subprocess.run([root / "Uninstall.exe", "/S"], check=True, timeout=90)
-    # NSIS may delegate to a temporary uninstaller.
+    # NSIS may delegate to a temporary uninstaller, so folders can vanish while listed.
     deadline = time.monotonic() + 30
     while True:
         try:
             check_uninstalled(root)
             break
-        except RuntimeError:
+        except (OSError, RuntimeError):
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.5)
