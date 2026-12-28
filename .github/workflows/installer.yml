@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - "packaging/windows/**"
+      - "**/rust-toolchain*"
       - ".github/workflows/installer.yml"
   push:
     branches: [main]
@@ -32,21 +33,32 @@ permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: installer-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # Pull requests already run these checks on their own.
+  checks:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/checks.yml
+
   package:
+    needs: checks
+    if: >-
+      ${{ !cancelled() && (needs.checks.result == 'success' ||
+      github.event_name == 'pull_request') }}
     runs-on: ubuntu-latest
-    container: rust:1-trixie
+    # Debian build host. rust-toolchain.toml selects the compiler.
+    container: rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
     timeout-minutes: 50
     outputs:
       digest: ${{ steps.receipt.outputs.sha256 }}
       version: ${{ steps.receipt.outputs.version }}
       setup: ${{ steps.setup.outputs.artifact-url }}
       sources: ${{ steps.sources.outputs.artifact-url }}
+      release: ${{ steps.tests.outputs.release }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 30
@@ -56,9 +68,10 @@ jobs:
           apt-get update -qq
           apt-get install -y --no-install-recommends cmake pkg-config nasm zstd patch nsis 7zip python3 \
             gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          rustup toolchain install
           rustup target add x86_64-pc-windows-gnu
           echo "toolchain=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           cache: npm
@@ -84,6 +97,27 @@ jobs:
         env:
           NEARSIDE_CACHE_RECEIVER: "1"
         run: packaging/windows/build.sh
+      # Cargo passes each test binary to the runner, which collects it instead.
+      - name: Cross-compile the GNU tests
+        id: tests
+        working-directory: src-tauri
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER: cp -t ../artifacts/tests
+        run: |
+          release=$PWD/target/x86_64-pc-windows-gnu/release
+          mkdir ../artifacts/tests
+          # Keep the packaged app. Building the tests can relink nearside.exe.
+          cp "$release/nearside.exe" "$release/WebView2Loader.dll" ../artifacts/tests
+          cargo test --locked --release --target x86_64-pc-windows-gnu --features custom-protocol --lib --bins --tests
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - name: Upload GNU tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gnu-tests
+          path: artifacts/tests
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
       - name: Read verified receipt
         id: receipt
         run: |
@@ -102,7 +136,7 @@ jobs:
           path: artifacts/Nearside-Receiver-Sources.zip
           archive: false
           overwrite: true
-          retention-days: 7
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
       - name: Upload installer for Windows verification
         id: setup
@@ -112,7 +146,7 @@ jobs:
           path: artifacts/Nearside-Setup-win-x64.exe
           archive: false
           overwrite: true
-          retention-days: 7
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
       - name: Summarize build inputs
         env:
@@ -126,10 +160,12 @@ jobs:
 
   smoke:
     needs: package
+    # The skipped checks of a pull request would also skip this job.
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -137,6 +173,22 @@ jobs:
           name: Nearside-Setup-win-x64.exe
           path: artifacts
           skip-decompress: true
+      # The tests embed the absolute path of nearside.exe in the build container.
+      # Windows resolves it on the workspace drive.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gnu-tests
+          path: ${{ needs.package.outputs.release }}
+      - name: Run the GNU tests with the packaged app
+        env:
+          RELEASE: ${{ needs.package.outputs.release }}
+        run: |
+          $tests = Get-ChildItem $env:RELEASE -Filter *.exe | Where-Object Name -ne nearside.exe
+          if (!$tests) { throw "No GNU tests found" }
+          foreach ($test in $tests) {
+            & $test.FullName
+            if ($LASTEXITCODE) { throw "$($test.Name) exited with code $LASTEXITCODE" }
+          }
       - name: Install, reinstall, verify app version and uninstall
         env:
           NEARSIDE_RUNNER: ${{ runner.environment }}
