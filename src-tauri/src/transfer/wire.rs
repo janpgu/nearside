@@ -1,0 +1,335 @@
+use super::*;
+use serde_json::{Value, json};
+use subtle::ConstantTimeEq;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    time::timeout,
+};
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+enum Request {
+    Pair { invite: String, token: String },
+    Get { token: String },
+    Put { token: String, item: Item },
+    Done,
+}
+
+fn invalid() -> io::Error {
+    io::Error::other("Invalid transfer request")
+}
+
+async fn read(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Request> {
+    let len = stream.read_u32().await?;
+    if !(1..=4096).contains(&len) {
+        return Err(invalid());
+    }
+    let mut bytes = vec![0; len as usize];
+    stream.read_exact(&mut bytes).await?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid())
+}
+
+async fn reply(stream: &mut (impl AsyncWrite + Unpin), message: Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&message)?;
+    stream.write_u32(bytes.len() as u32).await?;
+    stream.write_all(&bytes).await?;
+    stream.flush().await
+}
+
+fn token_hash(token: &str) -> io::Result<[u8; 32]> {
+    let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| invalid())?;
+    if bytes.len() != 32 {
+        return Err(invalid());
+    }
+    Ok(Sha256::digest(bytes).into())
+}
+
+fn authenticated(identity: &Identity, token: &str) -> bool {
+    matches!((identity.peer,token_hash(token)), (Some(expected),Ok(actual)) if bool::from(expected.ct_eq(&actual)))
+}
+
+struct Session {
+    identity: Identity,
+    invite: String,
+    expires: Instant,
+    panel: Arc<Mutex<Panel>>,
+    destination: Arc<dyn Destination>,
+}
+
+pub(super) async fn listen(
+    listener: TcpListener,
+    tls: TlsAcceptor,
+    identity: Identity,
+    invite: String,
+    expires: Instant,
+    panel: Arc<Mutex<Panel>>,
+    destination: Arc<dyn Destination>,
+) {
+    let mut session = Session {
+        identity,
+        invite,
+        expires,
+        panel,
+        destination,
+    };
+    loop {
+        // Only one connection can own the transfer slot. Limit unauthenticated
+        // peers to a short handshake and a single bounded request.
+        let (socket, peer) = match timeout(Duration::from_secs(5), listener.accept()).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(_)) => break,
+            Err(_) => {
+                if session.identity.peer.is_none() && Instant::now() >= expires {
+                    break;
+                }
+                session.panel.lock().unwrap().expire();
+                continue;
+            }
+        };
+        let accept = async {
+            if !matches!(peer.ip(),std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback())
+            {
+                return Err(invalid());
+            }
+            let mut stream = tls.accept(socket).await?;
+            let request = read(&mut stream).await?;
+            Ok::<_, io::Error>((stream, request))
+        };
+        let Some((mut stream, request)) = timeout(Duration::from_secs(5), accept)
+            .await
+            .ok()
+            .and_then(Result::ok)
+        else {
+            if session.identity.peer.is_none() && Instant::now() >= expires {
+                break;
+            }
+            session.panel.lock().unwrap().expire();
+            continue;
+        };
+        let result = timeout(
+            Duration::from_secs(300),
+            session.handle(&mut stream, request),
+        )
+        .await;
+        {
+            let mut state = session.panel.lock().unwrap();
+            if state.busy {
+                state.busy = false;
+                state.prompt = None;
+                state.progress = None;
+                state.message = Some(match result {
+                    Ok(Ok(message)) => message,
+                    Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                        "Transfer cancelled. Select the item again to retry.".into()
+                    }
+                    _ => "Transfer interrupted. Check both devices and try again.".into(),
+                });
+            }
+        }
+        let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
+        if session.identity.peer.is_none() && Instant::now() >= expires {
+            break;
+        }
+    }
+}
+
+impl Session {
+    async fn approve(
+        &self,
+        stream: &mut (impl AsyncRead + Unpin),
+        code: Option<String>,
+        item: Option<Item>,
+    ) -> io::Result<bool> {
+        let (answer, rx) = oneshot::channel();
+        // Keep the ID exactly representable in JavaScript.
+        let id = getrandom::u64().map_err(io::Error::other)? >> 11;
+        let wait = if code.is_some() {
+            self.expires.saturating_duration_since(Instant::now())
+        } else {
+            TTL
+        };
+        {
+            let mut state = self.panel.lock().unwrap();
+            state.expire();
+            if state.closed || state.offer.is_some() {
+                return Ok(false);
+            }
+            state.busy = true;
+            state.prompt = Some(Prompt {
+                id,
+                code,
+                item,
+                answer,
+            });
+        }
+        // The sender must wait for consent. EOF or early data invalidates this prompt.
+        tokio::select! {
+            biased;
+            _ = stream.read_u8() => Err(invalid()),
+            decision = timeout(wait, rx) => Ok(matches!(decision, Ok(Ok(true)))),
+        }
+    }
+
+    async fn handle(
+        &mut self,
+        stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+        request: Request,
+    ) -> io::Result<String> {
+        match request {
+            Request::Pair { invite, token }
+                if self.identity.peer.is_none()
+                    && Instant::now() < self.expires
+                    && bool::from(self.invite.as_bytes().ct_eq(invite.as_bytes())) =>
+            {
+                let peer = token_hash(&token)?;
+                let code = format!(
+                    "{:06}",
+                    getrandom::u32().map_err(io::Error::other)? % 1_000_000
+                );
+                reply(stream, json!({"status":"confirm","code":code})).await?;
+                if !self.approve(stream, Some(code), None).await? || Instant::now() >= self.expires
+                {
+                    reply(stream, json!({"status":"declined"})).await?;
+                    return Ok("Pairing declined.".into());
+                }
+                {
+                    let mut state = self.panel.lock().unwrap();
+                    if state.closed {
+                        return Err(invalid());
+                    }
+                    self.identity.peer = Some(peer);
+                    if let Err(e) = self.destination.remember(&self.identity) {
+                        self.identity.peer = None;
+                        return Err(e);
+                    }
+                    state.paired = true;
+                }
+                reply(stream, json!({"status":"ok"})).await?;
+                Ok("Phone paired.".into())
+            }
+            Request::Get { token } if authenticated(&self.identity, &token) => {
+                let offer = {
+                    let mut state = self.panel.lock().unwrap();
+                    state.expire();
+                    let offer = state.offer.take();
+                    state.busy = offer.is_some();
+                    offer
+                };
+                let Some(offer) = offer else {
+                    reply(stream, json!({"status":"empty"})).await?;
+                    return Ok(String::new());
+                };
+                reply(stream, json!({"status":"item","item":offer.item})).await?;
+                match offer.contents {
+                    Contents::Clipboard(bytes) => stream.write_all(&bytes).await?,
+                    Contents::File(file) => {
+                        let mut source = tokio::fs::File::from_std(file);
+                        self.copy_file(&mut source, stream, offer.item.size, false)
+                            .await?;
+                    }
+                }
+                stream.flush().await?;
+                if !matches!(read(stream).await?, Request::Done) {
+                    return Err(invalid());
+                }
+                Ok("Received on iPhone.".into())
+            }
+            Request::Put { token, item } if authenticated(&self.identity, &token) => {
+                if item.validate().is_err() {
+                    reply(stream, json!({"status":"invalid"})).await?;
+                    return Err(invalid());
+                }
+                if !self.approve(stream, None, Some(item.clone())).await? {
+                    reply(stream, json!({"status":"declined"})).await?;
+                    return Ok("Transfer declined.".into());
+                }
+                reply(stream, json!({"status":"ready"})).await?;
+                let message = self.receive(stream, item).await?;
+                reply(stream, json!({"status":"ok"})).await?;
+                Ok(message)
+            }
+            _ => {
+                reply(stream, json!({"status":"denied"})).await?;
+                Err(invalid())
+            }
+        }
+    }
+
+    async fn copy_file(
+        &self,
+        source: &mut (impl AsyncRead + Unpin),
+        target: &mut (impl AsyncWrite + Unpin),
+        total: u64,
+        receiving: bool,
+    ) -> io::Result<()> {
+        let (cancel, stopped) = oneshot::channel();
+        let id = getrandom::u64().map_err(io::Error::other)? >> 11;
+        self.panel.lock().unwrap().progress = Some(FileProgress {
+            id,
+            sent: 0,
+            total,
+            receiving,
+            cancel,
+        });
+        let copy = async {
+            let mut buffer = vec![0; 65536];
+            let mut sent = 0;
+            while sent < total {
+                let count = buffer.len().min((total - sent) as usize);
+                source.read_exact(&mut buffer[..count]).await?;
+                target.write_all(&buffer[..count]).await?;
+                sent += count as u64;
+                if let Some(progress) = self.panel.lock().unwrap().progress.as_mut() {
+                    progress.sent = sent;
+                }
+            }
+            target.flush().await
+        };
+        tokio::select! {
+            biased;
+            _ = stopped => return Err(io::ErrorKind::Interrupted.into()),
+            result = copy => result?,
+        }
+        // Linearize the last write against a simultaneous cancel before publishing a file.
+        if self.panel.lock().unwrap().progress.take().is_none() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
+    }
+
+    async fn receive(
+        &self,
+        stream: &mut (impl AsyncRead + Unpin),
+        item: Item,
+    ) -> io::Result<String> {
+        if let Some(name) = item.name {
+            let folder = self.destination.folder()?;
+            std::fs::create_dir_all(&folder)?;
+            let temp = tempfile::NamedTempFile::new_in(&folder)?;
+            let mut output = tokio::fs::File::from_std(temp.reopen()?);
+            self.copy_file(stream, &mut output, item.size, true).await?;
+            drop(output);
+            let state = self.panel.lock().unwrap();
+            if state.closed {
+                return Err(invalid());
+            }
+            let path = folder.join(format!(
+                "Nearside-{:08x}-{name}",
+                getrandom::u32().map_err(io::Error::other)?
+            ));
+            temp.persist_noclobber(path).map_err(|e| e.error)?;
+            return Ok("Saved in Downloads → Nearside.".into());
+        }
+        let mut bytes = vec![0; item.size as usize];
+        stream.read_exact(&mut bytes).await?;
+        if item.kind == Kind::Text && (bytes.contains(&0) || std::str::from_utf8(&bytes).is_err()) {
+            return Err(invalid());
+        }
+        let state = self.panel.lock().unwrap();
+        if state.closed {
+            return Err(invalid());
+        }
+        self.destination.clipboard(item.kind, bytes)?;
+        Ok("Copied to the Windows clipboard.".into())
+    }
+}

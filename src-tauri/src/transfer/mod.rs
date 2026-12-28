@@ -1,0 +1,388 @@
+//! One local transfer panel, one paired phone, one user-approved item at a time.
+//! The transfer protocol has no access to the mirror or input controller.
+mod wire;
+
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use qrcode::{QrCode, render::svg};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io,
+    net::{Ipv4Addr, SocketAddrV4},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer, version::TLS13},
+};
+
+pub const PORT: u16 = 48372;
+const TTL: Duration = Duration::from_secs(90);
+
+#[derive(Serialize, Deserialize)]
+pub struct Identity {
+    cert: Vec<u8>,
+    key: Vec<u8>,
+    peer: Option<[u8; 32]>,
+}
+
+impl Identity {
+    pub fn new() -> io::Result<Self> {
+        let generated = rcgen::generate_simple_self_signed(vec!["nearside.local".into()])
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            cert: generated.cert.der().to_vec(),
+            key: generated.signing_key.serialize_der(),
+            peer: None,
+        })
+    }
+
+    fn tls(&self) -> io::Result<TlsAcceptor> {
+        let config = ServerConfig::builder_with_provider(
+            tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().into(),
+        )
+        .with_protocol_versions(&[&TLS13])
+        .map_err(io::Error::other)?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![self.cert.clone().into()],
+            PrivatePkcs8KeyDer::from(self.key.clone()).into(),
+        )
+        .map_err(io::Error::other)?;
+        Ok(TlsAcceptor::from(Arc::new(config)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Text,
+    Png,
+    File,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub kind: Kind,
+    pub size: u64,
+    pub name: Option<String>,
+}
+
+impl Item {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let limit = match self.kind {
+            Kind::Text => 1,
+            Kind::Png => 16,
+            Kind::File => 256,
+        };
+        if self.size == 0 || self.size > limit * 1024 * 1024 {
+            return Err(
+                "Choose a nonempty item up to 1 MiB of text, 16 MiB of PNG or 256 MiB per file.",
+            );
+        }
+        match (&self.kind, self.name.as_deref()) {
+            (Kind::Text | Kind::Png, None) => Ok(()),
+            (Kind::File, Some(name)) if safe_name(name) => Ok(()),
+            _ => Err("Rename this file and try again."),
+        }
+    }
+}
+
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 180
+        && !name.starts_with(['.', ' '])
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+
+enum Contents {
+    Clipboard(Vec<u8>),
+    File(File),
+}
+pub struct Offer {
+    item: Item,
+    contents: Contents,
+    expires: Instant,
+}
+
+impl Offer {
+    pub fn file(path: &Path) -> Result<Self, &'static str> {
+        let file = File::open(path).map_err(|_| "Cannot open the selected file.")?;
+        let meta = file
+            .metadata()
+            .map_err(|_| "Cannot read the selected file.")?;
+        if !meta.is_file() {
+            return Err("Choose one file, not a folder.");
+        }
+        let item = Item {
+            kind: Kind::File,
+            size: meta.len(),
+            name: path.file_name().and_then(|n| n.to_str()).map(str::to_owned),
+        };
+        item.validate()?;
+        Ok(Self {
+            item,
+            contents: Contents::File(file),
+            expires: Instant::now() + TTL,
+        })
+    }
+
+    pub fn clipboard(kind: Kind, bytes: Vec<u8>) -> Result<Self, &'static str> {
+        let item = Item {
+            kind,
+            size: bytes.len() as u64,
+            name: None,
+        };
+        item.validate()?;
+        Ok(Self {
+            item,
+            contents: Contents::Clipboard(bytes),
+            expires: Instant::now() + TTL,
+        })
+    }
+}
+
+// Implementations keep storage and clipboard access local to the desktop.
+pub trait Destination: Send + Sync + 'static {
+    fn remember(&self, identity: &Identity) -> io::Result<()>;
+    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<()>;
+    fn folder(&self) -> io::Result<PathBuf>;
+}
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum View {
+    Pair {
+        qr: String,
+    },
+    Confirm {
+        id: u64,
+        code: String,
+    },
+    Incoming {
+        id: u64,
+        item: Item,
+    },
+    Offering {
+        item: Item,
+    },
+    Progress {
+        id: u64,
+        sent: u64,
+        total: u64,
+        receiving: bool,
+    },
+    Busy,
+    Ready {
+        message: Option<String>,
+    },
+    Expired,
+}
+
+struct Prompt {
+    id: u64,
+    code: Option<String>,
+    item: Option<Item>,
+    answer: oneshot::Sender<bool>,
+}
+
+struct FileProgress {
+    id: u64,
+    sent: u64,
+    total: u64,
+    receiving: bool,
+    cancel: oneshot::Sender<()>,
+}
+
+#[derive(Default)]
+struct Panel {
+    paired: bool,
+    prompt: Option<Prompt>,
+    offer: Option<Offer>,
+    busy: bool,
+    progress: Option<FileProgress>,
+    message: Option<String>,
+    closed: bool,
+}
+
+impl Panel {
+    fn expire(&mut self) {
+        if self
+            .offer
+            .as_ref()
+            .is_some_and(|o| Instant::now() >= o.expires)
+        {
+            self.offer = None;
+            self.message = Some("Offer expired. Send it again when ready.".into());
+        }
+    }
+}
+
+pub struct Server {
+    panel: Arc<Mutex<Panel>>,
+    worker: JoinHandle<()>,
+    qr: String,
+    expires: Instant,
+}
+
+impl Server {
+    pub async fn open(
+        ip: Ipv4Addr,
+        identity: Identity,
+        destination: Arc<dyn Destination>,
+    ) -> io::Result<Self> {
+        if !ip.is_private() {
+            return Err(io::Error::other("Choose a private IPv4 address."));
+        }
+        let listener = TcpListener::bind(SocketAddrV4::new(ip, PORT)).await?;
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).map_err(io::Error::other)?;
+        Self::start(
+            listener,
+            identity,
+            destination,
+            URL_SAFE_NO_PAD.encode(secret),
+        )
+    }
+
+    fn start(
+        listener: TcpListener,
+        identity: Identity,
+        destination: Arc<dyn Destination>,
+        invite: String,
+    ) -> io::Result<Self> {
+        let addr = listener.local_addr()?;
+        let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
+        let payload = format!("nearside:1:{}:{}:{pin}:{invite}", addr.ip(), addr.port());
+        let image = QrCode::new(payload)
+            .map_err(io::Error::other)?
+            .render::<svg::Color>()
+            .build();
+        let qr = format!("data:image/svg+xml;base64,{}", STANDARD.encode(image));
+        let tls = identity.tls()?;
+        let panel = Arc::new(Mutex::new(Panel {
+            paired: identity.peer.is_some(),
+            ..Default::default()
+        }));
+        let expires = Instant::now() + TTL;
+        let worker = tokio::spawn(wire::listen(
+            listener,
+            tls,
+            identity,
+            invite,
+            expires,
+            panel.clone(),
+            destination,
+        ));
+        Ok(Self {
+            worker,
+            panel,
+            qr,
+            expires,
+        })
+    }
+
+    pub fn view(&self) -> View {
+        let mut state = self.panel.lock().unwrap();
+        state.expire();
+        if let Some(p) = &state.prompt {
+            if let Some(item) = &p.item {
+                return View::Incoming {
+                    id: p.id,
+                    item: item.clone(),
+                };
+            }
+            return View::Confirm {
+                id: p.id,
+                code: p.code.clone().unwrap_or_default(),
+            };
+        }
+        if let Some(p) = &state.progress {
+            return View::Progress {
+                id: p.id,
+                sent: p.sent,
+                total: p.total,
+                receiving: p.receiving,
+            };
+        }
+        if state.busy {
+            return View::Busy;
+        }
+        if self.worker.is_finished() || (!state.paired && Instant::now() >= self.expires) {
+            return View::Expired;
+        }
+        if !state.paired {
+            return View::Pair {
+                qr: self.qr.clone(),
+            };
+        }
+        if let Some(offer) = &state.offer {
+            return View::Offering {
+                item: offer.item.clone(),
+            };
+        }
+        View::Ready {
+            message: state.message.clone(),
+        }
+    }
+
+    pub fn answer(&self, id: u64, allow: bool) -> Result<(), &'static str> {
+        let mut state = self.panel.lock().unwrap();
+        if state.prompt.as_ref().map(|p| p.id) != Some(id) {
+            return Err("This request has expired.");
+        }
+        let prompt = state.prompt.take().unwrap();
+        prompt
+            .answer
+            .send(allow)
+            .map_err(|_| "This request has expired.")
+    }
+
+    pub fn offer(&self, offer: Offer) -> Result<(), &'static str> {
+        let mut state = self.panel.lock().unwrap();
+        state.expire();
+        if !state.paired || state.busy || state.offer.is_some() || self.worker.is_finished() {
+            return Err("Finish the current transfer first.");
+        }
+        state.offer = Some(offer);
+        state.message = None;
+        Ok(())
+    }
+
+    pub fn cancel_file(&self, id: u64) -> Result<(), &'static str> {
+        let mut state = self.panel.lock().unwrap();
+        let Some(progress) = state.progress.take_if(|p| p.id == id) else {
+            return Err("This transfer already ended.");
+        };
+        progress
+            .cancel
+            .send(())
+            .map_err(|_| "This transfer already ended.")
+    }
+
+    pub fn cancel_offer(&self) {
+        self.panel.lock().unwrap().offer = None;
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.panel.lock().unwrap().closed = true;
+        self.worker.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests;

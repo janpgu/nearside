@@ -28,6 +28,8 @@ mod receiver;
 #[cfg(windows)]
 mod recording;
 #[cfg(windows)]
+mod transfers;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod updates;
@@ -276,6 +278,7 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                 handle.state::<Controller>().power_changed(resumed)
             })?;
             app.manage(recording::Recordings::default());
+            app.manage(transfers::Transfers::default());
             app.manage(loopback::Audio::default());
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
             if tray_ready && preferences::standby_enabled() {
@@ -288,7 +291,26 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
             }
             Ok(())
         })
+        .on_page_load(|webview, _| {
+            if let Some(transfers) = webview.try_state::<transfers::Transfers>() {
+                transfers.close();
+            }
+        })
         .on_window_event(|window, event| {
+            if let Some(transfers) = window.try_state::<transfers::Transfers>() {
+                match event {
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                        transfers.close()
+                    }
+                    WindowEvent::Resized(_) if window.is_minimized().unwrap_or(true) => {
+                        transfers.close()
+                    }
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                        transfers.drop_files(paths)
+                    }
+                    _ => {}
+                }
+            }
             if let Some(controller) = window.try_state::<Controller>() {
                 match event {
                     WindowEvent::CloseRequested { api, .. } => {
@@ -334,6 +356,9 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             diagnostics::check_connection,
+            transfers::transfer_action,
+            transfers::transfer_status,
+            transfers::transfer_addresses,
             preferences::set_notifications,
             preferences::notifications_enabled,
             preferences::set_standby,
