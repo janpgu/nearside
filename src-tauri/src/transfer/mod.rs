@@ -217,6 +217,9 @@ pub trait Destination: Send + Sync + 'static {
     /// runs only if the panel is still open.
     fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<Publish>;
     fn folder(&self) -> io::Result<PathBuf>;
+    /// Marks a complete file as downloaded before it gets its final name. Returns
+    /// false when the drive cannot store the mark.
+    fn mark(&self, file: &Path) -> io::Result<bool>;
 }
 
 #[derive(Serialize)]

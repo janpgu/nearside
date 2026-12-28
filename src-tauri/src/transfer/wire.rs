@@ -553,6 +553,7 @@ impl Session {
             let mut output = tokio::fs::File::from_std(temp.reopen()?);
             self.copy_file(stream, &mut output, item.size, true).await?;
             drop(output);
+            let marked = self.destination.mark(temp.path())?;
             let state = self.panel.lock().unwrap();
             if state.closed {
                 return Err(invalid());
@@ -562,7 +563,12 @@ impl Session {
                 getrandom::u32().map_err(io::Error::other)?
             ));
             temp.persist_noclobber(path).map_err(|e| e.error)?;
-            return Ok("Saved in Downloads → Nearside.".into());
+            return Ok(if marked {
+                "Saved in Downloads → Nearside."
+            } else {
+                "Saved in Downloads → Nearside. This drive can’t mark files as downloaded, so Windows may not warn before opening it."
+            }
+            .into());
         }
         let mut bytes = Vec::with_capacity(item.size as usize);
         copy(stream, &mut bytes, item.size, &self.limits, |_| {}).await?;

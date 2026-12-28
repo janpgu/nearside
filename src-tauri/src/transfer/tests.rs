@@ -17,6 +17,9 @@ struct Desktop {
     copied: Arc<Mutex<Vec<u8>>>,
     decoding: Mutex<Option<Gate>>,
     directory: Option<PathBuf>,
+    /// Outcome of marking a file, where `None` is a failure
+    mark: Mutex<Vec<Option<bool>>>,
+    marked: Mutex<Vec<Vec<u8>>>,
 }
 /// Holds a clipboard item in the decoding step.
 struct Gate {
@@ -41,6 +44,13 @@ impl Destination for Desktop {
     }
     fn folder(&self) -> io::Result<PathBuf> {
         Ok(self.directory.clone().unwrap())
+    }
+    fn mark(&self, file: &Path) -> io::Result<bool> {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        assert!(!name.contains("Nearside-"), "marked after publishing");
+        self.marked.lock().unwrap().push(std::fs::read(file)?);
+        let outcome = self.mark.lock().unwrap().pop().unwrap_or(Some(true));
+        outcome.ok_or_else(|| io::ErrorKind::PermissionDenied.into())
     }
 }
 
@@ -866,4 +876,39 @@ async fn decoding_keeps_the_panel_responsive_and_closing_prevents_the_copy() {
             assert_eq!(&*pc.copied.lock().unwrap(), b"hello");
         }
     }
+}
+
+#[tokio::test]
+async fn received_files_are_marked_before_they_are_published() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Desktop {
+        directory: Some(dir.path().into()),
+        mark: Mutex::new(vec![None, Some(false), Some(true)]),
+        ..Default::default()
+    });
+    let (server, client) = Client::start(paired(), pc.clone()).await;
+    for (saved, message) in [
+        (1, "Saved in Downloads → Nearside."),
+        (2, "can’t mark"),
+        (2, "interrupted"),
+    ] {
+        let mut stream = client.request(json!({"action":"put","token":token(),"item":{"kind":"file","name":"tool.exe","size":5}})).await;
+        let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        server.answer(id, true).unwrap();
+        assert_eq!(read(&mut stream).await["status"], "ready");
+        stream.write_all(b"hello").await.unwrap();
+        let View::Ready {
+            message: Some(shown),
+            ..
+        } = wait(&server, |s| matches!(s, View::Ready { .. })).await
+        else {
+            unreachable!()
+        };
+        assert!(shown.contains(message), "{shown}");
+        assert_eq!(dir.path().read_dir().unwrap().count(), saved);
+    }
+    assert_eq!(*pc.marked.lock().unwrap(), vec![b"hello".to_vec(); 3]);
 }
