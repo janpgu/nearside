@@ -7,7 +7,7 @@
 
 ## Download a Windows test build
 
-Open **Actions → Windows installer** and choose a successful run. The Windows verification summary links the unsigned x64 installer and matching receiver sources for seven days. It also shows the installer checksum. Use the commit SHA to identify the build. These test builds never publish to the signed update feed.
+Open **Actions → Windows installer** and choose a successful run. The Windows verification summary links the unsigned x64 installer and matching receiver sources for seven days, or one day for pull requests. It also shows the installer checksum. Use the commit SHA to identify the build. These test builds never publish to the signed update feed.
 
 The workflow runs on relevant changes to `main`, on pull requests that change packaging or the Rust toolchain, and on manual dispatches. It builds only after [Checks](development.md#ci-workflows) pass for the same commit. On a disposable Windows runner it then:
 
