@@ -36,7 +36,10 @@ fn protect(mut bytes: Vec<u8>, encrypt: bool) -> io::Result<Vec<u8>> {
         pbData: bytes.as_mut_ptr(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
-    // DPAPI allocates the result with LocalAlloc. Only this Windows user can recover it.
+    // Only this Windows user can recover the data.
+    // SAFETY: `source` points into `bytes`, which outlives both calls and is only read.
+    // On success DPAPI sets `output` to `cbData` initialized bytes from LocalAlloc. They
+    // are copied before the single LocalFree, and the pointer is not used after it.
     unsafe {
         if encrypt {
             CryptProtectData(
@@ -219,6 +222,10 @@ pub(super) fn choose_file(owner: HWND) -> Result<Option<PathBuf>, &'static str> 
         Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
         ..Default::default()
     };
+    // SAFETY: `dialog` has its own size and points to `file`, a writable buffer of `nMaxFile`
+    // units that starts with a null, and to static strings that end in a null. All outlive
+    // the modal call. Windows checks the owner handle. CommDlgExtendedError has no
+    // preconditions and reads the result of this thread's last dialog.
     unsafe {
         if !GetOpenFileNameW(&mut dialog).as_bool() {
             return match CommDlgExtendedError().0 {
