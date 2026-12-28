@@ -7,171 +7,7 @@ import VisionKit
 struct Companion: App {
   init() { try? FileManager.default.removeItem(at: SharedFile.root) }
   var body: some Scene {
-    WindowGroup { TransfersView().tint(Color(red: 0.02, green: 0.56, blue: 0.51)) }
-  }
-}
-
-@MainActor
-final class Transfers: ObservableObject {
-  @Published var peer: Peer?
-  @Published var address = ""
-  @Published var status = ""
-  @Published var code: String?
-  @Published var export: SharedFile?
-  @Published private(set) var busy = false
-  private var channel: Channel?
-  private var operation: Task<Void, Never>?
-
-  init() {
-    do {
-      peer = try Pairing.load()
-      address = peer?.host ?? ""
-    } catch { status = TransferError.storage.localizedDescription }
-  }
-
-  func forget() {
-    do {
-      try Pairing.forget()
-      peer = nil
-      address = ""
-      status = "On Windows, choose Forget phone before pairing again."
-    } catch { status = error.localizedDescription }
-  }
-
-  func cancel() {
-    operation?.cancel()
-    channel?.close()
-  }
-
-  private func start(_ work: @escaping () async throws -> Void) {
-    guard !busy else { return }
-    busy = true
-    status = "Preparing…"
-    operation = Task {
-      defer {
-        channel?.close()
-        channel = nil
-        code = nil
-        busy = false
-        operation = nil
-      }
-      do { try await work() } catch {
-        if Task.isCancelled {
-          status = "Cancelled."
-        } else {
-          status = (error as? TransferError ?? .network).localizedDescription
-        }
-      }
-    }
-  }
-
-  private func connect(_ pc: Peer) throws -> Channel {
-    try Task.checkCancellation()
-    guard Invitation.isPrivate(pc.host) else { throw TransferError.invitation }
-    let socket = Channel(peer: pc)
-    channel = socket
-    return socket
-  }
-
-  func pair(_ raw: String) {
-    start { [self] in
-      let invitation = try Invitation(raw)
-      let pc = try Pairing.newPeer(invitation)
-      let socket = try connect(pc)
-      status = "Connecting to \(pc.host)…"
-      try await socket.send(
-        Request(action: "pair", token: pc.token, invite: invitation.invite).frame())
-      let response = try await socket.reply("confirm")
-      guard let digits = response.code, digits.count == 6, digits.allSatisfy(\.isNumber)
-      else { throw TransferError.invalid }
-      code = digits
-      status = "Only approve on your PC if both codes match."
-      _ = try await socket.reply("ok")
-      try Task.checkCancellation()
-      try Pairing.save(pc)
-      peer = pc
-      address = pc.host
-      status = "Paired with your PC."
-    }
-  }
-
-  private func paired() throws -> Peer {
-    guard let peer, Invitation.isPrivate(address) else { throw TransferError.network }
-    return Peer(host: address, pin: peer.pin, token: peer.token)
-  }
-
-  func receive() {
-    start { [self] in
-      let pc = try paired()
-      let socket = try connect(pc)
-      status = "Checking for an item…"
-      try await socket.send(Request(action: "get", token: pc.token).frame())
-      guard let item = try await socket.reply("item").item else { throw TransferError.invalid }
-      try item.validate()
-      status = "Receiving…"
-      if let name = item.name {
-        let file = try SharedFile.location(name)
-        do {
-          try await socket.download(file.url, size: item.size)
-          try Task.checkCancellation()
-          export = file
-          status = "Received. Choose where to save your file."
-        } catch {
-          file.remove()
-          throw error
-        }
-      } else {
-        let bytes = try await socket.read(item.size)
-        try Task.checkCancellation()
-        try Clipboard.write(item, data: bytes)
-        status = "Copied to your clipboard."
-      }
-      try await socket.send(Request(action: "done").frame())
-    }
-  }
-
-  private func send(_ item: Item, write: (Channel) async throws -> Void) async throws {
-    try item.validate()
-    let pc = try paired()
-    let socket = try connect(pc)
-    status = "Accept the transfer on your PC."
-    try await socket.send(Request(action: "put", token: pc.token, item: item).frame())
-    _ = try await socket.reply("ready")
-    status = "Sending…"
-    try await write(socket)
-    _ = try await socket.reply("ok")
-    status =
-      item.kind == .file ? "Saved to Downloads → Nearside." : "Copied to the Windows clipboard."
-  }
-
-  func paste(_ provider: NSItemProvider) {
-    start { [self] in
-      let (kind, bytes) = try await Clipboard.readPaste(provider)
-      try await send(Item(kind: kind, size: bytes.count)) { try await $0.send(bytes) }
-    }
-  }
-
-  private func upload(_ url: URL) async throws {
-    let item = try SharedFile.metadata(url)
-    try await send(item) { try await $0.upload(url, size: item.size) }
-  }
-
-  func sendFile(_ url: URL) {
-    start { [self] in
-      let access = url.startAccessingSecurityScopedResource()
-      defer { if access { url.stopAccessingSecurityScopedResource() } }
-      try await upload(url)
-    }
-  }
-
-  func sendPhoto(_ photo: PhotosPickerItem) {
-    start { [self] in
-      guard let file = try await photo.loadTransferable(type: SharedFile.self) else {
-        throw TransferError.unsupported
-      }
-      defer { file.remove() }
-      try await upload(file.url)
-    }
+    WindowGroup { TransfersView() }
   }
 }
 
@@ -181,120 +17,204 @@ struct TransfersView: View {
   @State private var picking = false
   @State private var forgetting = false
   @State private var photo: PhotosPickerItem?
+  @State private var choosingPhoto = false
+  @Environment(\.openURL) private var openURL
+
+  private func scanCode() {
+    model.recovery = nil
+    Task {
+      guard DataScannerViewController.isSupported else {
+        model.status = "This device doesn’t support camera scanning."
+        return
+      }
+      guard await AVCaptureDevice.requestAccess(for: .video) else {
+        model.status = "Allow Camera in Settings to scan your PC’s pairing code."
+        model.recovery = .settings
+        return
+      }
+      guard DataScannerViewController.isAvailable else {
+        model.status = "The camera is unavailable. Check camera restrictions and try again."
+        model.recovery = .scan
+        return
+      }
+      scan = true
+    }
+  }
+
+  @ViewBuilder private var recovery: some View {
+    switch model.recovery {
+    case .settings:
+      Button("Open Settings") {
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+      }
+    case .scan: Button("Scan again") { scanCode() }
+    case .receive: Button("Try receiving again") { model.receive() }
+    case .file: Button("Choose file again") { picking = true }
+    case .photo: Button("Choose photo or video again") { choosingPhoto = true }
+    case .paste: Text("Use Paste again to send your current clipboard.")
+    case nil: EmptyView()
+    }
+  }
+
   @Environment(\.scenePhase) private var phase
+
+  @Environment(\.horizontalSizeClass) private var widthClass
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private func layout(width: CGFloat) -> AnyLayout {
+    if TransferLayout.sideBySide(
+      width: width, regular: widthClass == .regular,
+      accessibility: typeSize.isAccessibilitySize)
+    {
+      return AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+    }
+    return AnyLayout(VStackLayout(spacing: 16))
+  }
+
+  private func card<Content: View>(
+    _ title: String, _ symbol: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Label(title, systemImage: symbol).font(.headline).accessibilityAddTraits(.isHeader)
+      content()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(18)
+    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+  }
+
+  private var activity: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if let code = model.code {
+        Text(code).font(.largeTitle.monospacedDigit().bold()).tracking(4)
+          .lineLimit(1).minimumScaleFactor(0.45)
+          .accessibilityLabel(code.map(String.init).joined(separator: " "))
+      }
+      HStack {
+        if model.busy && model.progress == nil { ProgressView() }
+        Text(model.status)
+      }
+      if let percent = model.progress {
+        ProgressView(value: Double(percent), total: 100) {
+          Text("\(percent)%").monospacedDigit()
+        }
+      }
+      recovery
+      if model.busy { Button("Cancel", role: .cancel) { model.cancel() }.buttonStyle(.bordered) }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding().background(.tint.opacity(0.10), in: .rect(cornerRadius: 20))
+  }
+
+  @ViewBuilder private var pairing: some View {
+    card("On Windows", "desktopcomputer") {
+      Text("Join the same private network on both devices.")
+      Text("Open Transfers in Nearside and choose Start transfers.")
+    }
+    card("Connect this device", "qrcode.viewfinder") {
+      Text("Scan the QR code, then check that both devices show the same six digits.")
+      Button("Scan pairing code", action: scanCode).buttonStyle(.borderedProminent)
+    }
+  }
+
+  @ViewBuilder private var actions: some View {
+    card("From Windows", "arrow.down.circle.fill") {
+      Text("Send an item from Transfers on your PC, then receive it here.")
+      Button("Receive from PC") { model.receive() }.buttonStyle(.borderedProminent)
+      Text("Text and images replace your clipboard. Choose where to save files.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }
+    card("To Windows", "arrow.up.circle.fill") {
+      Text("Choose one item, then approve it on your PC.")
+      PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
+        if let first = providers.first { model.paste(first) }
+      }
+      Button {
+        picking = true
+      } label: {
+        Label("Choose a file", systemImage: "folder")
+      }
+      Button {
+        choosingPhoto = true
+      } label: {
+        Label("Photo or video", systemImage: "photo.on.rectangle")
+      }
+    }.buttonStyle(.bordered)
+  }
+
+  private var settings: some View {
+    card("Paired PC", "desktopcomputer") {
+      TextField("Private IPv4", text: $model.address).keyboardType(.decimalPad)
+        .textFieldStyle(.roundedBorder).accessibilityLabel("PC address")
+      Button("Forget PC", role: .destructive) { forgetting = true }.buttonStyle(.bordered)
+    }
+  }
+
+  private func transferCards(width: CGFloat) -> some View {
+    let columns = layout(width: width)
+    return VStack(spacing: 16) {
+      if model.busy || !model.status.isEmpty { activity.id("activity") }
+      columns {
+        if model.peer == nil { pairing } else { actions }
+      }.disabled(model.busy)
+      if model.peer != nil { settings.disabled(model.busy) }
+    }
+    .frame(maxWidth: 900)
+    .padding(16)
+    .frame(maxWidth: .infinity)
+  }
+
+  private var content: some View {
+    GeometryReader { proxy in
+      ScrollViewReader { reader in
+        ScrollView { transferCards(width: proxy.size.width) }
+          .onChange(of: model.status) { _, _ in reader.scrollTo("activity", anchor: .top) }
+      }
+    }
+  }
 
   var body: some View {
     NavigationStack {
-      List {
-        if model.busy || !model.status.isEmpty {
-          Section {
-            if let code = model.code {
-              Text(code).font(.largeTitle.monospacedDigit().bold()).tracking(5)
-            }
-            HStack {
-              if model.busy { ProgressView() }
-              Text(model.status)
-            }
-            if model.busy { Button("Cancel", role: .cancel) { model.cancel() } }
+      content
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Nearside")
+        .scrollDismissesKeyboard(.immediately)
+        .confirmationDialog("Remove this pairing?", isPresented: $forgetting) {
+          Button("Forget PC", role: .destructive) { model.forget() }
+        }
+        .sheet(isPresented: $scan) {
+          NavigationStack {
+            Scanner { raw in
+              scan = false
+              if let raw { model.pair(raw) } else { model.status = "Unable to start the camera." }
+            }.toolbar { Button("Cancel") { scan = false } }
           }
         }
-        if model.peer == nil {
-          Section {
-            Label("Pair your PC", systemImage: "desktopcomputer").font(.title2.bold())
-            Text(
-              "Join the same private network. Open Transfers in Nearside on Windows and scan the code here."
-            )
-            Button {
-              Task {
-                guard DataScannerViewController.isSupported,
-                  await AVCaptureDevice.requestAccess(for: .video),
-                  DataScannerViewController.isAvailable
-                else {
-                  model.status = "Scanning requires camera access and a supported device."
-                  return
-                }
-                scan = true
-              }
-            } label: {
-              Label("Scan pairing code", systemImage: "qrcode.viewfinder")
-            }
-          }.disabled(model.busy)
-        } else {
-          Section {
-            Button {
-              model.receive()
-            } label: {
-              Label("Receive from PC", systemImage: "arrow.down.circle.fill")
-            }
-          } footer: {
-            Text(
-              "Clipboard items replace the current clipboard. For a file, choose where to save it.")
+        .sheet(item: $model.export) { file in ExportSheet(file: file).onDisappear { file.remove() }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+          switch result {
+          case .success(let url): model.sendFile(url)
+          case .failure:
+            model.recovery = .file
+            model.status = "Unable to open the selected file."
           }
-          .disabled(model.busy)
-          Section {
-            HStack {
-              Text("Send clipboard")
-              Spacer()
-              PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
-                if let first = providers.first { model.paste(first) }
-              }
-            }
-            Button {
-              picking = true
-            } label: {
-              Label("Choose a file", systemImage: "folder")
-            }
-            PhotosPicker(
-              selection: $photo, matching: .any(of: [.images, .videos]),
-              preferredItemEncoding: .current
-            ) {
-              Label("Photo or video", systemImage: "photo.on.rectangle")
-            }
-          } header: {
-            Text("Send to PC")
-          } footer: {
-            Text("Keep Nearside open on both devices. Send one item at a time.")
+        }
+        .photosPicker(
+          isPresented: $choosingPhoto, selection: $photo,
+          matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+        )
+        .onChange(of: photo) { _, value in
+          if let value {
+            photo = nil
+            model.sendPhoto(value)
           }
-          .disabled(model.busy)
-          Section("Paired PC") {
-            HStack {
-              Text("Address")
-              TextField("Private IPv4", text: $model.address).keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-            }
-            Button("Forget PC", role: .destructive) { forgetting = true }
-          }.disabled(model.busy)
         }
-      }
-      .navigationTitle("Nearside")
-      .scrollDismissesKeyboard(.immediately)
-      .confirmationDialog("Remove this pairing?", isPresented: $forgetting) {
-        Button("Forget PC", role: .destructive) { model.forget() }
-      }
-      .sheet(isPresented: $scan) {
-        NavigationStack {
-          Scanner { raw in
-            scan = false
-            if let raw { model.pair(raw) } else { model.status = "Unable to start the camera." }
-          }.toolbar { Button("Cancel") { scan = false } }
+        .onChange(of: phase) { _, value in
+          if value == .background { model.cancel() }
         }
-      }
-      .sheet(item: $model.export) { file in ExportSheet(file: file).onDisappear { file.remove() } }
-      .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-        switch result {
-        case .success(let url): model.sendFile(url)
-        case .failure: model.status = "Unable to open the selected file."
-        }
-      }
-      .onChange(of: photo) { _, value in
-        if let value {
-          photo = nil
-          model.sendPhoto(value)
-        }
-      }
-      .onChange(of: phase) { _, value in
-        if value == .background { model.cancel() }
-      }
     }
   }
 }
