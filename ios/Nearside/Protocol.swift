@@ -12,6 +12,16 @@ struct FileProgress {
   }
 }
 
+// Seconds to wait in each phase. The desktop uses the same limits for content.
+enum Limits {
+  // Moving one chunk of content, or a reply that needs nobody's approval
+  static let idle: TimeInterval = 30
+  // The PC allows 90 seconds for consent. Confirming delivery can include buffered data.
+  static let answer: TimeInterval = 120
+
+  static func content(_ size: Int) -> TimeInterval { 300 + TimeInterval(size / 65536) }
+}
+
 enum TransferError: LocalizedError {
   case invitation, invalid, tooLarge, denied, declined, empty, network, storage, unsupported
   case address, localNetwork, identity, file, unconfirmed
@@ -35,6 +45,14 @@ enum TransferError: LocalizedError {
         "Can’t reach Windows. Start Transfers on the same network and check the PC address."
     case .storage: return "Couldn’t access the saved pairing. Unlock your device and try again."
     case .unsupported: return "Choose plain text or an image, or send a file instead."
+    }
+  }
+
+  // Checking for items again cannot fix these. The person has to act first.
+  var stopsObserving: Bool {
+    switch self {
+    case .identity, .denied, .localNetwork: return true
+    default: return false
     }
   }
 }
@@ -101,17 +119,45 @@ struct Item: Codable {
       if name != nil { throw TransferError.invalid }
       return
     }
-    let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
-    guard let name, !name.isEmpty, name.utf8.count <= 180,
-      !name.hasPrefix("."), !name.hasSuffix("."), !name.hasPrefix(" "), !name.hasSuffix(" "),
-      name.rangeOfCharacter(from: unsafe) == nil
-    else { throw TransferError.invalid }
+    guard let name, Self.isSafe(name) else { throw TransferError.invalid }
+  }
+
+  // Characters a filename may not contain. FORBIDDEN in the desktop's transfer/mod.rs must list
+  // the same ranges. Both are checked against src-tauri/src/transfer/names.json.
+  private static let forbidden: [ClosedRange<UInt32>] = [
+    // Controls and characters Windows reserves for paths, streams and patterns
+    0x0...0x1F, 0x22...0x22, 0x2A...0x2A, 0x2F...0x2F, 0x3A...0x3A, 0x3C...0x3C, 0x3E...0x3F,
+    0x5C...0x5C, 0x7C...0x7C, 0x7F...0x9F,
+    // Invisible, blank or direction-changing characters that can disguise a name.
+    // ZWNJ, ZWJ and variation selectors stay allowed for emoji and written languages.
+    0xAD...0xAD, 0x34F...0x34F, 0x61C...0x61C, 0x115F...0x1160, 0x17B4...0x17B5, 0x180E...0x180E,
+    0x200B...0x200B, 0x200E...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0x3164...0x3164,
+    0xFEFF...0xFEFF, 0xFFA0...0xFFA0, 0xFFF9...0xFFFB, 0x1BCA0...0x1BCA3, 0x1D173...0x1D17A,
+    0xE0000...0xE007F,
+  ]
+
+  // Compare scalars, as the desktop does. Swift characters would hide a dot behind an accent.
+  static func isSafe(_ name: String) -> Bool {
+    // A joiner has nothing to join at either end, where it could hide a dot or an extension.
+    let edge: Set<UInt32> = [0x2E, 0x20, 0x200C, 0x200D]
+    let scalars = name.unicodeScalars
+    guard let first = scalars.first, let last = scalars.last, name.utf8.count <= 180,
+      !edge.contains(first.value), !edge.contains(last.value)
+    else { return false }
+    return !scalars.contains { scalar in forbidden.contains { $0.contains(scalar.value) } }
   }
 }
 
 struct PendingItem {
   let id: UInt64
   let item: Item
+}
+
+enum Preview {
+  case idle
+  case available(PendingItem)
+  // The PC offers something this version cannot receive. A later offer may be fine.
+  case unsupported(TransferError)
 }
 
 struct Request: Encodable {
@@ -135,12 +181,28 @@ struct Response: Decodable {
   let offer: UInt64?
   let item: Item?
 
-  func pendingItem() throws -> PendingItem? {
-    if status == "idle" { return nil }
+  private enum CodingKeys: String, CodingKey { case status, code, offer, item }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    status = try fields.decode(String.self, forKey: .status)
+    code = try fields.decodeIfPresent(String.self, forKey: .code)
+    offer = try fields.decodeIfPresent(UInt64.self, forKey: .offer)
+    // A newer PC may describe an item this version cannot read.
+    item = try? fields.decodeIfPresent(Item.self, forKey: .item)
+  }
+
+  func preview() throws -> Preview {
+    if status == "idle" { return .idle }
     try require("available")
-    guard let offer, let item else { throw TransferError.invalid }
-    try item.validate()
-    return PendingItem(id: offer, item: item)
+    guard let offer else { throw TransferError.invalid }
+    guard let item else { return .unsupported(.invalid) }
+    do {
+      try item.validate()
+    } catch let error as TransferError {
+      return .unsupported(error)
+    }
+    return .available(PendingItem(id: offer, item: item))
   }
 
   static func length(_ data: Data) throws -> Int {

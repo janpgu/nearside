@@ -14,20 +14,43 @@ use tokio_rustls::{
 #[derive(Default)]
 struct Desktop {
     saved: Mutex<Vec<u8>>,
-    copied: Mutex<Vec<u8>>,
+    copied: Arc<Mutex<Vec<u8>>>,
+    decoding: Mutex<Option<Gate>>,
     directory: Option<PathBuf>,
+    /// Outcome of marking a file, where `None` is a failure
+    mark: Mutex<Vec<Option<bool>>>,
+    marked: Mutex<Vec<Vec<u8>>>,
+}
+/// Holds a clipboard item in the decoding step.
+struct Gate {
+    reached: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
 }
 impl Destination for Desktop {
     fn remember(&self, id: &Identity) -> io::Result<()> {
         *self.saved.lock().unwrap() = serde_json::to_vec(id)?;
         Ok(())
     }
-    fn clipboard(&self, _: Kind, bytes: Vec<u8>) -> io::Result<()> {
-        *self.copied.lock().unwrap() = bytes;
-        Ok(())
+    fn clipboard(&self, _: Kind, bytes: Vec<u8>) -> io::Result<Publish> {
+        if let Some(gate) = self.decoding.lock().unwrap().take() {
+            gate.reached.send(()).unwrap();
+            let _ = gate.release.recv();
+        }
+        let copied = self.copied.clone();
+        Ok(Box::new(move || {
+            *copied.lock().unwrap() = bytes;
+            Ok(())
+        }))
     }
     fn folder(&self) -> io::Result<PathBuf> {
         Ok(self.directory.clone().unwrap())
+    }
+    fn mark(&self, file: &Path) -> io::Result<bool> {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        assert!(!name.contains("Nearside-"), "marked after publishing");
+        self.marked.lock().unwrap().push(std::fs::read(file)?);
+        let outcome = self.mark.lock().unwrap().pop().unwrap_or(Some(true));
+        outcome.ok_or_else(|| io::ErrorKind::PermissionDenied.into())
     }
 }
 
@@ -39,8 +62,22 @@ type Stream = TlsStream<TcpStream>;
 
 impl Client {
     async fn start(identity: Identity, destination: Arc<Desktop>) -> (Server, Self) {
+        Self::start_with(identity, destination, wire::Limits::default(), |listener| {
+            listener
+        })
+        .await
+    }
+    async fn start_with<I: wire::Incoming>(
+        identity: Identity,
+        destination: Arc<Desktop>,
+        limits: wire::Limits,
+        incoming: impl FnOnce(TcpListener) -> I,
+    ) -> (Server, Self) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let SocketAddr::V4(local) = addr else {
+            unreachable!()
+        };
         let mut roots = RootCertStore::empty();
         roots.add(identity.cert.clone().into()).unwrap();
         let config = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
@@ -48,8 +85,15 @@ impl Client {
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let server =
-            Server::start(listener, identity, destination, "test-invitation".into()).unwrap();
+        let server = Server::start(
+            incoming(listener),
+            limits,
+            local,
+            identity,
+            destination,
+            "test-invitation".into(),
+        )
+        .unwrap();
         (
             server,
             Self {
@@ -219,26 +263,50 @@ async fn incoming_transfers_require_approval_and_never_publish_partial_files() {
     assert_eq!(std::fs::read(path).unwrap(), b"hello");
 }
 
-#[test]
-fn rejects_paths_misleading_names_and_oversized_payloads() {
-    for name in [
-        "..",
-        "../test",
-        "C:\\bad",
-        "foo:bar",
-        "test\u{202e}gpj",
-        "file.",
-    ] {
-        assert!(
-            Item {
-                kind: Kind::File,
-                size: 1,
-                name: Some(name.into())
-            }
-            .validate()
-            .is_err()
-        );
+fn file(name: &str) -> Item {
+    Item {
+        kind: Kind::File,
+        size: 1,
+        name: Some(name.into()),
     }
+}
+
+// The companion runs the same fixture in ios/Tests/ProtocolTests.swift.
+#[test]
+fn filename_rule_matches_the_list_shared_with_the_companion() {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Names {
+        rejected_characters: Vec<[String; 2]>,
+        accepted: Vec<String>,
+        rejected: Vec<String>,
+    }
+    let names: Names = serde_json::from_str(include_str!("names.json")).unwrap();
+    for name in &names.accepted {
+        assert!(file(name).validate().is_ok(), "{name:?}");
+    }
+    for name in &names.rejected {
+        assert!(file(name).validate().is_err(), "{name:?}");
+    }
+    let ranges: Vec<_> = names
+        .rejected_characters
+        .iter()
+        .map(|range| {
+            let [first, last] = range
+                .each_ref()
+                .map(|n| u32::from_str_radix(n, 16).unwrap());
+            first..=last
+        })
+        .collect();
+    // Every plane that has assigned characters
+    for c in ('\0'..='\u{3ffff}').chain('\u{e0000}'..='\u{effff}') {
+        let rejected = ranges.iter().any(|range| range.contains(&(c as u32)));
+        assert_eq!(safe_name(&format!("a{c}b")), !rejected, "{c:?}");
+    }
+}
+
+#[test]
+fn rejects_oversized_payloads() {
     for kind in [Kind::File, Kind::Png, Kind::Text] {
         assert!(
             Item {
@@ -322,26 +390,42 @@ async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
     assert!(compiled.success());
     let identity = paired();
     let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
-    let file = dir.path().join("sample.mov");
+    let sample = dir.path().join("sample.mov");
     let payload: Vec<u8> = (0u8..=255).cycle().take(262_147).collect();
-    std::fs::write(&file, &payload).unwrap();
+    std::fs::write(&sample, &payload).unwrap();
     let received = dir.path().join("received");
     let pc = Arc::new(Desktop {
         directory: Some(received.clone()),
         ..Default::default()
     });
     let (server, client) = Client::start(identity, pc.clone()).await;
+    // A desktop with another filename rule could offer this.
     server
-        .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
+        .offer(Offer {
+            id: 7,
+            item: file("bad:name"),
+            contents: Contents::Clipboard(b"x".to_vec()),
+            expires: Instant::now() + TTL,
+        })
         .unwrap();
     let port = client.addr.port().to_string();
     let child = tokio::task::spawn_blocking(move || {
         Command::new(executable)
             .args([port, pin])
-            .arg(file)
+            .arg(sample)
             .status()
             .unwrap()
     });
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !matches!(server.view(), View::Ready { .. }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server
+        .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
+        .unwrap();
     for kind in [Kind::Text, Kind::File] {
         let View::Incoming { id, item } =
             wait(&server, |s| matches!(s, View::Incoming { .. })).await
@@ -502,4 +586,329 @@ async fn paired_observer_sees_only_metadata_and_cannot_collect_a_replacement_by_
             .unwrap()
             .is_err()
     );
+}
+
+/// Fails a number of times before accepting real connections.
+struct Unreliable {
+    listener: TcpListener,
+    errors: Vec<io::ErrorKind>,
+}
+impl wire::Incoming for Unreliable {
+    async fn accept(&mut self) -> io::Result<(TcpStream, SocketAddr)> {
+        match self.errors.pop() {
+            Some(kind) => Err(kind.into()),
+            None => TcpListener::accept(&self.listener).await,
+        }
+    }
+}
+
+#[tokio::test]
+async fn listener_survives_transient_accept_errors() {
+    let mut errors = vec![io::ErrorKind::ConnectionReset; 20];
+    errors.extend([io::ErrorKind::OutOfMemory; 2]);
+    let (server, client) = Client::start_with(
+        paired(),
+        Arc::default(),
+        wire::Limits::default(),
+        |listener| Unreliable { listener, errors },
+    )
+    .await;
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut stream).await["status"], "empty");
+    assert!(matches!(server.view(), View::Ready { .. }));
+}
+
+#[tokio::test]
+async fn persistent_accept_errors_stop_with_a_reason_instead_of_expiring() {
+    let mut failures = wire::Failures::default();
+    let reset = io::ErrorKind::ConnectionReset.into();
+    let broken = io::ErrorKind::OutOfMemory.into();
+    // Peers cannot end the listener, however often they reset their connections.
+    assert!((0..1000).all(|_| failures.pause(&reset).is_some_and(|pause| !pause.is_zero())));
+    let pauses: Vec<_> = std::iter::from_fn(|| failures.pause(&broken)).collect();
+    assert_eq!(pauses.len(), 7);
+    assert!(pauses.is_sorted() && !pauses[0].is_zero());
+
+    let (server, _client) = Client::start_with(
+        paired(),
+        Arc::default(),
+        wire::Limits::default(),
+        |listener| Unreliable {
+            listener,
+            errors: vec![io::ErrorKind::OutOfMemory; 8],
+        },
+    )
+    .await;
+    server
+        .offer(Offer::clipboard(Kind::Text, b"secret".to_vec()).unwrap())
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !matches!(server.view(), View::Stopped { reason } if reason.contains("network")) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(server.panel.lock().unwrap().offer.is_none());
+}
+
+#[test]
+fn the_overall_limit_grows_with_the_item() {
+    let limits = wire::Limits::default();
+    assert_eq!(limits.content(1).as_secs(), 300);
+    assert_eq!(limits.content(256 * 1024 * 1024).as_secs(), 300 + 4096);
+}
+
+#[tokio::test]
+async fn authenticated_peers_are_cut_off_when_they_stall_or_trickle() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Desktop {
+        directory: Some(dir.path().into()),
+        ..Default::default()
+    });
+    let brief = Duration::from_millis(300);
+    let limits = wire::Limits {
+        idle: brief,
+        confirm: brief,
+        ..Default::default()
+    };
+    let (server, client) = Client::start_with(paired(), pc.clone(), limits, |l| l).await;
+    let stalled = |s: &View| matches!(s, View::Ready{message:Some(m), ..} if m.contains("stopped responding"));
+    for (kind, name) in [("file", Some("video.mov")), ("text", None)] {
+        let mut stream = client.request(json!({"action":"put","token":token(),"item":{"kind":kind,"name":name,"size":200_000}})).await;
+        let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        // Waiting for consent does not count against the transfer.
+        tokio::time::sleep(brief * 2).await;
+        server.answer(id, true).unwrap();
+        assert_eq!(read(&mut stream).await["status"], "ready");
+        stream.write_all(&[5; 100_000]).await.unwrap();
+        wait(&server, stalled).await;
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        assert!(pc.copied.lock().unwrap().is_empty());
+    }
+    // Collects the item but never confirms it.
+    server
+        .offer(Offer::clipboard(Kind::Text, b"hello".to_vec()).unwrap())
+        .unwrap();
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut stream).await["status"], "item");
+    wait(&server, stalled).await;
+
+    // Each chunk arrives in time, but the whole item does not.
+    let limits = wire::Limits {
+        grace: brief,
+        ..Default::default()
+    };
+    let (server, client) = Client::start_with(paired(), pc.clone(), limits, |l| l).await;
+    let mut stream = client
+        .request(json!({"action":"put","token":token(),"item":{"kind":"text","size":60_000}}))
+        .await;
+    let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+    else {
+        unreachable!()
+    };
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut stream).await["status"], "ready");
+    let trickle = async {
+        while stream.write_all(b"x").await.is_ok() && stream.flush().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        _ = trickle => {},
+        _ = wait(&server, stalled) => {},
+    }
+    wait(&server, stalled).await;
+    assert!(pc.copied.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn silent_peers_cannot_hold_up_the_paired_phone() {
+    let (server, client) = Client::start(paired(), Arc::default()).await;
+    // Occupies every handshake this address is allowed, except one.
+    let mut silent = Vec::new();
+    for _ in 0..3 {
+        silent.push(TcpStream::connect(client.addr).await.unwrap());
+    }
+    let request = async {
+        let mut stream = client
+            .request(json!({"action":"get","token":token()}))
+            .await;
+        read(&mut stream).await
+    };
+    let reply = tokio::time::timeout(Duration::from_secs(2), request)
+        .await
+        .unwrap();
+    assert_eq!(reply["status"], "empty");
+    drop(server);
+}
+
+#[tokio::test]
+async fn one_address_has_a_fixed_number_of_handshakes_and_recovers_them() {
+    let limits = wire::Limits {
+        setup: Duration::from_millis(1500),
+        ..Default::default()
+    };
+    let (_server, client) =
+        Client::start_with(paired(), Arc::default(), limits, |listener| listener).await;
+    let mut silent = Vec::new();
+    for _ in 0..4 {
+        silent.push(TcpStream::connect(client.addr).await.unwrap());
+    }
+    // The fifth connection is closed at once, long before the handshake limit.
+    let mut extra = TcpStream::connect(client.addr).await.unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(1), extra.read_u8()).await;
+    assert!(closed.unwrap().is_err());
+    for stream in &mut silent {
+        let closed = tokio::time::timeout(Duration::from_secs(5), stream.read_u8()).await;
+        assert!(closed.unwrap().is_err());
+    }
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut stream).await["status"], "empty");
+}
+
+#[tokio::test]
+async fn a_second_request_cannot_replace_or_join_the_active_prompt() {
+    let limits = wire::Limits {
+        turn: Duration::from_millis(200),
+        ..Default::default()
+    };
+    let pc = Arc::new(Desktop::default());
+    let (server, client) =
+        Client::start_with(paired(), pc.clone(), limits, |listener| listener).await;
+    let put = || json!({"action":"put","token":token(),"item":{"kind":"text","size":5}});
+    let mut first = client.request(put()).await;
+    let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+    else {
+        unreachable!()
+    };
+    let mut second = client.request(put()).await;
+    assert_eq!(read(&mut second).await["status"], "declined");
+    // Unpaired peers get an answer without waiting for the slot.
+    let mut wrong = client
+        .request(json!({"action":"put","token":"wrong","item":{"kind":"text","size":5}}))
+        .await;
+    assert_eq!(read(&mut wrong).await["status"], "denied");
+    // The companion can start observing during a transfer.
+    let mut watch = client
+        .request(json!({"action":"watch","token":token()}))
+        .await;
+    assert_eq!(read(&mut watch).await["status"], "idle");
+    assert!(matches!(server.view(), View::Incoming { id: current, .. } if current == id));
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut first).await["status"], "ready");
+    first.write_all(b"hello").await.unwrap();
+    assert_eq!(read(&mut first).await["status"], "ok");
+    assert_eq!(&*pc.copied.lock().unwrap(), b"hello");
+}
+
+#[tokio::test]
+async fn only_one_of_two_phones_with_the_invitation_can_pair() {
+    let (server, client) = Client::start(Identity::new().unwrap(), Arc::default()).await;
+    let pair = |byte| json!({"action":"pair","invite":"test-invitation","token":URL_SAFE_NO_PAD.encode([byte;32])});
+    let mut first = client.request(pair(1)).await;
+    assert_eq!(read(&mut first).await["status"], "confirm");
+    let mut second = client.request(pair(2)).await;
+    let View::Confirm { id, .. } = wait(&server, |s| matches!(s, View::Confirm { .. })).await
+    else {
+        unreachable!()
+    };
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut first).await["status"], "ok");
+    assert_eq!(read(&mut second).await["status"], "denied");
+    assert!(matches!(server.view(), View::Ready { .. }));
+}
+
+#[tokio::test]
+async fn decoding_keeps_the_panel_responsive_and_closing_prevents_the_copy() {
+    use std::sync::mpsc::channel;
+    for close in [false, true] {
+        let (reached, decoding) = channel();
+        let (finish, release) = channel();
+        let pc = Arc::new(Desktop {
+            decoding: Mutex::new(Some(Gate { reached, release })),
+            ..Default::default()
+        });
+        let (server, client) = Client::start(paired(), pc.clone()).await;
+        let mut stream = client
+            .request(json!({"action":"put","token":token(),"item":{"kind":"png","size":5}}))
+            .await;
+        let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        server.answer(id, true).unwrap();
+        assert_eq!(read(&mut stream).await["status"], "ready");
+        stream.write_all(b"hello").await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            decoding.recv_timeout(Duration::from_secs(3)).unwrap();
+        })
+        .await
+        .unwrap();
+        // Both would deadlock here if decoding held the panel lock.
+        assert!(matches!(server.view(), View::Busy));
+        assert!(pc.copied.lock().unwrap().is_empty());
+        if close {
+            let publishing = server.publishing.clone();
+            drop(server);
+            finish.send(()).unwrap();
+            // The blocking task drops its handle when it is done.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while Arc::strong_count(&publishing) > 1 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(pc.copied.lock().unwrap().is_empty());
+        } else {
+            finish.send(()).unwrap();
+            assert_eq!(read(&mut stream).await["status"], "ok");
+            assert_eq!(&*pc.copied.lock().unwrap(), b"hello");
+        }
+    }
+}
+
+#[tokio::test]
+async fn received_files_are_marked_before_they_are_published() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Desktop {
+        directory: Some(dir.path().into()),
+        mark: Mutex::new(vec![None, Some(false), Some(true)]),
+        ..Default::default()
+    });
+    let (server, client) = Client::start(paired(), pc.clone()).await;
+    for (saved, message) in [
+        (1, "Saved in Downloads → Nearside."),
+        (2, "can’t mark"),
+        (2, "interrupted"),
+    ] {
+        let mut stream = client.request(json!({"action":"put","token":token(),"item":{"kind":"file","name":"tool.exe","size":5}})).await;
+        let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        server.answer(id, true).unwrap();
+        assert_eq!(read(&mut stream).await["status"], "ready");
+        stream.write_all(b"hello").await.unwrap();
+        let View::Ready {
+            message: Some(shown),
+            ..
+        } = wait(&server, |s| matches!(s, View::Ready { .. })).await
+        else {
+            unreachable!()
+        };
+        assert!(shown.contains(message), "{shown}");
+        assert_eq!(dir.path().read_dir().unwrap().count(), saved);
+    }
+    assert_eq!(*pc.marked.lock().unwrap(), vec![b"hello".to_vec(); 3]);
 }

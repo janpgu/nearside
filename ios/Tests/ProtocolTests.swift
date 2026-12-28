@@ -2,6 +2,37 @@ import Foundation
 
 @main
 struct Tests {
+  // The desktop runs the same fixture in src-tauri/src/transfer/tests.rs.
+  private struct Names: Decodable {
+    let rejectedCharacters: [[String]]
+    let accepted: [String]
+    let rejected: [String]
+  }
+
+  private static func filenames() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let names = try JSONDecoder().decode(
+      Names.self,
+      from: Data(contentsOf: root.appendingPathComponent("src-tauri/src/transfer/names.json")))
+    precondition(!names.accepted.isEmpty && !names.rejected.isEmpty)
+    for name in names.accepted {
+      try Item(kind: .file, size: 1, name: name).validate()
+    }
+    for name in names.rejected {
+      precondition((try? Item(kind: .file, size: 1, name: name).validate()) == nil, name)
+    }
+    let ranges = names.rejectedCharacters.map {
+      UInt32($0[0], radix: 16)!...UInt32($0[1], radix: 16)!
+    }
+    // Every plane that has assigned characters
+    for value in [UInt32(0)...0x3FFFF, 0xE0000...0xEFFFF].joined() {
+      guard let scalar = Unicode.Scalar(value) else { continue }
+      let rejected = ranges.contains { $0.contains(value) }
+      precondition(Item.isSafe("a\(scalar)b") == !rejected, String(value, radix: 16))
+    }
+  }
+
   static func main() throws {
     var progress = FileProgress(total: 256 * 1024 * 1024)
     var ticks = [Int]()
@@ -23,9 +54,7 @@ struct Tests {
     }
     let item = Item(kind: .file, size: 4096, name: "Grüezi.mov")
     try item.validate()
-    for name in ["..", ".hidden", "../hello", "D:\\test", "file\u{202e}gnp", "abc "] {
-      precondition((try? Item(kind: .file, size: 1, name: name).validate()) == nil)
-    }
+    try filenames()
     for kind in [Item.Kind.text, .png, .file] {
       for size in [-1, 0, Int.max] {
         precondition((try? Item(kind: kind, size: size).validate()) == nil)
@@ -44,24 +73,40 @@ struct Tests {
     for bytes: [UInt8] in [[0, 0, 0], [0, 0, 0, 0], [0, 0, 16, 1]] {
       precondition((try? Response.length(Data(bytes))) == nil)
     }
-    func preview(_ raw: String) throws -> PendingItem? {
-      try JSONDecoder().decode(Response.self, from: Data(raw.utf8)).pendingItem()
+    func preview(_ raw: String) throws -> Preview {
+      try JSONDecoder().decode(Response.self, from: Data(raw.utf8)).preview()
     }
-    let idle = try preview(#"{"status":"idle"}"#)
-    precondition(idle == nil)
-    let available = try preview(
-      #"{"status":"available","offer":18446744073709551615,"item":{"kind":"text","size":8}}"#)
-    precondition(available?.id == UInt64.max && available?.item.size == 8)
-    for bad in [
-      #"{"status":"available","item":{"kind":"text","size":8}}"#,
-      #"{"status":"available","offer":1,"item":{"kind":"file","name":"../foo","size":1}}"#,
-      #"{"status":"denied"}"#,
+    guard case .idle = try preview(#"{"status":"idle"}"#) else { fatalError("Expected idle") }
+    guard
+      case .available(let pending) = try preview(
+        #"{"status":"available","offer":18446744073709551615,"item":{"kind":"text","size":8}}"#)
+    else { fatalError("Expected an item") }
+    precondition(pending.id == UInt64.max && pending.item.size == 8)
+    // An item this version cannot take must not end the observer.
+    for item in [
+      #"{"kind":"file","name":"../foo","size":1}"#,
+      #"{"kind":"file","name":"photo\u200Egpj.exe","size":1}"#,
+      #"{"kind":"text","size":8000000}"#,
+      #"{"kind":"folder","name":"later","size":1}"#,
+    ] {
+      guard case .unsupported = try preview(#"{"status":"available","offer":1,"item":\#(item)}"#)
+      else { fatalError("Expected an unsupported item") }
+    }
+    for (bad, stops) in [
+      (#"{"status":"available","item":{"kind":"text","size":8}}"#, false),
+      (#"{"status":"declined"}"#, false),
+      (#"{"status":"denied"}"#, true),
     ] {
       do {
         _ = try preview(bad)
         fatalError("Invalid preview")
-      } catch is TransferError {}
+      } catch let error as TransferError {
+        precondition(error.stopsObserving == stops)
+      }
     }
+    precondition(TransferError.identity.stopsObserving)
+    precondition(!TransferError.network.stopsObserving)
+    precondition(Limits.content(1) == 300 && Limits.content(256 * 1024 * 1024) == 4396)
     print("Companion protocol tests passed")
   }
 }

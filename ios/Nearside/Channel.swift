@@ -7,9 +7,10 @@ import os
 final class Channel {
   private let failure = OSAllocatedUnfairLock(initialState: TransferError.network)
   private let connection: NWConnection
-  private let timeout: DispatchWorkItem
+  private let idle: TimeInterval
 
-  init(peer: Peer, port: NWEndpoint.Port = 48372) {
+  init(peer: Peer, port: NWEndpoint.Port = 48372, idle: TimeInterval = Limits.idle) {
+    self.idle = idle
     let queue = DispatchQueue(label: "app.nearside.transfer")
     let failure = self.failure
     let tls = NWProtocolTLS.Options()
@@ -33,9 +34,7 @@ final class Channel {
       host: NWEndpoint.Host(peer.host), port: port,
       using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()))
     connection = socket
-    timeout = DispatchWorkItem { socket.cancel() }
-    queue.asyncAfter(deadline: .now() + 300, execute: timeout)
-    // Do not let a stalled handshake consume the entire transfer deadline.
+    // Report an unreachable PC before the first request times out.
     let connecting = DispatchWorkItem { [weak socket] in socket?.cancel() }
     queue.asyncAfter(deadline: .now() + 20, execute: connecting)
     socket.stateUpdateHandler = { [weak socket] state in
@@ -56,12 +55,20 @@ final class Channel {
   }
 
   func close() {
-    timeout.cancel()
     connection.cancel()
+  }
+
+  // Closing the connection also fails a send or receive that is waiting on it.
+  private func deadline(_ seconds: TimeInterval) -> DispatchWorkItem {
+    let item = DispatchWorkItem { [weak connection] in connection?.cancel() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: item)
+    return item
   }
 
   func send(_ bytes: Data) async throws {
     try Task.checkCancellation()
+    let stalled = deadline(idle)
+    defer { stalled.cancel() }
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       connection.send(
         content: bytes,
@@ -75,11 +82,13 @@ final class Channel {
     }
   }
 
-  func read(_ size: Int) async throws -> Data {
+  private func read(_ size: Int, idle: TimeInterval) async throws -> Data {
     var result = Data()
     while result.count < size {
       try Task.checkCancellation()
       let count = min(65536, size - result.count)
+      let stalled = deadline(idle)
+      defer { stalled.cancel() }
       let chunk: Data = try await withCheckedThrowingContinuation { continuation in
         connection.receive(minimumIncompleteLength: 1, maximumLength: count) {
           [failure] data, _, _, error in
@@ -95,26 +104,45 @@ final class Channel {
     return result
   }
 
-  private func response() async throws -> Response {
-    let count = try await Response.length(read(4))
-    return try await JSONDecoder().decode(Response.self, from: read(count))
+  private func response(within seconds: TimeInterval) async throws -> Response {
+    let late = deadline(seconds)
+    defer { late.cancel() }
+    let count = try await Response.length(read(4, idle: seconds))
+    return try await JSONDecoder().decode(Response.self, from: read(count, idle: seconds))
   }
 
-  func nextOffer() async throws -> PendingItem? {
+  func nextOffer() async throws -> Preview {
     // The PC sends a heartbeat every ten seconds, even with no pending item.
-    let deadline = DispatchWorkItem { [connection] in connection.cancel() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 16, execute: deadline)
-    defer { deadline.cancel() }
-    return try await response().pendingItem()
+    try await response(within: 16).preview()
   }
 
-  func reply(_ expected: String) async throws -> Response {
-    let response = try await response()
+  func reply(_ expected: String, within seconds: TimeInterval = Limits.idle) async throws
+    -> Response
+  {
+    let response = try await response(within: seconds)
     try response.require(expected)
     return response
   }
 
+  func receive(_ size: Int) async throws -> Data {
+    let late = deadline(Limits.content(size))
+    defer { late.cancel() }
+    return try await read(size, idle: idle)
+  }
+
+  func upload(_ bytes: Data) async throws {
+    let late = deadline(Limits.content(bytes.count))
+    defer { late.cancel() }
+    var rest = bytes[...]
+    while !rest.isEmpty {
+      try await send(Data(rest.prefix(65536)))
+      rest = rest.dropFirst(65536)
+    }
+  }
+
   func upload(_ file: URL, size: Int, progress: @MainActor (Int) -> Void) async throws {
+    let late = deadline(Limits.content(size))
+    defer { late.cancel() }
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
     var meter = FileProgress(total: size)
@@ -129,13 +157,15 @@ final class Channel {
   }
 
   func download(_ file: URL, size: Int, progress: @MainActor (Int) -> Void) async throws {
+    let late = deadline(Limits.content(size))
+    defer { late.cancel() }
     try Data().write(to: file, options: .withoutOverwriting)
     let handle = try FileHandle(forWritingTo: file)
     defer { try? handle.close() }
     var meter = FileProgress(total: size)
     var remaining = size
     while remaining > 0 {
-      let chunk = try await read(min(remaining, 65536))
+      let chunk = try await read(min(remaining, 65536), idle: idle)
       try handle.write(contentsOf: chunk)
       remaining -= chunk.count
       if let value = meter.update(remaining: remaining) { await progress(value) }

@@ -26,11 +26,16 @@ pub struct Transfers(Mutex<Panel>);
 
 impl Transfers {
     pub fn close(&self) {
-        let mut panel = self.0.lock().unwrap();
-        *panel = Panel {
-            generation: panel.generation.wrapping_add(1),
-            ..Default::default()
+        let closed = {
+            let mut panel = self.0.lock().unwrap();
+            let next = Panel {
+                generation: panel.generation.wrapping_add(1),
+                ..Default::default()
+            };
+            std::mem::replace(&mut *panel, next)
         };
+        // Stopping the server can wait for a clipboard write. Do that without the lock.
+        drop(closed);
     }
 
     pub fn drop_files(&self, paths: &[PathBuf]) {
@@ -76,6 +81,8 @@ pub async fn transfer_setup(window: WebviewWindow) -> Result<Setup, &'static str
 
 async fn transfer_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
     tauri::async_runtime::spawn_blocking(|| {
+        // SAFETY: No pointers are passed. A thread that already uses another apartment
+        // gets an error, which returns before the matching RoUninitialize.
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
             .map_err(|_| "Network information unavailable.")?;
         use windows::Networking::Connectivity::NetworkInformation;
@@ -83,22 +90,25 @@ async fn transfer_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
             .and_then(|profile| profile.NetworkAdapter())
             .and_then(|adapter| adapter.NetworkAdapterId())
             .ok();
-        let ips = crate::diagnostics::ipv4_hosts().map(|hosts| {
-            hosts
-                .into_iter()
-                .map(|(ip, host)| {
-                    let adapter = host
-                        .IPInformation()
-                        .and_then(|info| info.NetworkAdapter())
-                        .and_then(|adapter| adapter.NetworkAdapterId())
-                        .ok();
-                    (ip, primary.is_some() && primary == adapter)
-                })
-                .collect()
-        });
+        let ips = crate::diagnostics::ipv4_hosts()
+            .map(|hosts| {
+                hosts
+                    .into_iter()
+                    .map(|(ip, host)| {
+                        let adapter = host
+                            .IPInformation()
+                            .and_then(|info| info.NetworkAdapter())
+                            .and_then(|adapter| adapter.NetworkAdapterId())
+                            .ok();
+                        (ip, primary.is_some() && primary == adapter)
+                    })
+                    .collect()
+            })
+            .map_err(|_| "Cannot read network addresses.");
+        // SAFETY: Balances the successful RoInitialize on this thread. `primary` and `ips`
+        // hold plain values, so no WinRT object outlives the apartment.
         unsafe { RoUninitialize() };
-        let ips = ips.map_err(|_| "Cannot read network addresses.")?;
-        Ok(nearside::transfer::rank_addresses(ips))
+        Ok(nearside::transfer::rank_addresses(ips?))
     })
     .await
     .map_err(|_| "Network check interrupted.")?
@@ -155,6 +165,7 @@ pub async fn transfer_action(
         transfers.close();
         return Ok(());
     }
+    // SAFETY: Takes no arguments. The handle is only compared, never dereferenced.
     if unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }
         != window.hwnd().map_err(|_| CLOSED)?
         || window.is_minimized().unwrap_or(true)

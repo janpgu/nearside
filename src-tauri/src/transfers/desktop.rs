@@ -2,18 +2,21 @@ use arboard::{Clipboard, ImageData};
 use image::{
     DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder,
 };
-use nearside::transfer::{Destination, Identity, Kind, Offer};
+use nearside::transfer::{Destination, Identity, Kind, Offer, Publish};
 use std::{
     ffi::OsString,
     fs,
     io::{self, Cursor, Write},
     mem::size_of,
     os::windows::ffi::OsStringExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use windows::{
     Win32::{
-        Foundation::{HLOCAL, HWND, LocalFree},
+        Foundation::{
+            ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
+            ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HLOCAL, HWND, LocalFree, WIN32_ERROR,
+        },
         Security::Cryptography::{
             CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
         },
@@ -33,7 +36,10 @@ fn protect(mut bytes: Vec<u8>, encrypt: bool) -> io::Result<Vec<u8>> {
         pbData: bytes.as_mut_ptr(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
-    // DPAPI allocates the result with LocalAlloc. Only this Windows user can recover it.
+    // Only this Windows user can recover the data.
+    // SAFETY: `source` points into `bytes`, which outlives both calls and is only read.
+    // On success DPAPI sets `output` to `cbData` initialized bytes from LocalAlloc. They
+    // are copied before the single LocalFree, and the pointer is not used after it.
     unsafe {
         if encrypt {
             CryptProtectData(
@@ -95,21 +101,58 @@ impl Destination for Desktop {
         Ok(self.downloads.join("Nearside"))
     }
 
-    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<()> {
-        match kind {
-            Kind::Text => Clipboard::new()
-                .map_err(io::Error::other)?
-                .set_text(String::from_utf8(bytes).map_err(io::Error::other)?),
+    fn mark(&self, file: &Path) -> io::Result<bool> {
+        match fs::write(zone(file), ZONE) {
+            Ok(()) => Ok(true),
+            // FAT and exFAT drives and some network shares have no alternate data streams.
+            // The user approved this file, so save it there and say that it has no mark.
+            Err(error) if no_streams(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<Publish> {
+        Ok(match kind {
+            Kind::Text => {
+                let text = String::from_utf8(bytes).map_err(io::Error::other)?;
+                publish(|mut clipboard| clipboard.set_text(text))
+            }
             Kind::Png => {
                 let pixels = decode(&bytes)?;
-                Clipboard::new()
-                    .map_err(io::Error::other)?
-                    .set_image(pixels)
+                publish(|mut clipboard| clipboard.set_image(pixels))
             }
             Kind::File => return Err(io::ErrorKind::InvalidInput.into()),
-        }
-        .map_err(io::Error::other)
+        })
     }
+}
+
+/// Mark of the Web for the Internet zone. It names neither the file nor the sender.
+const ZONE: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+fn zone(file: &Path) -> OsString {
+    let mut stream = file.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    stream
+}
+
+/// Whether creating a stream on an existing file failed because the drive has none.
+fn no_streams(error: &io::Error) -> bool {
+    const CODES: [WIN32_ERROR; 5] = [
+        ERROR_INVALID_FUNCTION,
+        ERROR_FILE_NOT_FOUND,
+        ERROR_NOT_SUPPORTED,
+        ERROR_INVALID_PARAMETER,
+        ERROR_INVALID_NAME,
+    ];
+    error
+        .raw_os_error()
+        .is_some_and(|code| CODES.iter().any(|known| known.0 as i32 == code))
+}
+
+fn publish(
+    write: impl FnOnce(Clipboard) -> Result<(), arboard::Error> + Send + 'static,
+) -> Publish {
+    Box::new(|| Clipboard::new().and_then(write).map_err(io::Error::other))
 }
 
 fn dimensions(width: usize, height: usize) -> bool {
@@ -179,6 +222,10 @@ pub(super) fn choose_file(owner: HWND) -> Result<Option<PathBuf>, &'static str> 
         Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
         ..Default::default()
     };
+    // SAFETY: `dialog` has its own size and points to `file`, a writable buffer of `nMaxFile`
+    // units that starts with a null, and to static strings that end in a null. All outlive
+    // the modal call. Windows checks the owner handle. CommDlgExtendedError has no
+    // preconditions and reads the result of this thread's last dialog.
     unsafe {
         if !GetOpenFileNameW(&mut dialog).as_bool() {
             return match CommDlgExtendedError().0 {
@@ -208,6 +255,29 @@ mod tests {
         assert!(decode(&png[..12]).is_err());
         assert!(!dimensions(8192, 8192));
         assert!(!dimensions(usize::MAX, 1));
+    }
+
+    #[test]
+    fn received_files_keep_the_internet_zone_when_they_get_their_final_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = Desktop {
+            downloads: dir.path().to_owned(),
+            pairing: dir.path().join("test.dat"),
+        };
+        let mut file = tempfile::NamedTempFile::new_in(&dir).unwrap();
+        file.write_all(b"content").unwrap();
+        assert!(desktop.mark(file.path()).unwrap());
+        let saved = dir.path().join("Nearside-0-Grüezi 👨‍👩‍👧.exe");
+        file.persist_noclobber(&saved).unwrap();
+        assert_eq!(fs::read(&saved).unwrap(), b"content");
+        assert_eq!(
+            fs::read_to_string(zone(&saved)).unwrap(),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
+        // Only a drive without streams may skip the mark.
+        assert!(no_streams(&io::Error::from_raw_os_error(123)));
+        assert!(!no_streams(&io::Error::from_raw_os_error(5)));
+        assert!(!no_streams(&io::Error::from_raw_os_error(112)));
     }
 
     #[test]

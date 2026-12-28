@@ -13,8 +13,9 @@ use std::{
     fs::File,
     io,
     net::{Ipv4Addr, SocketAddrV4},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
@@ -109,15 +110,51 @@ impl Item {
     }
 }
 
+/// Characters a filename may not contain. The companion's `Item.forbidden` must list the same
+/// ranges. Both are checked against `names.json`.
+const FORBIDDEN: &[RangeInclusive<char>] = &[
+    // Controls and characters Windows reserves for paths, streams and patterns
+    '\0'..='\u{1f}',
+    '"'..='"',
+    '*'..='*',
+    '/'..='/',
+    ':'..=':',
+    '<'..='<',
+    '>'..='?',
+    '\\'..='\\',
+    '|'..='|',
+    '\u{7f}'..='\u{9f}',
+    // Invisible, blank or direction-changing characters that can disguise a name.
+    // ZWNJ, ZWJ and variation selectors stay allowed for emoji and written languages.
+    '\u{ad}'..='\u{ad}',
+    '\u{34f}'..='\u{34f}',
+    '\u{61c}'..='\u{61c}',
+    '\u{115f}'..='\u{1160}',
+    '\u{17b4}'..='\u{17b5}',
+    '\u{180e}'..='\u{180e}',
+    '\u{200b}'..='\u{200b}',
+    '\u{200e}'..='\u{200f}',
+    '\u{2028}'..='\u{202e}',
+    '\u{2060}'..='\u{206f}',
+    '\u{3164}'..='\u{3164}',
+    '\u{feff}'..='\u{feff}',
+    '\u{ffa0}'..='\u{ffa0}',
+    '\u{fff9}'..='\u{fffb}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0000}'..='\u{e007f}',
+];
+
 fn safe_name(name: &str) -> bool {
+    // A joiner has nothing to join at either end, where it could hide a dot or an extension.
+    let edge = ['.', ' ', '\u{200c}', '\u{200d}'];
     !name.is_empty()
         && name.len() <= 180
-        && !name.starts_with(['.', ' '])
-        && !name.ends_with(['.', ' '])
-        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.starts_with(edge)
+        && !name.ends_with(edge)
         && !name
             .chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+            .any(|c| FORBIDDEN.iter().any(|range| range.contains(&c)))
 }
 
 enum Contents {
@@ -170,11 +207,19 @@ impl Offer {
     }
 }
 
+/// Writes prepared data to the clipboard.
+pub type Publish = Box<dyn FnOnce() -> io::Result<()> + Send>;
+
 // Implementations keep storage and clipboard access local to the desktop.
 pub trait Destination: Send + Sync + 'static {
     fn remember(&self, identity: &Identity) -> io::Result<()>;
-    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<()>;
+    /// Decodes and checks the data without touching the clipboard. The returned step
+    /// runs only if the panel is still open.
+    fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<Publish>;
     fn folder(&self) -> io::Result<PathBuf>;
+    /// Marks a complete file as downloaded before it gets its final name. Returns
+    /// false when the drive cannot store the mark.
+    fn mark(&self, file: &Path) -> io::Result<bool>;
 }
 
 #[derive(Serialize)]
@@ -209,6 +254,9 @@ pub enum View {
         message: Option<String>,
     },
     Expired,
+    Stopped {
+        reason: &'static str,
+    },
 }
 
 struct Prompt {
@@ -236,6 +284,7 @@ struct Panel {
     busy: bool,
     progress: Option<FileProgress>,
     message: Option<String>,
+    stopped: Option<&'static str>,
     closed: bool,
 }
 
@@ -255,6 +304,7 @@ impl Panel {
 
 pub struct Server {
     panel: Arc<Mutex<Panel>>,
+    publishing: Arc<Mutex<()>>,
     worker: JoinHandle<()>,
     qr: String,
     expires: Instant,
@@ -276,11 +326,14 @@ impl Server {
         if !ip.is_private() {
             return Err(io::Error::other("Choose a private IPv4 address."));
         }
-        let listener = TcpListener::bind(SocketAddrV4::new(ip, PORT)).await?;
+        let addr = SocketAddrV4::new(ip, PORT);
+        let listener = TcpListener::bind(addr).await?;
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         Self::start(
             listener,
+            wire::Limits::default(),
+            addr,
             identity,
             destination,
             URL_SAFE_NO_PAD.encode(secret),
@@ -288,12 +341,13 @@ impl Server {
     }
 
     fn start(
-        listener: TcpListener,
+        incoming: impl wire::Incoming,
+        limits: wire::Limits,
+        addr: SocketAddrV4,
         identity: Identity,
         destination: Arc<dyn Destination>,
         invite: String,
     ) -> io::Result<Self> {
-        let addr = listener.local_addr()?;
         let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
         let payload = format!("nearside:1:{}:{}:{pin}:{invite}", addr.ip(), addr.port());
         let image = QrCode::new(payload)
@@ -307,18 +361,22 @@ impl Server {
             ..Default::default()
         }));
         let expires = Instant::now() + TTL;
-        let worker = tokio::spawn(wire::listen(
-            listener,
-            tls,
-            identity,
+        let publishing = Arc::default();
+        let session = wire::Session {
+            limits,
+            identity: Mutex::new(identity),
             invite,
             expires,
-            panel.clone(),
+            panel: panel.clone(),
             destination,
-        ));
+            publishing: Arc::clone(&publishing),
+            slot: Default::default(),
+        };
+        let worker = tokio::spawn(wire::listen(incoming, tls, Arc::new(session)));
         Ok(Self {
             worker,
             panel,
+            publishing,
             qr,
             expires,
         })
@@ -353,6 +411,9 @@ impl Server {
         }
         if state.busy {
             return View::Busy;
+        }
+        if let Some(reason) = state.stopped {
+            return View::Stopped { reason };
         }
         if self.worker.is_finished() || (!state.paired && Instant::now() >= self.expires) {
             return View::Expired;
@@ -420,6 +481,11 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // A clipboard write that already started ends first. None can start afterwards.
+        let _publishing = self
+            .publishing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.panel.lock().unwrap().closed = true;
         self.worker.abort();
     }

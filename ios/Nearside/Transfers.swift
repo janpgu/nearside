@@ -9,6 +9,7 @@ final class Transfers: ObservableObject {
   enum Inbox {
     case checking, waiting, connected
     case incoming(PendingItem)
+    case unsupported(TransferError)
     case blocked(TransferError)
   }
 
@@ -29,10 +30,11 @@ final class Transfers: ObservableObject {
       // No usable address, credentials or keychain access in UI fixtures.
       if let scene = ProcessInfo.processInfo.environment["NEARSIDE_UI_TEST"] {
         peer = Peer(host: "", pin: "", token: "")
-        inbox =
-          scene == "incoming"
-          ? .incoming(PendingItem(id: 1, item: Item(kind: .text, size: 12)))
-          : .waiting
+        switch scene {
+        case "incoming": inbox = .incoming(PendingItem(id: 1, item: Item(kind: .text, size: 12)))
+        case "unsupported": inbox = .unsupported(.invalid)
+        default: inbox = .waiting
+        }
         return
       }
     #endif
@@ -56,9 +58,13 @@ final class Transfers: ObservableObject {
         try await withTaskCancellationHandler {
           try await socket.send(Request(action: "watch", token: pc.token).frame())
           while !Task.isCancelled {
-            let item = try await socket.nextOffer()
+            let preview = try await socket.nextOffer()
             try Task.checkCancellation()
-            inbox = item.map(Inbox.incoming) ?? .connected
+            switch preview {
+            case .idle: inbox = .connected
+            case .available(let item): inbox = .incoming(item)
+            case .unsupported(let error): inbox = .unsupported(error)
+            }
             backoff = 1
           }
         } onCancel: {
@@ -67,7 +73,7 @@ final class Transfers: ObservableObject {
       } catch {
         if Task.isCancelled { return }
         socket.close()
-        if let failure = error as? TransferError, failure != .network {
+        if let failure = error as? TransferError, failure.stopsObserving {
           inbox = .blocked(failure)
           return
         }
@@ -155,7 +161,7 @@ final class Transfers: ObservableObject {
       else { throw TransferError.invalid }
       code = digits
       status = "Only approve on your PC if both codes match."
-      _ = try await socket.reply("ok")
+      _ = try await socket.reply("ok", within: Limits.answer)
       try Task.checkCancellation()
       try Pairing.save(pc)
       peer = pc
@@ -191,7 +197,7 @@ final class Transfers: ObservableObject {
           throw error
         }
       } else {
-        let bytes = try await socket.read(item.size)
+        let bytes = try await socket.receive(item.size)
         try Task.checkCancellation()
         try Clipboard.write(item, data: bytes)
         status = "Copied to your clipboard."
@@ -211,12 +217,12 @@ final class Transfers: ObservableObject {
     status = "Connecting to Windows…"
     try await socket.send(Request(action: "put", token: pc.token, item: item).frame())
     status = "Approve on Windows to finish sending."
-    _ = try await socket.reply("ready")
+    _ = try await socket.reply("ready", within: Limits.answer)
     status = "Sending…"
     try await write(socket)
     status = "Confirming delivery…"
     do {
-      _ = try await socket.reply("ok")
+      _ = try await socket.reply("ok", within: Limits.answer)
     } catch {
       throw TransferError.unconfirmed
     }
@@ -227,7 +233,7 @@ final class Transfers: ObservableObject {
   func paste(_ provider: NSItemProvider) {
     start(.paste) { [self] in
       let (kind, bytes) = try await Clipboard.readPaste(provider)
-      try await send(Item(kind: kind, size: bytes.count)) { try await $0.send(bytes) }
+      try await send(Item(kind: kind, size: bytes.count)) { try await $0.upload(bytes) }
     }
   }
 

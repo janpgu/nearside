@@ -33,6 +33,16 @@ final class TransferUITests: XCTestCase {
   }
 
   @MainActor
+  func testUnsupportedOfferIsExplained() {
+    let app = XCUIApplication()
+    app.launchEnvironment["NEARSIDE_UI_TEST"] = "unsupported"
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Can’t receive this item"].waitForExistence(timeout: 15))
+    XCTAssertFalse(app.buttons["Files"].isEnabled)
+    XCTAssertTrue(app.buttons["Paired PC settings"].isEnabled)
+  }
+
+  @MainActor
   func testPendingClipboardSurvivesRotation() {
     continueAfterFailure = false
     let app = XCUIApplication()
