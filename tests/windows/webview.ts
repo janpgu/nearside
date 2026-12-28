@@ -40,8 +40,8 @@ async function testWindow() {
       ready = true;
     },
   );
-  // A slow WebView can take longer than the old fixed 600 ms to acquire
-  // the native writer and start encoding. Keep drawing until close.
+  // A slow WebView can take a while to acquire the native writer and start
+  // encoding. Keep drawing until close.
   for (let i = 0; !ready && i < 200; i++)
     await new Promise((resolve) => setTimeout(resolve, 50));
   if (!ready) {

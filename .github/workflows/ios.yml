@@ -29,8 +29,7 @@ permissions:
   contents: read
 
 jobs:
-  # macOS minutes cost ten times as much as Linux and are billed per started
-  # minute and job. Keep the short checks together and run the simulator last.
+  # Short checks share one job. The simulator starts only if they pass.
   companion:
     runs-on: macos-26
     timeout-minutes: 15

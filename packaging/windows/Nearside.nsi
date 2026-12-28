@@ -113,7 +113,7 @@ Section
   WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${REGKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
-  ; Retire only the credentials created by the 0.7.x clipboard experiment.
+  ; Remove the clipboard pairing files of version 0.7.
   ClearErrors
   Delete "$LOCALAPPDATA\Nearside\clipboard-phone.bin"
   Delete "$LOCALAPPDATA\Nearside\clipboard-host.bin"

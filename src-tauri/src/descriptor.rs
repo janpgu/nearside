@@ -123,7 +123,7 @@ const KEYBOARD_DESCRIPTOR: &[u8] = &[
 ];
 
 // Absolute mouse based on iPhone Use, Copyright (c) 2026 NewWave AI (MIT).
-// Append report 5 so the four existing IDs and GATT handles keep their meaning.
+// Report 5 comes last, so the IDs and GATT handles of paired phones stay valid.
 const ABSOLUTE_MOUSE: &[u8] = &[
     0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x05, // Mouse, ID 5
     0x09, 0x01, 0xa1, 0x00, // Pointer
