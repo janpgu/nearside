@@ -413,3 +413,25 @@ async fn cancelling_an_inflight_file_revokes_only_that_transfer_and_discards_par
         .offer(Offer::clipboard(Kind::Text, b"retry".to_vec()).unwrap())
         .unwrap();
 }
+
+#[test]
+fn prioritizes_the_active_adapter_without_guessing_from_the_prefix() {
+    let virtual_ip = Ipv4Addr::new(172, 23, 48, 1);
+    let home = Ipv4Addr::new(192, 168, 1, 160);
+    let office = Ipv4Addr::new(10, 0, 0, 1);
+    assert_eq!(
+        rank_addresses(vec![
+            (virtual_ip, false),
+            (office, false),
+            (home, true),
+            (Ipv4Addr::LOCALHOST, true),
+            (home, false),
+            (Ipv4Addr::new(8, 8, 8, 8), true),
+        ]),
+        vec![home, office, virtual_ip]
+    );
+    assert_eq!(
+        rank_addresses(vec![(office, false), (virtual_ip, true)]),
+        vec![virtual_ip, office]
+    );
+}

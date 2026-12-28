@@ -24,6 +24,19 @@ use tokio_rustls::{
 };
 
 pub const PORT: u16 = 48372;
+// Windows may also list virtual adapters. Prefer the active connection without
+// assuming that a specific private range belongs to the physical network.
+pub fn rank_addresses(mut adapters: Vec<(Ipv4Addr, bool)>) -> Vec<Ipv4Addr> {
+    adapters.sort_unstable_by_key(|&(ip, primary)| (!primary, ip));
+    let mut addresses = Vec::new();
+    for (ip, _) in adapters {
+        if ip.is_private() && !addresses.contains(&ip) {
+            addresses.push(ip);
+        }
+    }
+    addresses
+}
+
 const TTL: Duration = Duration::from_secs(90);
 
 #[derive(Serialize, Deserialize)]

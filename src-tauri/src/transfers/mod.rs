@@ -65,13 +65,27 @@ pub async fn transfer_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
     tauri::async_runtime::spawn_blocking(|| {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
             .map_err(|_| "Network information unavailable.")?;
-        let ips = crate::diagnostics::addresses();
+        use windows::Networking::Connectivity::NetworkInformation;
+        let primary = NetworkInformation::GetInternetConnectionProfile()
+            .and_then(|profile| profile.NetworkAdapter())
+            .and_then(|adapter| adapter.NetworkAdapterId())
+            .ok();
+        let ips = crate::diagnostics::ipv4_hosts().map(|hosts| {
+            hosts
+                .into_iter()
+                .map(|(ip, host)| {
+                    let adapter = host
+                        .IPInformation()
+                        .and_then(|info| info.NetworkAdapter())
+                        .and_then(|adapter| adapter.NetworkAdapterId())
+                        .ok();
+                    (ip, primary.is_some() && primary == adapter)
+                })
+                .collect()
+        });
         unsafe { RoUninitialize() };
-        let mut ips = ips.map_err(|_| "Cannot read network addresses.")?;
-        ips.retain(Ipv4Addr::is_private);
-        ips.sort_unstable();
-        ips.dedup();
-        Ok(ips)
+        let ips = ips.map_err(|_| "Cannot read network addresses.")?;
+        Ok(nearside::transfer::rank_addresses(ips))
     })
     .await
     .map_err(|_| "Network check interrupted.")?
