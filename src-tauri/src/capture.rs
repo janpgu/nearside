@@ -102,6 +102,12 @@ impl Recorder {
             .ok_or("Recording ended.")?;
         if let Some((mut file, name)) = run.output {
             file.flush().map_err(|_| "Cannot finish recording.")?;
+            // The first write can fail after creating the file.
+            if file.metadata().is_ok_and(|m| m.len() == 0) {
+                drop(file);
+                let _ = fs::remove_file(run.dir.join(name));
+                return Ok(None);
+            }
             Ok(Some(name))
         } else {
             Ok(None)
@@ -291,6 +297,16 @@ mod tests {
         assert!(name.ends_with(".mp4"));
         assert_eq!(fs::read(dir.join(name)).unwrap(), header);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_recording_with_nothing_written_is_not_reported_as_saved() {
+        let dir =
+            std::env::temp_dir().join(format!("nearside-empty-{}", getrandom::u64().unwrap()));
+        let mut recorder = Recorder::default();
+        let id = recorder.begin(dir.clone()).unwrap();
+        recorder.0.as_mut().unwrap().output = Some(create(&dir, "webm").unwrap());
+        assert_eq!(recorder.finish(&id), Ok(None));
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn recorder_keeps_one_stream_and_ignores_stale_writes() {

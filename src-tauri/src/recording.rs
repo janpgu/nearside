@@ -13,6 +13,9 @@ pub fn allow_close(recorder: &Recordings, window: &tauri::Window) -> bool {
         Close::Stop(_) | Close::Confirm => {}
     }
     // Never discard the tail automatically, even if the WebView hangs.
+    // SAFETY: The strings are static and null-terminated. The handle is either
+    // absent or belongs to `window`, which stays open while this handler for its
+    // close request runs on its own thread.
     unsafe {
         MessageBoxW(
             window.hwnd().ok(),

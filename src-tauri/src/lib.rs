@@ -12,6 +12,7 @@ pub mod input;
 pub mod link;
 pub mod listener;
 pub mod mcp;
+pub mod pcm;
 pub mod policy;
 pub mod recovery;
 pub mod reports;
