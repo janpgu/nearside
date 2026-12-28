@@ -23,7 +23,6 @@ export interface Status {
   } | null;
   display: (Display & { revision: number }) | null;
   monitor: Monitor | null;
-  bundled: boolean;
   stream: number | null;
   remembered: boolean;
   profileCount?: number;
@@ -93,9 +92,9 @@ export type Request =
   | { type: "edge"; side: "left" | "right"; token: number; revision: number }
   | { type: "videoFailed"; stream: number }
   | { type: "volume"; stream: number; percent: number }
-  | { type: "attach"; area: Area }
+  | { type: "startReceiver" }
   | {
-      type: "detach" | "blur" | "pause" | "disable" | "stopReceiver" | "forget";
+      type: "blur" | "pause" | "disable" | "stopReceiver" | "forget";
     }
   | { type: "bluetooth"; start: boolean }
   | { type: "enable"; ticket: number; settings: Settings }
@@ -107,7 +106,6 @@ export type Request =
 export const getStatus = () => invoke<Status>("status");
 export const request = (request: Request) =>
   invoke<void>("request", { request });
-export const launch = () => invoke<void>("launch");
 
 // WebView coordinates are CSS pixels. The picture and input mapper share physical client pixels.
 const px = (value: number) => Math.round(value * window.devicePixelRatio);

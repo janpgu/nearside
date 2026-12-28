@@ -1,17 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { area } from "./bridge";
 import { useConnection } from "./useConnection";
 import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
-import {
-  Settings as Gear,
-  Camera,
-  CircleHelp,
-  Link2,
-  Unlink,
-  Square,
-  X,
-} from "lucide-react";
+import { Settings as Gear, Camera, CircleHelp, Square, X } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
 import { useShortcuts } from "./Shortcuts";
 import { Preferences, useGestures } from "./Preferences";
@@ -66,11 +57,11 @@ export function App() {
   }, [notice]);
   const [mode, setMode] = useState(standardWindow);
   const changing = useRef(false);
-  const live = status.bundled && status.attached && status.stream !== null;
+  const live = status.attached && status.stream !== null;
   const compact = live && mode.compact;
   const agentBar = compact && !!status.agent?.access;
   const edge = useBorderlessControls(compact, agentBar);
-  const simple = status.bundled && !status.attached;
+  const simple = !status.attached;
   const takeShot = useCallback(async () => {
     if (shooting.current || !live || status.stream === null || !canvas.current)
       return;
@@ -141,13 +132,6 @@ export function App() {
     }
   });
 
-  function attach() {
-    send(
-      status.attached
-        ? { type: "detach" }
-        : { type: "attach", area: area(stage.current!) },
-    );
-  }
   const problem = error || status.error || "";
   const waiting =
     status.recovering || status.receiverPin !== null || status.stream !== null;
@@ -288,7 +272,7 @@ export function App() {
           <>
             <img src={logo} width={26} height={26} alt="" />
             <strong>Nearside</strong>
-            {status.bundled && !waiting && (
+            {!waiting && (
               <button
                 className="icon end"
                 title="Connection help"
@@ -298,7 +282,7 @@ export function App() {
                 <CircleHelp />
               </button>
             )}
-            {status.bundled && (!waiting || status.standby) && (
+            {(!waiting || status.standby) && (
               <button
                 className="icon"
                 aria-label="Preferences"
@@ -310,22 +294,15 @@ export function App() {
             )}
           </>
         )}
-        {status.bundled ? (
-          waiting && (
-            <button
-              className="disconnect icon"
-              aria-label={status.attached ? "Disconnect" : "Stop receiver"}
-              title={status.attached ? "Disconnect" : "Stop receiver"}
-              onClick={() => send({ type: "stopReceiver" })}
-            >
-              <Square />
-              <span>{status.attached ? "Disconnect" : "Stop receiver"}</span>
-            </button>
-          )
-        ) : (
-          <button className="end" disabled={armed} onClick={attach}>
-            {status.attached ? <Unlink /> : <Link2 />}
-            {status.attached ? "Detach" : "Attach UxPlay"}
+        {waiting && (
+          <button
+            className="disconnect icon"
+            aria-label={status.attached ? "Disconnect" : "Stop receiver"}
+            title={status.attached ? "Disconnect" : "Stop receiver"}
+            onClick={() => send({ type: "stopReceiver" })}
+          >
+            <Square />
+            <span>{status.attached ? "Disconnect" : "Stop receiver"}</span>
           </button>
         )}
       </header>
@@ -348,7 +325,6 @@ export function App() {
         {!status.attached && (
           <Welcome
             help={() => help.current?.showModal()}
-            bundled={status.bundled}
             standby={status.standby}
             recovering={status.recovering}
             pin={status.receiverPin}
@@ -386,7 +362,7 @@ export function App() {
       {status.attached && feedback && (
         <span className="sr-only">{feedback}</span>
       )}
-      {status.bundled && (live || !waiting || status.standby) && (
+      {(live || !waiting || status.standby) && (
         <Preferences
           key={live ? "live" : "idle"}
           panel={preferences}
@@ -398,7 +374,7 @@ export function App() {
           restoreFocus={focusMirror}
         />
       )}
-      {simple && status.bundled && (
+      {simple && (
         <dialog ref={help} aria-label="Connection help">
           <div className="help">
             <div className="size-title">

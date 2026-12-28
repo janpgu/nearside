@@ -67,7 +67,6 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.querySelector("#root")!);
   status = {
-    bundled: false,
     stream: null,
     display: null,
     monitor: null,
@@ -100,12 +99,17 @@ afterEach(() => {
 
 it("requires a mirror and a matching report before offering control", async () => {
   await render();
-  expect(button("Enable input").disabled).toBe(true);
-  status.attached = true;
-  status.bluetooth = true;
+  expect(document.querySelector('[aria-label="iPhone input"]')).toBeNull();
+  status.attached = status.bluetooth = true;
+  status.savedSettings = {
+    ratio: "full",
+    orientation: "portrait",
+    mode: "touch",
+  };
   status.available[3] = true;
   await tick();
-  expect(button("Enable input").disabled).toBe(true);
+  expect(button("Pair iPhone")).toBeTruthy();
+  expect(document.querySelector('[aria-label="iPhone input"]')).toBeNull();
   status.available[1] = true;
   await tick();
   expect(button("Enable input").disabled).toBe(false);
@@ -123,13 +127,18 @@ it("keeps local shortcuts local and stops on Esc", async () => {
   status.attached = true;
   status.bluetooth = true;
   status.available = [true, true, true, true, false];
+  status.savedSettings = {
+    mode: "touch",
+    ratio: "full",
+    orientation: "portrait",
+  };
   await render();
   press("a", "KeyA");
   expect(calls).not.toHaveBeenCalledWith("request", expect.anything());
   status.token = 3;
   await tick();
   expect(document.activeElement).toBe(stage());
-  press("c", "KeyC", true);
+  press("s", "KeyS", true);
   expect(calls).not.toHaveBeenCalledWith("request", expect.anything());
   press("a", "KeyA");
   expect(calls).toHaveBeenCalledWith("request", {
@@ -154,7 +163,7 @@ it("keeps local shortcuts local and stops on Esc", async () => {
   expect(button("Enable input").getAttribute("aria-checked")).toBe("false");
 });
 
-it("keeps external input settings through Esc and resets them for a new attachment", async () => {
+it("keeps approved settings through Esc and resets them for an unknown phone", async () => {
   status.attached = status.bluetooth = true;
   status.available = [true, true, true, true, false];
   status.activeSettings = {
@@ -162,6 +171,7 @@ it("keeps external input settings through Esc and resets them for a new attachme
     ratio: "full",
     orientation: "portrait",
   };
+  status.savedSettings = status.activeSettings;
   status.token = 4;
   await render();
   act(() => press("Escape", "Escape"));
@@ -173,12 +183,13 @@ it("keeps external input settings through Esc and resets them for a new attachme
       .value;
   expect(mode()).toBe("pointer");
   status.ticket++;
+  status.savedSettings = null;
   await tick();
-  expect(mode()).toBe("touch");
+  expect(mode()).toBe("precise");
 });
 
 it("uses the current phone settings even if the attachment ticket hasn't changed", async () => {
-  status.attached = status.bundled = true;
+  status.attached = true;
   await render();
   clickLabel("Control settings");
   const mode = () =>
@@ -198,7 +209,7 @@ it("uses the current phone settings even if the attachment ticket hasn't changed
 });
 
 it("keeps copy and paste on the focused phone and ignores transfer chords", async () => {
-  status.bundled = status.attached = status.bluetooth = true;
+  status.attached = status.bluetooth = true;
   status.available[3] = true;
   status.token = 8;
   await render();
@@ -241,7 +252,7 @@ it("pauses on blur and sends the activating click before the next status poll", 
     request: { type: "blur" },
   });
   expect(document.body.textContent).toContain("Input paused");
-  expect(button("Disable input").getAttribute("aria-checked")).toBe("true");
+  expect(button("Control").getAttribute("aria-checked")).toBe("true");
   calls.mockClear();
   press("a", "KeyA");
   stage().dispatchEvent(new WheelEvent("wheel", { deltaY: 30, bubbles: true }));
@@ -287,7 +298,6 @@ it("pauses on blur and sends the activating click before the next status poll", 
 });
 
 it("shows which input method the current display actually uses", async () => {
-  status.bundled = true;
   status.attached = true;
   status.bluetooth = true;
   status.available = [true, true, true, true, false];
@@ -327,16 +337,13 @@ it("never restores a session lost while paused", async () => {
   });
   press("a", "KeyA");
   expect(calls).not.toHaveBeenCalled();
-  expect(button("Enable input").disabled).toBe(true);
+  expect(button("Start Bluetooth")).toBeTruthy();
+  expect(document.querySelector('[aria-label="iPhone input"]')).toBeNull();
 });
 
-it("uses physical pixels for the DWM destination and click", async () => {
+it("uses physical pixels for clicks on the decoded picture", async () => {
   await render();
   stage().getBoundingClientRect = () => new DOMRect(0, 58, 580, 600);
-  button("Attach UxPlay").click();
-  expect(calls).toHaveBeenCalledWith("request", {
-    request: { type: "attach", area: { x: 0, y: 87, width: 870, height: 900 } },
-  });
   status.attached = true;
   status.token = 7;
   await tick();
@@ -360,15 +367,15 @@ it("uses physical pixels for the DWM destination and click", async () => {
 });
 
 it("starts the packaged receiver without asking for an executable path", async () => {
-  status.bundled = true;
   await render();
   act(() => button("Connect iPhone").click());
-  expect(calls).toHaveBeenLastCalledWith("launch");
+  expect(calls).toHaveBeenLastCalledWith("request", {
+    request: { type: "startReceiver" },
+  });
   expect(document.body.textContent).not.toContain("Start UxPlay…");
 });
 
 it("keeps the receiver code across retries, hides it on attach and clears it on exit", async () => {
-  status.bundled = true;
   status.receiverPin = "0042";
   await render();
   expect(stage().querySelector("output")?.textContent).toBe("0042");
@@ -394,7 +401,6 @@ it("keeps the receiver code across retries, hides it on attach and clears it on 
 });
 
 it("offers one connection action and lets the user forget saved control", async () => {
-  status.bundled = true;
   status.remembered = true;
   await render();
   expect(button("Attach UxPlay")).toBeUndefined();
@@ -409,7 +415,6 @@ it("offers one connection action and lets the user forget saved control", async 
 });
 
 it("shows the first decoded picture without attaching or sending input", async () => {
-  status.bundled = true;
   status.stream = 11;
   status.receiverPin = "1234";
   status.bluetooth = true;
@@ -617,7 +622,6 @@ it("shows the first decoded picture without attaching or sending input", async (
 });
 
 it("stops a bundled session if video decoding is unavailable", async () => {
-  status.bundled = true;
   status.receiverPin = "1234";
   status.stream = 1;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -633,7 +637,6 @@ it("stops a bundled session if video decoding is unavailable", async () => {
 });
 
 it("coalesces resize events and measures the final bounds without restarting input", async () => {
-  status.bundled = true;
   status.attached = true;
   status.bluetooth = true;
   status.available = [true, true, true, true, false];
@@ -667,7 +670,7 @@ it("coalesces resize events and measures the final bounds without restarting inp
 });
 
 it("requires the absolute mouse and aims in screen coordinates on a wide display", async () => {
-  status.bundled = status.bluetooth = status.attached = true;
+  status.bluetooth = status.attached = true;
   status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
   status.available = [true, true, true, true, false];
   await render();
@@ -737,7 +740,7 @@ it("requires the absolute mouse and aims in screen coordinates on a wide display
 it.each(["precise", "pointer"] as const)(
   "shows a sent release only for the active %s mode",
   async (mode) => {
-    status.bundled = status.bluetooth = status.attached = true;
+    status.bluetooth = status.attached = true;
     status.available = [true, true, true, true, true];
     status.token = 4;
     status.activeSettings = { mode, orientation: "portrait", ratio: "full" };
@@ -756,7 +759,7 @@ it.each(["precise", "pointer"] as const)(
 );
 
 it("sends a precise wheel turn at the scaled cursor position only while active", async () => {
-  status.bundled = status.bluetooth = status.attached = true;
+  status.bluetooth = status.attached = true;
   status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
   status.available = [false, false, false, false, true];
   status.activeSettings = {
@@ -802,7 +805,7 @@ it("sends a precise wheel turn at the scaled cursor position only while active",
 it.each(["blur", "Escape", "leave", "resize", "click"])(
   "cancels a queued Precise scroll on %s",
   async (action) => {
-    status.bundled = status.bluetooth = status.attached = true;
+    status.bluetooth = status.attached = true;
     status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
     status.available = [false, false, false, false, true];
     status.activeSettings = {
@@ -845,7 +848,7 @@ it.each(["blur", "Escape", "leave", "resize", "click"])(
 );
 
 it("pauses gestures while editing and applies settings to the active session only", async () => {
-  status.bundled = status.bluetooth = status.attached = true;
+  status.bluetooth = status.attached = true;
   status.available = [true, true, true, true, true];
   status.token = 9;
   status.activeSettings = {
@@ -896,7 +899,7 @@ it("pauses gestures while editing and applies settings to the active session onl
 });
 
 async function liveMirror() {
-  status.bundled = status.attached = true;
+  status.attached = true;
   status.stream = 12;
   status.token = 8;
   status.available = [true, true, true, true, true];
@@ -1537,7 +1540,6 @@ it("selects an audio endpoint for the next connection without restarting", async
 });
 
 it("checks configured builds at launch and periodically but waits for install consent", async () => {
-  status.bundled = true;
   status.updates = true;
   calls.mockImplementation(async (command) =>
     command === "status"
@@ -1592,7 +1594,6 @@ it("skips unchanged status renders and still responds to a new connection", asyn
   commit.mockClear();
   for (let i = 0; i < 10; i++) await tick();
   expect(commit).not.toHaveBeenCalled();
-  status.bundled = true;
   status.receiverPin = "1234";
   await tick();
   expect(commit).toHaveBeenCalled();
@@ -1600,7 +1601,6 @@ it("skips unchanged status renders and still responds to a new connection", asyn
 });
 
 it("offers a skippable guide with replay and leaves receiver startup explicit", async () => {
-  status.bundled = true;
   localStorage.removeItem("nearside.guide.completed");
   await render();
   expect(stage().textContent).toContain("Get connected");
@@ -1616,12 +1616,13 @@ it("offers a skippable guide with replay and leaves receiver startup explicit", 
     "Get connected",
   );
   act(() => button("Skip guide").click());
-  expect(calls).not.toHaveBeenCalledWith("launch");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: { type: "startReceiver" },
+  });
   localStorage.removeItem("nearside.guide.completed");
 });
 
 it("checks local readiness while keeping the receiver and code intact", async () => {
-  status.bundled = true;
   status.stream = 5;
   status.receiverPin = "4321";
   calls.mockImplementation(async (command) =>
@@ -1642,11 +1643,12 @@ it("checks local readiness while keeping the receiver and code intact", async ()
   expect(help.textContent).toContain("Turn on Bluetooth");
   expect(help.textContent).toContain("mirror without control");
   expect(stage().querySelector("output")?.textContent).toBe("4321");
-  expect(calls).not.toHaveBeenCalledWith("launch");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: { type: "startReceiver" },
+  });
 });
 
 it("distinguishes tray standby from timed recovery and lets the user stop it", async () => {
-  status.bundled = true;
   status.standby = status.recovering = true;
   status.receiverPin = "0421";
   await render();
@@ -1663,7 +1665,6 @@ it("distinguishes tray standby from timed recovery and lets the user stop it", a
   });
 });
 it("offers an explicit stop throughout recovery without issuing a new connect", async () => {
-  status.bundled = true;
   status.recovering = true;
   await render();
   expect(stage().textContent).toContain("Reconnecting");
@@ -1675,11 +1676,12 @@ it("offers an explicit stop throughout recovery without issuing a new connect", 
   expect(calls).toHaveBeenCalledWith("request", {
     request: { type: "stopReceiver" },
   });
-  expect(calls).not.toHaveBeenCalledWith("launch");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: { type: "startReceiver" },
+  });
 });
 
 it("keeps gesture preferences across launches and saves connection settings separately", async () => {
-  status.bundled = true;
   calls.mockImplementation(async (command) =>
     command === "status"
       ? structuredClone(status)

@@ -127,29 +127,6 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 - Alt+Tab out during a drag, type into a PC app, then click a digit in the mirror. Verify the drag ends, typing stays local and the digit registers exactly once. Repeat after Esc, Bluetooth loss, a second subscriber or ending mirroring. Verify that focus alone cannot restart a disabled session. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
 - Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps. For example, replace the sample frame counts in `./tests/windows/measure.ps1 -CameraFps 120 -ClickFrames 12,15,17,14` with your own to report nearest-rank median, p95 and peak milliseconds. This mode only needs frame counts. **Under 150 ms** is a goal.
 
-<details>
-<summary>Optional external receiver for development builds only (MSYS2 UCRT64)</summary>
-
-```bash
-pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,libplist,openssl,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav}
-git clone https://github.com/FDH2/UxPlay.git
-cd UxPlay
-git checkout --detach 026f9ba0a59d41002958e32f594c50d4be12c687
-cmake -S . -B build -G Ninja
-cmake --build build
-cd build
-```
-
-Use **Start UxPlay…** in an unbundled build and select `uxplay.exe`. This developer workflow uses a separate renderer and a Windows DWM thumbnail. It displays the PIN in the UxPlay console. Choose **Attach UxPlay**, **Start Bluetooth** and **Enable input** manually. Stop it with Ctrl+C. This revision includes mDNS discovery. Nearside looks for the UCRT64 runtime under the MSYS2 root when launching this build. If the receiver exits or you built elsewhere, run it directly in UCRT64 and use **Attach UxPlay**.
-
-```bash
-./uxplay.exe -n Nearside -nh -pin -key -nofreeze -vs d3d11videosink -vsync no
-```
-
-UxPlay manages its own pairing key and terminal output.
-
-</details>
-
 ## Architecture
 
 | Responsibility | Owner |
@@ -167,14 +144,16 @@ Keep blocking Windows operations outside the snapshot lock. A queued command has
 
 On Windows install Node.js 24, stable Rust with the MSVC toolchain and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-```sh
+Development and installed builds use the same patched UxPlay receiver. For live mirroring, copy the complete `receiver` directory once from a matching Nearside installation, or use the staged receiver from the [installer build](#build-the-windows-installer-on-linux). Repeat after receiver changes. Tests and frontend development work without it.
+
+```powershell
 npm ci
+New-Item -ItemType Directory -Force src-tauri/target/debug
+Copy-Item -Recurse -Force "$env:LOCALAPPDATA/Programs/Nearside/receiver" src-tauri/target/debug/
 npm run tauri dev
-# For a release, stop the dev process and run
-npm run tauri build -- --no-bundle
 ```
 
-The Windows executable is under `src-tauri/target/release`. The app uses a bundled frontend in release builds. The Vite server runs only for local development.
+For a standalone build, run `npm run tauri build -- --no-bundle` and place the same `receiver` directory beside the executable in `src-tauri/target/release`. Only development uses the Vite server.
 
 ```sh
 npm run format:check

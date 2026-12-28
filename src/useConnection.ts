@@ -1,7 +1,6 @@
 import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import {
   getStatus,
-  launch,
   request,
   type Settings,
   type Status,
@@ -17,7 +16,6 @@ const initial: Settings = {
 };
 
 const empty: Status = {
-  bundled: true,
   stream: null,
   display: null,
   monitor: null,
@@ -36,8 +34,6 @@ const empty: Status = {
   error: null,
 };
 
-const external: Settings = { ...initial, mode: "touch" };
-
 export function useConnection() {
   const [status, setStatus] = useState(empty);
   const stats = useMemo(
@@ -50,10 +46,7 @@ export function useConnection() {
   const stopVideo = useRef<(() => void) | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
 
-  const settings =
-    status.activeSettings ??
-    status.savedSettings ??
-    (status.bundled ? initial : external);
+  const settings = status.activeSettings ?? status.savedSettings ?? initial;
   const dispatch = useCallback((command: Request) => {
     if (
       command.type !== "input" &&
@@ -83,12 +76,6 @@ export function useConnection() {
       try {
         const next = await getStatus();
         if (active) {
-          // An external UxPlay window has no saved phone identity. Keep its
-          // chosen mode through Esc only for the lifetime of that attachment.
-          if (!next.bundled && next.ticket === previous.ticket) {
-            next.savedSettings =
-              previous.activeSettings ?? previous.savedSettings;
-          }
           // Status is a small, ordered JSON snapshot from Rust. Keep object
           // references stable when a poll reports no change.
           const snapshot = JSON.stringify(next);
@@ -167,8 +154,8 @@ export function useConnection() {
 
   function connect() {
     setError("");
-    setStarting(status.bundled);
-    void launch().catch((e: unknown) => {
+    setStarting(true);
+    void request({ type: "startReceiver" }).catch((e: unknown) => {
       setStarting(false);
       setError(String(e));
     });

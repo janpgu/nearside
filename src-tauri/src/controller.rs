@@ -37,7 +37,6 @@ use windows::Win32::{
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    bundled: bool,
     receiver_pin: Option<String>,
     pub stream: Option<u64>,
     pub recovering: bool,
@@ -88,7 +87,6 @@ pub struct Controller {
 impl Controller {
     pub fn start(window: HWND) -> Self {
         let shared = Arc::new(Shared::default());
-        shared.snapshot.lock().unwrap().status.bundled = cfg!(feature = "bundled-receiver");
         let (finished, stopped) = mpsc::channel();
         let state = shared.clone();
         let handle = window.0 as isize;
@@ -182,7 +180,7 @@ impl Controller {
 
     pub fn live_stream(&self) -> Option<u64> {
         let snapshot = self.shared.snapshot.lock().unwrap();
-        if !snapshot.status.attached || !snapshot.status.bundled {
+        if !snapshot.status.attached {
             return None;
         }
         snapshot.video.as_ref()?.sender()?;
@@ -211,7 +209,7 @@ impl Controller {
     }
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
-        request.interrupt(&self.shared.gate, cfg!(feature = "bundled-receiver"));
+        request.interrupt(&self.shared.gate);
         if matches!(
             request,
             Request::Disable
@@ -402,7 +400,7 @@ impl Worker {
     fn start_receiver(&mut self, bluetooth: bool, restore: bool) -> Result<(), String> {
         // Establish a fresh baseline after an explicit stop or a network move.
         self.network.poll(true);
-        self.receiver = Some(receiver::start_bundled()?);
+        self.receiver = Some(receiver::start()?);
         self.status.ticket += 1;
         self.status.stream = Some(self.status.ticket);
         if restore && self.profiles.count() > 0 {
@@ -504,13 +502,6 @@ impl Worker {
                 self.status.error = failure;
                 return;
             }
-        }
-        if self.mirror.as_ref().is_some_and(|m| !m.current()) {
-            self.stop(gate);
-            self.mirror = None;
-            self.status.ticket += 1;
-            self.status.error =
-                Some("Receiver changed. Restore the video and attach again.".into());
         }
         let Some(bluetooth) = &mut self.bluetooth else {
             return;
@@ -627,10 +618,7 @@ impl Worker {
             Request::Layout { area, viewport, .. } => {
                 self.restore.changed(Instant::now());
                 if let Some(m) = &mut self.mirror {
-                    if let Err(e) = m.layout(area, viewport) {
-                        self.mirror = None;
-                        return Err(e);
-                    }
+                    m.layout(area, viewport);
                     // dispatch paused the gesture before the mapping changed.
                     if let Some(session) = &mut self.session {
                         session.remap(m.preview);
@@ -647,7 +635,7 @@ impl Worker {
                 }
             }
             Request::Standby(enabled) => {
-                if self.status.bundled && self.mirror.is_none() {
+                if self.mirror.is_none() {
                     if enabled && self.receiver.is_none() && self.recovery.is_none() {
                         self.recovery = Some(Recovery::standby(Instant::now()));
                     } else if !enabled && self.recovery.as_ref().is_some_and(Recovery::is_standby) {
@@ -657,7 +645,7 @@ impl Worker {
                 }
             }
             Request::StartReceiver => {
-                if !self.status.bundled || self.mirror.is_some() || self.receiver.is_some() {
+                if self.receiver.is_some() {
                     return Err("Receiver cannot start in this state.".into());
                 }
                 self.recovery = None;
@@ -748,17 +736,6 @@ impl Worker {
                 self.profiles = next;
                 self.status.ticket += 1;
             }
-            Request::Attach { .. } | Request::Detach if self.status.bundled => {
-                return Err("External windows are disabled.".into());
-            }
-            Request::Attach { area } => {
-                self.mirror = Some(Mirror::attach(window, area)?);
-                self.status.ticket += 1;
-            }
-            Request::Detach => {
-                self.mirror = None;
-                self.status.ticket += 1;
-            }
             Request::Bluetooth { start } => {
                 self.link_retry = None;
                 if let Some(recovery) = &mut self.recovery {
@@ -777,7 +754,7 @@ impl Worker {
                 self.restore.cancel();
                 self.refresh(gate);
                 let Some(mirror) = &self.mirror else {
-                    return Err("Attach the video first.".into());
+                    return Err("Wait for the first frame.".into());
                 };
                 if self.session.is_some()
                     || !gate.allows(stamp, mirror.focused(), false)
@@ -790,9 +767,7 @@ impl Worker {
                     );
                 }
                 let preview = mirror.preview;
-                if self.status.bundled {
-                    self.remember(settings)?;
-                }
+                self.remember(settings)?;
                 self.session = Some(Session::new(stamp, settings, preview));
             }
             Request::Reverse { ticket } | Request::Configure { ticket, .. } => {
@@ -803,7 +778,7 @@ impl Worker {
                 if self.status.ticket != ticket
                     || session.stamp != stamp
                     || !gate.allows(stamp, mirror.focused(), false)
-                    || (self.status.bundled && self.saved_settings().is_none())
+                    || self.saved_settings().is_none()
                 {
                     return Ok(());
                 }
@@ -824,9 +799,7 @@ impl Worker {
                     settings
                 };
                 let preview = mirror.preview;
-                if self.status.bundled {
-                    self.remember(settings)?;
-                }
+                self.remember(settings)?;
                 if let Some(session) = &mut self.session {
                     session.settings = settings;
                     session.remap(preview);
@@ -840,7 +813,6 @@ impl Worker {
             }
             Request::Edge { token, side, .. } => {
                 if let (Some(s), Some(mirror)) = (&self.session, &self.mirror)
-                    && self.status.bundled
                     && token == stamp.token
                     && stamp == s.stamp
                     && let Some(picture) = s.idle_pointer()
@@ -890,11 +862,8 @@ impl Worker {
     }
 
     fn run(mut self, window: HWND, shared: &Shared) {
-        self.status.bundled = cfg!(feature = "bundled-receiver");
-        if self.status.bundled {
-            self.profiles = Profiles::load();
-            self.network.observe();
-        }
+        self.profiles = Profiles::load();
+        self.network.observe();
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
@@ -973,8 +942,7 @@ impl Worker {
                 self.status.attached,
                 self.status.recovering && !self.status.standby,
             );
-            if self.status.bundled
-                && !explicit_stop
+            if !explicit_stop
                 && let Some(message) = previous.message(next)
                 && unsafe { GetForegroundWindow() } != window
             {
@@ -989,8 +957,7 @@ impl Worker {
         self.status.standby = self.recovery.as_ref().is_some_and(Recovery::is_standby);
         self.status.recovering = self.recovery.is_some();
         self.status.attached = self.mirror.is_some();
-        self.status.layout_pending =
-            self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
+        self.status.layout_pending = self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
         self.status.profile_count = self.profiles.count();
         self.status.remembered = self.profiles.count() > 0;
         self.status.saved_settings = self.saved_settings();
