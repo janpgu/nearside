@@ -151,62 +151,70 @@ struct TransfersView: View {
     }
   }
 
+  private func transferCards(width: CGFloat) -> some View {
+    let columns = layout(width: width)
+    return VStack(spacing: 16) {
+      if model.busy || !model.status.isEmpty { activity.id("activity") }
+      columns {
+        if model.peer == nil { pairing } else { actions }
+      }.disabled(model.busy)
+      if model.peer != nil { settings.disabled(model.busy) }
+    }
+    .frame(maxWidth: 900)
+    .padding(16)
+    .frame(maxWidth: .infinity)
+  }
+
+  private var content: some View {
+    GeometryReader { proxy in
+      ScrollViewReader { reader in
+        ScrollView { transferCards(width: proxy.size.width) }
+          .onChange(of: model.status) { _, _ in reader.scrollTo("activity", anchor: .top) }
+      }
+    }
+  }
+
   var body: some View {
     NavigationStack {
-      GeometryReader { proxy in
-        ScrollViewReader { reader in
-          ScrollView {
-            VStack(spacing: 16) {
-              if model.busy || !model.status.isEmpty { activity.id("activity") }
-              layout(width: proxy.size.width) {
-                if model.peer == nil { pairing } else { actions }
-              }.disabled(model.busy)
-              if model.peer != nil { settings.disabled(model.busy) }
-            }
-            .frame(maxWidth: 900)
-            .padding(16)
-            .frame(maxWidth: .infinity)
+      content
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Nearside")
+        .scrollDismissesKeyboard(.immediately)
+        .confirmationDialog("Remove this pairing?", isPresented: $forgetting) {
+          Button("Forget PC", role: .destructive) { model.forget() }
+        }
+        .sheet(isPresented: $scan) {
+          NavigationStack {
+            Scanner { raw in
+              scan = false
+              if let raw { model.pair(raw) } else { model.status = "Unable to start the camera." }
+            }.toolbar { Button("Cancel") { scan = false } }
           }
-          .onChange(of: model.status) { _, _ in reader.scrollTo("activity", anchor: .top) }
         }
-      }
-      .background(Color(uiColor: .systemGroupedBackground))
-      .navigationBarTitleDisplayMode(.inline)
-      .navigationTitle("Nearside")
-      .scrollDismissesKeyboard(.immediately)
-      .confirmationDialog("Remove this pairing?", isPresented: $forgetting) {
-        Button("Forget PC", role: .destructive) { model.forget() }
-      }
-      .sheet(isPresented: $scan) {
-        NavigationStack {
-          Scanner { raw in
-            scan = false
-            if let raw { model.pair(raw) } else { model.status = "Unable to start the camera." }
-          }.toolbar { Button("Cancel") { scan = false } }
+        .sheet(item: $model.export) { file in ExportSheet(file: file).onDisappear { file.remove() }
         }
-      }
-      .sheet(item: $model.export) { file in ExportSheet(file: file).onDisappear { file.remove() } }
-      .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-        switch result {
-        case .success(let url): model.sendFile(url)
-        case .failure:
-          model.recovery = .file
-          model.status = "Unable to open the selected file."
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+          switch result {
+          case .success(let url): model.sendFile(url)
+          case .failure:
+            model.recovery = .file
+            model.status = "Unable to open the selected file."
+          }
         }
-      }
-      .photosPicker(
-        isPresented: $choosingPhoto, selection: $photo,
-        matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
-      )
-      .onChange(of: photo) { _, value in
-        if let value {
-          photo = nil
-          model.sendPhoto(value)
+        .photosPicker(
+          isPresented: $choosingPhoto, selection: $photo,
+          matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+        )
+        .onChange(of: photo) { _, value in
+          if let value {
+            photo = nil
+            model.sendPhoto(value)
+          }
         }
-      }
-      .onChange(of: phase) { _, value in
-        if value == .background { model.cancel() }
-      }
+        .onChange(of: phase) { _, value in
+          if value == .background { model.cancel() }
+        }
     }
   }
 }
