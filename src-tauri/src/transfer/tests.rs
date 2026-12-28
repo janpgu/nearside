@@ -39,11 +39,15 @@ type Stream = TlsStream<TcpStream>;
 
 impl Client {
     async fn start(identity: Identity, destination: Arc<Desktop>) -> (Server, Self) {
-        Self::start_with(identity, destination, |listener| listener).await
+        Self::start_with(identity, destination, wire::Limits::default(), |listener| {
+            listener
+        })
+        .await
     }
     async fn start_with<I: wire::Incoming>(
         identity: Identity,
         destination: Arc<Desktop>,
+        limits: wire::Limits,
         incoming: impl FnOnce(TcpListener) -> I,
     ) -> (Server, Self) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -60,6 +64,7 @@ impl Client {
             .with_no_client_auth();
         let server = Server::start(
             incoming(listener),
+            limits,
             local,
             identity,
             destination,
@@ -578,10 +583,12 @@ impl wire::Incoming for Unreliable {
 async fn listener_survives_transient_accept_errors() {
     let mut errors = vec![io::ErrorKind::ConnectionReset; 20];
     errors.extend([io::ErrorKind::OutOfMemory; 2]);
-    let (server, client) = Client::start_with(paired(), Arc::default(), |listener| Unreliable {
-        listener,
-        errors,
-    })
+    let (server, client) = Client::start_with(
+        paired(),
+        Arc::default(),
+        wire::Limits::default(),
+        |listener| Unreliable { listener, errors },
+    )
     .await;
     let mut stream = client
         .request(json!({"action":"get","token":token()}))
@@ -601,10 +608,15 @@ async fn persistent_accept_errors_stop_with_a_reason_instead_of_expiring() {
     assert_eq!(pauses.len(), 7);
     assert!(pauses.is_sorted() && !pauses[0].is_zero());
 
-    let (server, _client) = Client::start_with(paired(), Arc::default(), |listener| Unreliable {
-        listener,
-        errors: vec![io::ErrorKind::OutOfMemory; 8],
-    })
+    let (server, _client) = Client::start_with(
+        paired(),
+        Arc::default(),
+        wire::Limits::default(),
+        |listener| Unreliable {
+            listener,
+            errors: vec![io::ErrorKind::OutOfMemory; 8],
+        },
+    )
     .await;
     server
         .offer(Offer::clipboard(Kind::Text, b"secret".to_vec()).unwrap())
@@ -617,4 +629,79 @@ async fn persistent_accept_errors_stop_with_a_reason_instead_of_expiring() {
     .await
     .unwrap();
     assert!(server.panel.lock().unwrap().offer.is_none());
+}
+
+#[test]
+fn the_overall_limit_grows_with_the_item() {
+    let limits = wire::Limits::default();
+    assert_eq!(limits.content(1).as_secs(), 300);
+    assert_eq!(limits.content(256 * 1024 * 1024).as_secs(), 300 + 4096);
+}
+
+#[tokio::test]
+async fn authenticated_peers_are_cut_off_when_they_stall_or_trickle() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Desktop {
+        directory: Some(dir.path().into()),
+        ..Default::default()
+    });
+    let brief = Duration::from_millis(300);
+    let limits = wire::Limits {
+        idle: brief,
+        confirm: brief,
+        ..Default::default()
+    };
+    let (server, client) = Client::start_with(paired(), pc.clone(), limits, |l| l).await;
+    let stalled = |s: &View| matches!(s, View::Ready{message:Some(m), ..} if m.contains("stopped responding"));
+    for (kind, name) in [("file", Some("video.mov")), ("text", None)] {
+        let mut stream = client.request(json!({"action":"put","token":token(),"item":{"kind":kind,"name":name,"size":200_000}})).await;
+        let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        // Waiting for consent does not count against the transfer.
+        tokio::time::sleep(brief * 2).await;
+        server.answer(id, true).unwrap();
+        assert_eq!(read(&mut stream).await["status"], "ready");
+        stream.write_all(&[5; 100_000]).await.unwrap();
+        wait(&server, stalled).await;
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        assert!(pc.copied.lock().unwrap().is_empty());
+    }
+    // Collects the item but never confirms it.
+    server
+        .offer(Offer::clipboard(Kind::Text, b"hello".to_vec()).unwrap())
+        .unwrap();
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut stream).await["status"], "item");
+    wait(&server, stalled).await;
+
+    // Each chunk arrives in time, but the whole item does not.
+    let limits = wire::Limits {
+        grace: brief,
+        ..Default::default()
+    };
+    let (server, client) = Client::start_with(paired(), pc.clone(), limits, |l| l).await;
+    let mut stream = client
+        .request(json!({"action":"put","token":token(),"item":{"kind":"text","size":60_000}}))
+        .await;
+    let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+    else {
+        unreachable!()
+    };
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut stream).await["status"], "ready");
+    let trickle = async {
+        while stream.write_all(b"x").await.is_ok() && stream.flush().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        _ = trickle => {},
+        _ = wait(&server, stalled) => {},
+    }
+    wait(&server, stalled).await;
+    assert!(pc.copied.lock().unwrap().is_empty());
 }

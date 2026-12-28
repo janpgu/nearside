@@ -36,7 +36,7 @@ struct Interop {
     let reply = try await socket.reply("item")
     guard let item = reply.item, item.kind == .text else { throw TransferError.invalid }
     try item.validate()
-    let bytes = try await socket.read(item.size)
+    let bytes = try await socket.receive(item.size)
     precondition(bytes == Data("Grüezi 👋".utf8))
     try await socket.send(Request(action: "done").frame())
 
@@ -47,7 +47,7 @@ struct Interop {
       action: "put", token: peer.token, item: Item(kind: .text, size: text.count))
     try await clipboard.send(request.frame())
     _ = try await clipboard.reply("ready")
-    try await clipboard.send(text)
+    try await clipboard.upload(text)
     _ = try await clipboard.reply("ok")
 
     let file = URL(fileURLWithPath: CommandLine.arguments[3])
@@ -64,5 +64,14 @@ struct Interop {
     }
     precondition(percent == 100)
     _ = try await movie.reply("ok")
+
+    // An authenticated PC that goes silent while content is due is cut off.
+    let silent = Channel(peer: peer, port: port, idle: 1)
+    try await silent.send(Request(action: "watch", token: peer.token).frame())
+    _ = try await silent.nextOffer()
+    do {
+      _ = try await silent.receive(1024)
+      fatalError("A silent PC was not cut off")
+    } catch TransferError.network { silent.close() }
   }
 }

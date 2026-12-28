@@ -12,6 +12,16 @@ struct FileProgress {
   }
 }
 
+// Seconds to wait in each phase. The desktop uses the same limits for content.
+enum Limits {
+  // Moving one chunk of content, or a reply that needs nobody's approval
+  static let idle: TimeInterval = 30
+  // The PC allows 90 seconds for consent. Confirming delivery can include buffered data.
+  static let answer: TimeInterval = 120
+
+  static func content(_ size: Int) -> TimeInterval { 300 + TimeInterval(size / 65536) }
+}
+
 enum TransferError: LocalizedError {
   case invitation, invalid, tooLarge, denied, declined, empty, network, storage, unsupported
   case address, localNetwork, identity, file, unconfirmed

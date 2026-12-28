@@ -41,6 +41,63 @@ impl Failures {
     }
 }
 
+/// Bounds for each phase of a connection. Consent has its own limit in `Session::approve`.
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    /// Handshake and first request, before the peer is authenticated
+    pub(super) setup: Duration,
+    /// Moving one chunk of content
+    pub(super) idle: Duration,
+    /// Confirming delivery, which can include data still buffered by the network
+    pub(super) confirm: Duration,
+    /// Fixed part of the limit for all content of an item
+    pub(super) grace: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            setup: Duration::from_secs(5),
+            idle: Duration::from_secs(30),
+            confirm: Duration::from_secs(120),
+            grace: Duration::from_secs(300),
+        }
+    }
+}
+
+impl Limits {
+    /// A peer that keeps trickling data still has to average 64 KiB/s after the grace period.
+    pub(super) fn content(&self, size: u64) -> Duration {
+        self.grace + Duration::from_secs(size / 65536)
+    }
+}
+
+/// Copies exactly `total` bytes. Fails when a chunk stalls or the whole copy takes too long.
+async fn copy(
+    source: &mut (impl AsyncRead + Unpin),
+    target: &mut (impl AsyncWrite + Unpin),
+    total: u64,
+    limits: &Limits,
+    mut progress: impl FnMut(u64),
+) -> io::Result<()> {
+    timeout(limits.content(total), async {
+        let mut buffer = vec![0; total.min(65536) as usize];
+        let mut sent = 0;
+        while sent < total {
+            let count = buffer.len().min((total - sent) as usize);
+            timeout(limits.idle, async {
+                source.read_exact(&mut buffer[..count]).await?;
+                target.write_all(&buffer[..count]).await
+            })
+            .await??;
+            sent += count as u64;
+            progress(sent);
+        }
+        timeout(limits.idle, target.flush()).await?
+    })
+    .await?
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
@@ -67,9 +124,13 @@ async fn read(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Request> {
 
 async fn reply(stream: &mut (impl AsyncWrite + Unpin), message: Value) -> io::Result<()> {
     let bytes = serde_json::to_vec(&message)?;
-    stream.write_u32(bytes.len() as u32).await?;
-    stream.write_all(&bytes).await?;
-    stream.flush().await
+    // A peer that stops reading can block even a short reply.
+    timeout(Duration::from_secs(5), async {
+        stream.write_u32(bytes.len() as u32).await?;
+        stream.write_all(&bytes).await?;
+        stream.flush().await
+    })
+    .await?
 }
 
 fn token_hash(token: &str) -> io::Result<[u8; 32]> {
@@ -85,6 +146,7 @@ fn authenticated(identity: &Identity, token: &str) -> bool {
 }
 
 struct Session {
+    limits: Limits,
     identity: Identity,
     invite: String,
     expires: Instant,
@@ -94,6 +156,7 @@ struct Session {
 
 pub(super) async fn listen(
     mut incoming: impl Incoming,
+    limits: Limits,
     tls: TlsAcceptor,
     identity: Identity,
     invite: String,
@@ -105,6 +168,7 @@ pub(super) async fn listen(
     // Dropping the listener cancels its observer as well.
     let mut observer = tokio::task::JoinSet::new();
     let mut session = Session {
+        limits,
         identity,
         invite,
         expires,
@@ -147,7 +211,7 @@ pub(super) async fn listen(
             let request = read(&mut stream).await?;
             Ok::<_, io::Error>((stream, request))
         };
-        let Some((mut stream, request)) = timeout(Duration::from_secs(5), accept)
+        let Some((mut stream, request)) = timeout(limits.setup, accept)
             .await
             .ok()
             .and_then(Result::ok)
@@ -168,11 +232,7 @@ pub(super) async fn listen(
             observer.spawn(watch_offers(stream, session.panel.clone(), changes));
             continue;
         }
-        let result = timeout(
-            Duration::from_secs(300),
-            session.handle(&mut stream, request),
-        )
-        .await;
+        let result = session.handle(&mut stream, request).await;
         {
             let mut state = session.panel.lock().unwrap();
             if state.busy {
@@ -180,9 +240,12 @@ pub(super) async fn listen(
                 state.prompt = None;
                 state.progress = None;
                 state.message = Some(match result {
-                    Ok(Ok(message)) => message,
-                    Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                    Ok(message) => message,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                         "Transfer cancelled. Select the item again to retry.".into()
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                        "Your device stopped responding. Check both devices and try again.".into()
                     }
                     _ => "Transfer interrupted. Check both devices and try again.".into(),
                 });
@@ -217,7 +280,7 @@ async fn watch_offers(
                 None => (json!({"status":"idle"}), heartbeat),
             }
         };
-        timeout(Duration::from_secs(5), reply(&mut stream, message)).await??;
+        reply(&mut stream, message).await?;
         tokio::select! {
             _ = stream.read_u8() => return Ok(()),
             _ = changes.changed() => {},
@@ -325,15 +388,26 @@ impl Session {
                 };
                 reply(stream, json!({"status":"item","item":offer.item})).await?;
                 match offer.contents {
-                    Contents::Clipboard(bytes) => stream.write_all(&bytes).await?,
+                    Contents::Clipboard(bytes) => {
+                        copy(
+                            &mut bytes.as_slice(),
+                            stream,
+                            offer.item.size,
+                            &self.limits,
+                            |_| {},
+                        )
+                        .await?
+                    }
                     Contents::File(file) => {
                         let mut source = tokio::fs::File::from_std(file);
                         self.copy_file(&mut source, stream, offer.item.size, false)
                             .await?;
                     }
                 }
-                stream.flush().await?;
-                if !matches!(read(stream).await?, Request::Done) {
+                if !matches!(
+                    timeout(self.limits.confirm, read(stream)).await??,
+                    Request::Done
+                ) {
                     return Err(invalid());
                 }
                 Ok("Received on iPhone.".into())
@@ -376,20 +450,11 @@ impl Session {
             receiving,
             cancel,
         });
-        let copy = async {
-            let mut buffer = vec![0; 65536];
-            let mut sent = 0;
-            while sent < total {
-                let count = buffer.len().min((total - sent) as usize);
-                source.read_exact(&mut buffer[..count]).await?;
-                target.write_all(&buffer[..count]).await?;
-                sent += count as u64;
-                if let Some(progress) = self.panel.lock().unwrap().progress.as_mut() {
-                    progress.sent = sent;
-                }
+        let copy = copy(source, target, total, &self.limits, |sent| {
+            if let Some(progress) = self.panel.lock().unwrap().progress.as_mut() {
+                progress.sent = sent;
             }
-            target.flush().await
-        };
+        });
         tokio::select! {
             biased;
             _ = stopped => return Err(io::ErrorKind::Interrupted.into()),
@@ -425,8 +490,8 @@ impl Session {
             temp.persist_noclobber(path).map_err(|e| e.error)?;
             return Ok("Saved in Downloads → Nearside.".into());
         }
-        let mut bytes = vec![0; item.size as usize];
-        stream.read_exact(&mut bytes).await?;
+        let mut bytes = Vec::with_capacity(item.size as usize);
+        copy(stream, &mut bytes, item.size, &self.limits, |_| {}).await?;
         if item.kind == Kind::Text && (bytes.contains(&0) || std::str::from_utf8(&bytes).is_err()) {
             return Err(invalid());
         }

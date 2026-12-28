@@ -323,6 +323,7 @@ impl Server {
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         Self::start(
             listener,
+            wire::Limits::default(),
             addr,
             identity,
             destination,
@@ -332,6 +333,7 @@ impl Server {
 
     fn start(
         incoming: impl wire::Incoming,
+        limits: wire::Limits,
         addr: SocketAddrV4,
         identity: Identity,
         destination: Arc<dyn Destination>,
@@ -352,6 +354,7 @@ impl Server {
         let expires = Instant::now() + TTL;
         let worker = tokio::spawn(wire::listen(
             incoming,
+            limits,
             tls,
             identity,
             invite,

@@ -161,7 +161,7 @@ final class Transfers: ObservableObject {
       else { throw TransferError.invalid }
       code = digits
       status = "Only approve on your PC if both codes match."
-      _ = try await socket.reply("ok")
+      _ = try await socket.reply("ok", within: Limits.answer)
       try Task.checkCancellation()
       try Pairing.save(pc)
       peer = pc
@@ -197,7 +197,7 @@ final class Transfers: ObservableObject {
           throw error
         }
       } else {
-        let bytes = try await socket.read(item.size)
+        let bytes = try await socket.receive(item.size)
         try Task.checkCancellation()
         try Clipboard.write(item, data: bytes)
         status = "Copied to your clipboard."
@@ -217,12 +217,12 @@ final class Transfers: ObservableObject {
     status = "Connecting to Windows…"
     try await socket.send(Request(action: "put", token: pc.token, item: item).frame())
     status = "Approve on Windows to finish sending."
-    _ = try await socket.reply("ready")
+    _ = try await socket.reply("ready", within: Limits.answer)
     status = "Sending…"
     try await write(socket)
     status = "Confirming delivery…"
     do {
-      _ = try await socket.reply("ok")
+      _ = try await socket.reply("ok", within: Limits.answer)
     } catch {
       throw TransferError.unconfirmed
     }
@@ -233,7 +233,7 @@ final class Transfers: ObservableObject {
   func paste(_ provider: NSItemProvider) {
     start(.paste) { [self] in
       let (kind, bytes) = try await Clipboard.readPaste(provider)
-      try await send(Item(kind: kind, size: bytes.count)) { try await $0.send(bytes) }
+      try await send(Item(kind: kind, size: bytes.count)) { try await $0.upload(bytes) }
     }
   }
 

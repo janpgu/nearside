@@ -106,6 +106,7 @@ struct Tests {
     }
     precondition(TransferError.identity.stopsObserving)
     precondition(!TransferError.network.stopsObserving)
+    precondition(Limits.content(1) == 300 && Limits.content(256 * 1024 * 1024) == 4396)
     print("Companion protocol tests passed")
   }
 }
