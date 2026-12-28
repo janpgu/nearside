@@ -270,7 +270,8 @@ def source_archive():
             "uxplay.patch",
         ):
             archive.write(HERE / name, f"packaging/windows/{name}")
-        archive.write(REPO / "README.md", "README.md")
+        for name in ("README.md", "docs/releasing.md"):
+            archive.write(REPO / name, name)
 
 
 def installer():
