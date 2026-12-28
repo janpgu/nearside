@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 // Match IceScreenTouch's single-finger timing without delaying a drag or a safety release.
 const MIN_HOLD: Duration = Duration::from_millis(70);
 const MIN_GAP: Duration = Duration::from_millis(25);
+// One pointer move covers about 1,000 pixels at most, so that a release never
+// waits behind an unbounded run of reports.
+const MAX_MOTION: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -308,17 +311,19 @@ impl Session {
                         *last = at;
                     }
                 } else if self.settings.mode == Mode::Pointer {
-                    if let Some(prev) = self.last.replace(point) {
-                        out.send(
-                            Report::Mouse,
-                            &reports::mouse(
-                                point.x - prev.x,
-                                point.y - prev.y,
-                                0,
-                                self.held.is_some(),
-                            ),
-                            false,
-                        )?;
+                    let Some(mut last) = self.last else {
+                        self.last = Some(point);
+                        return Ok(());
+                    };
+                    let down = self.held.is_some();
+                    let steps = reports::motion(point.x - last.x, point.y - last.y);
+                    for (dx, dy) in steps.take(MAX_MOTION) {
+                        // The transport checks focus and the stamp before each report.
+                        out.send(Report::Mouse, &reports::mouse(dx, dy, 0, down), false)?;
+                        // The next move picks up whatever this one did not cover.
+                        last.x += dx;
+                        last.y += dy;
+                        self.last = Some(last);
                     }
                 } else if self.held.is_some() {
                     self.contact(out, at)?;
@@ -1179,6 +1184,108 @@ mod tests {
             *out.0.borrow(),
             [[1, 0, 0, 0], [1, 2, 255, 0], [0, 0, 0, 0]]
         );
+    }
+
+    fn wide_pointer_session() -> Session {
+        let mut s = session();
+        s.settings.mode = Mode::Pointer;
+        s.remap(Rect {
+            x: 0,
+            y: 0,
+            width: 3001,
+            height: 2001,
+        });
+        s
+    }
+
+    fn move_to(x: i32, y: i32) -> Input {
+        Input::Move {
+            point: Point { x, y },
+        }
+    }
+
+    #[test]
+    fn fast_pointer_motion_continues_in_further_reports() {
+        let mut s = wide_pointer_session();
+        let out = Sink::default();
+        s.handle(move_to(0, 0), &out).unwrap();
+        assert!(out.0.borrow().is_empty());
+        s.handle(
+            Input::Down {
+                point: Point { x: 0, y: 300 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(move_to(300, 0), &out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                [1, 0, 0, 0],
+                [1, 100, 156, 0],
+                [1, 100, 156, 0],
+                [1, 100, 156, 0],
+                [0; 4]
+            ]
+        );
+    }
+
+    #[test]
+    fn one_move_sends_a_bounded_burst_and_the_next_one_catches_up() {
+        let mut s = wide_pointer_session();
+        let out = Sink::default();
+        let sent = || {
+            let mut frames = out.0.borrow_mut();
+            let total: i32 = frames.iter().map(|b| i32::from(b[1] as i8)).sum();
+            let count = frames.len();
+            frames.clear();
+            (count, total)
+        };
+        s.handle(move_to(0, 0), &out).unwrap();
+        s.handle(move_to(1270, 0), &out).unwrap();
+        assert_eq!(sent(), (MAX_MOTION, 1016));
+        s.handle(move_to(1271, 0), &out).unwrap();
+        assert_eq!(sent(), (3, 255));
+    }
+
+    #[test]
+    fn focus_loss_stops_a_long_motion_and_releases_the_button() {
+        #[derive(Default)]
+        struct BlurAfterSecondMotion {
+            gate: crate::safety::Gate,
+            delivered: Sink,
+        }
+        impl Output for BlurAfterSecondMotion {
+            fn wait(&self, _: u64) {}
+            fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+                if !self.gate.allows(Stamp::default(), true, release) {
+                    return Err(SendError::Interrupted);
+                }
+                self.delivered.send(report, data, release)?;
+                if self.delivered.0.borrow().len() == 3 {
+                    self.gate.blur();
+                }
+                Ok(())
+            }
+        }
+        let mut s = wide_pointer_session();
+        let out = BlurAfterSecondMotion::default();
+        s.handle(
+            Input::Down {
+                point: Point { x: 0, y: 0 },
+            },
+            &out,
+        )
+        .unwrap();
+        assert_eq!(s.handle(move_to(600, 0), &out), Err(SendError::Interrupted));
+        s.pause(&out).unwrap();
+        assert_eq!(
+            *out.delivered.0.borrow(),
+            [[1, 0, 0, 0], [1, 120, 0, 0], [1, 120, 0, 0], [0; 4]]
+        );
+        // The interrupted motion belongs to the old focus period.
+        assert!(s.last.is_none() && !s.busy());
     }
 
     #[test]
