@@ -291,3 +291,38 @@ async fn cancelled_files_are_unavailable_and_large_files_are_streamed_intact() {
     send(&mut stream, json!({"action":"done"})).await;
     wait(&server, |s| matches!(s, View::Ready { message: Some(_) })).await;
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn apple_network_client_checks_pin_and_collects_rust_offer() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("interop");
+    let compiled = Command::new("swiftc")
+        .args([
+            "../ios/Nearside/Protocol.swift",
+            "../ios/Nearside/Channel.swift",
+            "../ios/Tests/Interop.swift",
+            "-o",
+        ])
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let identity = paired();
+    let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
+    let (server, client) = Client::start(identity, Arc::default()).await;
+    server
+        .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
+        .unwrap();
+    let port = client.addr.port().to_string();
+    let child = tokio::task::spawn_blocking(move || {
+        Command::new(executable).args([port, pin]).status().unwrap()
+    });
+    assert!(child.await.unwrap().success());
+    wait(
+        &server,
+        |s| matches!(s, View::Ready {message:Some(m)} if m=="Received on iPhone."),
+    )
+    .await;
+}

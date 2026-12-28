@@ -1,0 +1,30 @@
+name: Apple companion
+
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - "src-tauri/src/transfer/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  companion:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test Swift framing and validation
+        run: |
+          swiftc ios/Nearside/Protocol.swift ios/Tests/ProtocolTests.swift -o "$RUNNER_TEMP/protocol-tests"
+          "$RUNNER_TEMP/protocol-tests"
+      - name: Compile the companion for iPhone and iPad
+        run: xcodebuild -quiet -project ios/Nearside.xcodeproj -target Nearside -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+      - name: Exercise Apple Network against the Rust TLS listener
+        working-directory: src-tauri
+        run: cargo test --locked --lib transfer::tests

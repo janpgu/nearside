@@ -8,3 +8,8 @@ node_modules/
 dist/
 target/
 src-tauri/gen/
+
+# Local Xcode state
+xcuserdata/
+DerivedData/
+*.xcuserstate

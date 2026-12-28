@@ -1,0 +1,13 @@
+PRODUCT_BUNDLE_IDENTIFIER = app.nearside.companion
+CODE_SIGN_STYLE = Automatic
+CURRENT_PROJECT_VERSION = 1
+MARKETING_VERSION = 0.15.0
+SWIFT_VERSION = 5.0
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1,2
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_NSCameraUsageDescription = Scan the pairing code shown in Nearside on your PC.
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = Connect directly to your paired PC to transfer items you choose.
+INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = Save received photos or videos when you choose Save in the share sheet.
