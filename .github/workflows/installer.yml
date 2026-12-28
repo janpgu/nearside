@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - "packaging/windows/**"
+      - "**/rust-toolchain*"
       - ".github/workflows/installer.yml"
   push:
     branches: [main]
@@ -38,7 +39,8 @@ concurrency:
 jobs:
   package:
     runs-on: ubuntu-latest
-    container: rust:1-trixie
+    # Debian build host. rust-toolchain.toml selects the compiler.
+    container: rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
     timeout-minutes: 50
     outputs:
       digest: ${{ steps.receipt.outputs.sha256 }}
@@ -56,6 +58,7 @@ jobs:
           apt-get update -qq
           apt-get install -y --no-install-recommends cmake pkg-config nasm zstd patch nsis 7zip python3 \
             gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          rustup toolchain install
           rustup target add x86_64-pc-windows-gnu
           echo "toolchain=$(dpkg-query -W | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
