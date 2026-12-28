@@ -23,7 +23,7 @@ jobs:
         run: ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO
 
   companion:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -35,6 +35,17 @@ jobs:
           "$RUNNER_TEMP/protocol-tests"
           swiftc ios/Nearside/TransferLayout.swift ios/Tests/LayoutTests.swift -o "$RUNNER_TEMP/layout-tests"
           "$RUNNER_TEMP/layout-tests"
+      - name: Exercise Apple Network against the Rust TLS listener
+        working-directory: src-tauri
+        run: cargo test --locked --lib transfer::tests
+
+  duo:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Build and launch on iPhone Duo
         run: |
           xcodebuild -version
@@ -49,6 +60,3 @@ jobs:
           sleep 5
           xcrun simctl spawn "$device" launchctl list | grep -E '^[0-9]+[[:space:]].*app\.nearside\.companion'
           xcrun simctl shutdown "$device"
-      - name: Exercise Apple Network against the Rust TLS listener
-        working-directory: src-tauri
-        run: cargo test --locked --lib transfer::tests
