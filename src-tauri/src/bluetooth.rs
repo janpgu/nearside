@@ -1,7 +1,4 @@
-use nearside::{
-    descriptor,
-    reports::{Report, Subscriptions},
-};
+use nearside::{descriptor, link::Discovery, reports::Report};
 use std::{
     cell::Cell,
     sync::{
@@ -248,15 +245,6 @@ pub struct Peripheral {
     active: bool,
     phone: Option<Phone>,
     release_deadline: Cell<Option<Instant>>,
-}
-
-#[derive(Default)]
-pub struct Discovery {
-    pub device: Option<String>,
-    pub ambiguous: bool,
-    pub message: String,
-    pub revision: Option<u64>,
-    pub available: Subscriptions,
 }
 
 pub fn check_adapter() -> Result<()> {
