@@ -12,7 +12,7 @@ The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](http
 
 Minimize to the Windows tray. Click the tray icon to restore Nearside or right-click for **Connect iPhone**, **Launch at sign-in** and **Quit**. Connect reopens an existing session or starts the receiver. Select Nearside on your phone to start mirroring. Launch at sign-in starts in the tray. Closing the window still exits. While recording, minimizing keeps Nearside on the taskbar.
 
-**Preferences → Keep AirPlay ready in the tray** is off by default. On a trusted network, enable it to advertise while Nearside runs, including at sign-in. Select Nearside in Screen Mirroring. Open the tray icon for the code if asked. A background connection shows the mirror and starts Bluetooth only after video arrives. Enable control separately. After phone-side disconnects standby listens again instead of timing out. **Stop receiver** in the tray or **Disconnect** in the app pauses listening until the next Connect or app launch. Turn the preference off to keep it off.
+**Preferences → Keep AirPlay ready in the tray** is off by default. On a trusted network, enable it to advertise while Nearside runs, including at sign-in. Select Nearside in Screen Mirroring. Open the tray icon for the code if asked. A background connection shows the mirror and starts Bluetooth only after video arrives. Enable control separately. Standby listens again after a phone-side disconnect or a decoder failure. Failed attempts before the first picture keep the existing retry delay. **Stop receiver** in the tray or **Disconnect** in the app pauses listening until the next Connect or app launch. Turn the preference off to keep it off.
 
 The first-run guide is optional. Replay it in **Connection help**. Choose **Check connection** there, under **Can’t find Nearside?** or in **Mirror tools**. This checks Windows network and Bluetooth support and reports the receiver and pairing state. It cannot confirm what your iPhone sees.
 
@@ -23,7 +23,7 @@ The first-run guide is optional. Replay it in **Connection help**. Choose **Chec
 5. **Switch windows freely.** Losing focus pauses manual control, releases a held press and discards queued mouse and keyboard input. Approved MCP control can continue. The first click back in the picture goes to the phone. Use Alt+Tab or the title bar to return without tapping.
 6. **Press Esc** to turn off input for this session. While control is enabled, resizing, folding or rotating releases held touches and pauses input until the new picture is mapped. Esc keeps input off through these changes. A lost or changed Bluetooth subscription stops control. Select **Enable input** to resume with the same approved phone. **Disconnect** ends video and Bluetooth. Choose **Forget this device** in Control settings while connected, or clear all approvals from **Connection help** (?) on the welcome screen.
 
-With standby off, if a live mirror ends, including Stop Mirroring on iPhone, Nearside offers a fresh receiver for up to 90 seconds. It waits for Windows connectivity and limits restart attempts to three. On wake or a network switch Nearside retires stale listeners and uses the same recovery policy. If Bluetooth advertising fails during video, recovery can retry up to three times without restarting the picture or restoring control. Re-select Nearside on the iPhone if necessary. Re-enable control and start a fresh MCP session if needed. **Disconnect** or **Stop receiver** on Windows cancels recovery. Turn off this behavior in **Preferences → Connection**. You can also opt into silent Windows notifications for background connections, drops and recovery. No phone name, code or preview appears in the notification. Test by switching apps before connecting, then check Notification Center.
+With standby off, if a live mirror ends, including Stop Mirroring on iPhone, Nearside offers a fresh receiver for up to 90 seconds. It waits for Windows connectivity and limits restart attempts to three. On wake or loss of any IPv4 address present at receiver startup, Nearside retires the listener and applies the same policy. This includes disconnecting a VPN that was active at startup. Adding an adapter only refreshes a waiting listener. If Bluetooth advertising fails during video, recovery can retry up to three times without restarting the picture or restoring control. Re-select Nearside on the iPhone if necessary. Re-enable control and start a fresh MCP session if needed. **Disconnect** or **Stop receiver** on Windows cancels recovery. Turn off this behavior in **Preferences → Connection**. You can also opt into silent Windows notifications for background connections, drops and recovery. No phone name, code or preview appears in the notification. Test by switching apps before connecting, then check Notification Center.
 
 AirPlay and Bluetooth are independent. Nearside keeps a separate profile for each explicitly approved pair in `%LOCALAPPDATA%\Nearside\control.json` as a digest of the AirPlay sender public key and Windows Bluetooth device ID, plus touch settings for portrait and landscape, tracked separately for a detected Duo inner display. A changed identity needs approval again. Forgetting control leaves system pairing intact. Each connection accepts one video stream. Nearside cannot detect every frozen picture. Stop input if the image stalls. There are no global keyboard hooks, network control API, automatic captures or content logs.
 
@@ -82,7 +82,7 @@ The bottom bar has **Home**, **App switcher**, a **Control** switch and **Contro
 
 ### Match the device screen
 
-The installed app sizes the picture from the AirPlay frame and keeps its proportions during edge and corner drags. Nearside saves the window position and manual scale in `%LOCALAPPDATA%\Nearside\window.json` after a move or resize. The scale follows the phone through folds and rotations within the available desktop. **Apply size** and **1:1** clear the manual scale. Maximize and Windows Snap can leave margins. Choose the ruler in the header to set up **physical size**.
+The installed app sizes the picture from the AirPlay frame and keeps its proportions during edge and corner drags. Nearside saves the window position and manual scale in `%LOCALAPPDATA%\Nearside\window.json` after a move or resize. Position is shared. Each device keeps its own manual scale through folds and rotations. The first device you mirror after upgrading inherits your previous scale. **Apply size** and **1:1** reset only the current device. Maximize and Windows Snap can leave margins. Choose the ruler in the header to set up **physical size**.
 
 - **iPhone Duo** uses the frame proportions to estimate which [display](https://support.apple.com/en-us/148588) is active. The rectangular diagonals are 5.36″ closed and 7.58″ open. Use the manual Outer or Inner setting if detection misses. AirPlay can pad the picture or keep the same frame through a fold. The app cannot detect those changes reliably.
 - **Other devices** start fitted to the desktop unless the frame resembles a Duo. Select an [iPad preset](https://www.apple.com/ipad/compare/) or enter the rectangular screen diagonal in inches under **Other screen**. The frame alone cannot identify physical size.
@@ -127,34 +127,12 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 - Alt+Tab out during a drag, type into a PC app, then click a digit in the mirror. Verify the drag ends, typing stays local and the digit registers exactly once. Repeat after Esc, Bluetooth loss, a second subscriber or ending mirroring. Verify that focus alone cannot restart a disabled session. Check Windows build, adapter/driver, iPhone model, iOS version and receiver version when reporting results.
 - Film the mouse and mirror together at 120 fps. Count frames from click to visible change over 20 taps. For example, replace the sample frame counts in `./tests/windows/measure.ps1 -CameraFps 120 -ClickFrames 12,15,17,14` with your own to report nearest-rank median, p95 and peak milliseconds. This mode only needs frame counts. **Under 150 ms** is a goal.
 
-<details>
-<summary>Optional external receiver for development builds only (MSYS2 UCRT64)</summary>
-
-```bash
-pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,libplist,openssl,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav}
-git clone https://github.com/FDH2/UxPlay.git
-cd UxPlay
-git checkout --detach 026f9ba0a59d41002958e32f594c50d4be12c687
-cmake -S . -B build -G Ninja
-cmake --build build
-cd build
-```
-
-Use **Start UxPlay…** in an unbundled build and select `uxplay.exe`. This developer workflow uses a separate renderer and a Windows DWM thumbnail. It displays the PIN in the UxPlay console. Choose **Attach UxPlay**, **Start Bluetooth** and **Enable input** manually. Stop it with Ctrl+C. This revision includes mDNS discovery. Nearside looks for the UCRT64 runtime under the MSYS2 root when launching this build. If the receiver exits or you built elsewhere, run it directly in UCRT64 and use **Attach UxPlay**.
-
-```bash
-./uxplay.exe -n Nearside -nh -pin -key -nofreeze -vs d3d11videosink -vsync no
-```
-
-UxPlay manages its own pairing key and terminal output.
-
-</details>
-
 ## Architecture
 
 | Responsibility | Owner |
 | --- | --- |
-| Connection and playback | [useConnection](src/useConnection.ts) follows the Rust session, owns the decoder and asks for one frame at a time. Disconnect closes the decoder after Rust accepts the request. |
+| Receiver lifecycle | [Listener](src-tauri/src/listener.rs) owns the child process, retry plan and live mirror. [Recovery](src-tauri/src/recovery.rs) tracks network changes, retry delays and deadlines. |
+| Connection and playback | [useConnection](src/useConnection.ts) translates the Rust snapshot into UI state and requests one frame at a time. Disconnect closes the decoder after Rust accepts the request. [Setup](src/Setup.tsx) owns the guide, diagnostics and connection help. |
 | Desktop input | [useMirrorInput](src/useMirrorInput.ts) handles focus, layout, physical keys, pointer events and scroll timing. [Controls](src/Controls.tsx) keeps unsaved settings local to the current connection. |
 | Consent and device state | The [Windows worker](src-tauri/src/controller.rs) owns the receiver, Bluetooth peripheral and active input session. It publishes the video handle and status together. [Approval](src-tauri/src/approval.rs) matches both the AirPlay sender and paired Bluetooth device for each profile. Only one device can control a session. |
 | Input delivery | The [queue](src-tauri/src/inbox.rs) accepts Esc and Disconnect even when busy. [Input checks](src-tauri/src/safety.rs) cancel manual gestures on focus loss and both input sources on layout or consent changes. [Bluetooth](src-tauri/src/bluetooth.rs) checks the paired subscriber again before sending. Only releases can be retried. |
@@ -165,16 +143,18 @@ Keep blocking Windows operations outside the snapshot lock. A queued command has
 
 ## Development
 
-On Windows install Node.js 24, stable Rust with the MSVC toolchain and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/). No .NET SDK is needed for the current app.
+On Windows install Node.js 24, stable Rust with the MSVC toolchain and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-```sh
+Development and installed builds use the same patched UxPlay receiver. For live mirroring, copy the complete `receiver` directory once from a matching Nearside installation, or use the staged receiver from the [installer build](#build-the-windows-installer-on-linux). Repeat after receiver changes. Tests and frontend development work without it.
+
+```powershell
 npm ci
+New-Item -ItemType Directory -Force src-tauri/target/debug
+Copy-Item -Recurse -Force "$env:LOCALAPPDATA/Programs/Nearside/receiver" src-tauri/target/debug/
 npm run tauri dev
-# For a release, stop the dev process and run
-npm run tauri build -- --no-bundle
 ```
 
-The Windows executable is under `src-tauri/target/release`. The app uses a bundled frontend in release builds. The Vite server runs only for local development.
+For a standalone build, run `npm run tauri build -- --no-bundle` and place the same `receiver` directory beside the executable in `src-tauri/target/release`. Only development uses the Vite server.
 
 ```sh
 npm run format:check
@@ -187,7 +167,7 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it. To run the fallback with the .NET 10 SDK use `dotnet run --project reference/dotnet/src/Nearside` from the repository root.
+The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it.
 
 ### Windows integration tests
 

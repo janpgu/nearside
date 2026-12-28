@@ -67,9 +67,8 @@ export function Controls({
     status.bluetooth &&
     supported[draft.mode] &&
     !pending;
-  const first = status.bundled && !status.savedSettings && !armed;
-  const needsSetup =
-    first || (!armed && status.bundled && !supported[settings.mode]);
+  const first = !status.savedSettings && !armed;
+  const needsSetup = first || (!armed && !supported[settings.mode]);
   const action = armed
     ? "Apply changes"
     : first
@@ -184,11 +183,7 @@ export function Controls({
             }
           >
             {armed && <i />}
-            {armed
-              ? status.bundled
-                ? "Control"
-                : "Disable input"
-              : "Enable input"}
+            {armed ? "Control" : "Enable input"}
           </button>
         )}
         <button
@@ -316,7 +311,7 @@ export function Controls({
               </label>
               {armed && (
                 <p className="shortcut">
-                  {draft.mode !== "pointer" && status.bundled && (
+                  {draft.mode !== "pointer" && (
                     <>
                       <RotateCw /> Ctrl+R rotates aim.{" "}
                     </>
@@ -324,7 +319,7 @@ export function Controls({
                   Esc stops input.
                 </p>
               )}
-              {status.bundled && status.savedSettings && (
+              {status.savedSettings && (
                 <button
                   type="button"
                   className="quiet"

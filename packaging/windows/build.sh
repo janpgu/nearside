@@ -66,6 +66,6 @@ x86_64-w64-mingw32-strip ux/uxplay.exe
     cd "$repo"
     npm run build
     cd src-tauri
-    cargo build --locked --release --target "$target" --features custom-protocol,bundled-receiver -j2
+    cargo build --locked --release --target "$target" --features custom-protocol -j2
 )
 python3 "$here/package.py"

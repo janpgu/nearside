@@ -9,6 +9,7 @@ use nearside::{
     control::{Display, Request},
     inbox::Inbox,
     input::{Mode, Output, SendError, Session, Settings},
+    listener::{End, Listener},
     recovery::{Action, Recovery},
     reports::{Report, Subscriptions},
     runtime::ReceiverProcess,
@@ -37,7 +38,6 @@ use windows::Win32::{
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    bundled: bool,
     receiver_pin: Option<String>,
     pub stream: Option<u64>,
     pub recovering: bool,
@@ -88,7 +88,6 @@ pub struct Controller {
 impl Controller {
     pub fn start(window: HWND) -> Self {
         let shared = Arc::new(Shared::default());
-        shared.snapshot.lock().unwrap().status.bundled = cfg!(feature = "bundled-receiver");
         let (finished, stopped) = mpsc::channel();
         let state = shared.clone();
         let handle = window.0 as isize;
@@ -171,6 +170,15 @@ impl Controller {
         snapshot.video.clone()
     }
 
+    pub fn display_key(&self, stream: u64) -> Option<String> {
+        let snapshot = self.shared.snapshot.lock().unwrap();
+        let status = &snapshot.status;
+        if status.stream != Some(stream) {
+            return None;
+        }
+        Some(status.display.as_ref()?.key.clone())
+    }
+
     pub fn audio_source(&self, stream: u64) -> Option<u32> {
         let snapshot = self.shared.snapshot.lock().unwrap();
         if snapshot.status.stream != Some(stream) || !snapshot.status.attached {
@@ -182,7 +190,7 @@ impl Controller {
 
     pub fn live_stream(&self) -> Option<u64> {
         let snapshot = self.shared.snapshot.lock().unwrap();
-        if !snapshot.status.attached || !snapshot.status.bundled {
+        if !snapshot.status.attached {
             return None;
         }
         snapshot.video.as_ref()?.sender()?;
@@ -211,7 +219,7 @@ impl Controller {
     }
 
     pub fn dispatch(&self, request: Request) -> Result<(), String> {
-        request.interrupt(&self.shared.gate, cfg!(feature = "bundled-receiver"));
+        request.interrupt(&self.shared.gate);
         if matches!(
             request,
             Request::Disable
@@ -256,12 +264,10 @@ struct Worker {
     crossing: nearside::edge::Crossing,
     profiles: Profiles,
     restore: Restore,
-    receiver: Option<ReceiverProcess>,
+    receiver: Listener<Mirror>,
     link_retry: Option<Recovery>,
-    recovery: Option<Recovery>,
     network: crate::diagnostics::Network,
     session: Option<Session>,
-    mirror: Option<Mirror>,
     bluetooth: Option<Peripheral>,
     discovery: Discovery,
     status: Status,
@@ -334,7 +340,7 @@ impl Worker {
         self.crossing = Default::default();
         if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
             &mut self.session,
-            &self.mirror,
+            self.receiver.mirror(),
             &self.bluetooth,
             self.discovery.revision,
         ) {
@@ -369,15 +375,15 @@ impl Worker {
     fn sync_focus(&mut self, gate: &Gate) {
         let Some(s) = &self.session else { return };
         let stamp = gate.stamp();
-        if s.stamp.token != stamp.token || !self.mirror.as_ref().is_some_and(Mirror::current) {
+        if s.stamp.token != stamp.token || !self.receiver.mirror().is_some_and(Mirror::current) {
             self.stop(gate);
-        } else if stamp != s.stamp || !self.mirror.as_ref().is_some_and(Mirror::focused) {
+        } else if stamp != s.stamp || !self.receiver.mirror().is_some_and(Mirror::focused) {
             self.pause(gate, stamp);
         }
     }
 
     fn target(&self) -> Option<[u8; 32]> {
-        let sender = self.receiver.as_ref()?.video.sender()?;
+        let sender = self.receiver.process()?.video.sender()?;
         Some(approval::target(sender, self.discovery.device.as_deref()?))
     }
 
@@ -399,10 +405,13 @@ impl Worker {
         Ok(())
     }
 
-    fn start_receiver(&mut self, bluetooth: bool, restore: bool) -> Result<(), String> {
+    fn start_receiver(&mut self) -> Result<(), String> {
+        let retry = self.receiver.recovery();
+        let restore = retry.is_none();
+        let bluetooth = retry.is_none_or(|plan| plan.bluetooth);
         // Establish a fresh baseline after an explicit stop or a network move.
-        self.network.poll(true);
-        self.receiver = Some(receiver::start_bundled()?);
+        self.network.poll(true, false);
+        self.receiver.started(receiver::start()?)?;
         self.status.ticket += 1;
         self.status.stream = Some(self.status.ticket);
         if restore && self.profiles.count() > 0 {
@@ -428,34 +437,32 @@ impl Worker {
                 },
             }
         }
-        let Some(recovery) = &mut self.recovery else {
-            return;
-        };
-        let bluetooth = recovery.bluetooth;
-        match recovery.tick(
-            Instant::now(),
-            self.receiver.is_some(),
-            !self.network.offline,
-        ) {
+        match self.receiver.tick(Instant::now(), !self.network.offline) {
             Action::Wait => {}
             Action::Expire => {
-                self.recovery = None;
-                self.disconnect(&shared.gate);
+                self.disconnect(&shared.gate, End::Stop);
                 self.status.error =
                     Some("Reconnect timed out. Choose Connect iPhone to try again.".into());
             }
             Action::Start => {
-                self.status.error = self.start_receiver(bluetooth, false).err();
+                self.status.error = self.start_receiver().err();
             }
         }
     }
 
-    fn disconnect(&mut self, gate: &Gate) {
+    fn disconnect(&mut self, gate: &Gate, reason: End) {
         self.link_retry = None;
         self.stop(gate);
         self.restore.cancel();
-        self.mirror = None;
-        self.receiver = None;
+        self.receiver.end(reason, || {
+            if crate::preferences::standby_enabled() {
+                Some(Recovery::standby(Instant::now()))
+            } else if crate::preferences::recovery_enabled() {
+                Some(Recovery::new(Instant::now(), self.bluetooth.is_some()))
+            } else {
+                None
+            }
+        });
         self.status.stream = None;
         self.status.display = None;
         self.bluetooth = None;
@@ -467,7 +474,7 @@ impl Worker {
         if self.session.is_some() {
             return;
         }
-        let (Some(mirror), Some(_)) = (&self.mirror, self.discovery.revision) else {
+        let (Some(mirror), Some(_)) = (self.receiver.mirror(), self.discovery.revision) else {
             return;
         };
         let Some(settings) = self.saved_settings() else {
@@ -482,35 +489,14 @@ impl Worker {
         }
     }
 
-    fn plan_recovery(&mut self) {
-        if self.recovery.is_some() {
-            return;
-        }
-        if crate::preferences::standby_enabled() {
-            self.recovery = Some(Recovery::standby(Instant::now()));
-        } else if crate::preferences::recovery_enabled() {
-            self.recovery = Some(Recovery::new(Instant::now(), self.bluetooth.is_some()));
-        }
-    }
-
     fn refresh(&mut self, gate: &Gate) {
-        if let Some(receiver) = &mut self.receiver {
+        if let Listener::Live(receiver, _) | Listener::Listening(receiver, _) = &mut self.receiver {
             let failure = receiver.check().err();
             if receiver.video.ended() || failure.is_some() {
-                if self.mirror.is_some() {
-                    self.plan_recovery();
-                }
-                self.disconnect(gate);
+                self.disconnect(gate, End::StreamLost);
                 self.status.error = failure;
                 return;
             }
-        }
-        if self.mirror.as_ref().is_some_and(|m| !m.current()) {
-            self.stop(gate);
-            self.mirror = None;
-            self.status.ticket += 1;
-            self.status.error =
-                Some("Receiver changed. Restore the video and attach again.".into());
         }
         let Some(bluetooth) = &mut self.bluetooth else {
             return;
@@ -542,10 +528,7 @@ impl Worker {
     }
 
     fn bluetooth_failed(&mut self, gate: &Gate, message: String) {
-        if self.mirror.is_some()
-            && self.receiver.is_some()
-            && crate::preferences::recovery_enabled()
-        {
+        if self.receiver.mirror().is_some() && crate::preferences::recovery_enabled() {
             self.link_retry
                 .get_or_insert_with(|| Recovery::new(Instant::now(), true));
         }
@@ -560,7 +543,7 @@ impl Worker {
     fn automate(&mut self, gate: &Gate, stamp: Stamp, job: &Job) -> Result<(), &'static str> {
         let (Some(s), Some(mirror), Some(bluetooth), Some(revision), Some(display)) = (
             &mut self.session,
-            &self.mirror,
+            self.receiver.mirror(),
             &self.bluetooth,
             self.discovery.revision,
             &self.status.display,
@@ -605,7 +588,7 @@ impl Worker {
         stamp: Stamp,
         request: Request,
     ) -> Result<(), String> {
-        if !request.current_for(self.status.display.as_ref()) {
+        if !request.current_for(self.status.display.as_ref(), self.status.stream) {
             return Ok(());
         }
         if !matches!(
@@ -626,55 +609,44 @@ impl Worker {
             }
             Request::Layout { area, viewport, .. } => {
                 self.restore.changed(Instant::now());
-                if let Some(m) = &mut self.mirror {
-                    if let Err(e) = m.layout(area, viewport) {
-                        self.mirror = None;
-                        return Err(e);
-                    }
+                if let Listener::Live(_, m) = &mut self.receiver {
+                    m.layout(area, viewport);
                     // dispatch paused the gesture before the mapping changed.
                     if let Some(session) = &mut self.session {
                         session.remap(m.preview);
                     }
                 }
             }
-            Request::Volume { stream, percent } => {
-                if self.status.stream == Some(stream)
-                    && self.mirror.is_some()
-                    && let Some(receiver) = &mut self.receiver
+            Request::Volume { percent, .. } => {
+                if let Listener::Live(receiver, _) = &mut self.receiver
                     && let Err(error) = receiver.volume(percent)
                 {
                     self.status.error = Some(error);
                 }
             }
             Request::Standby(enabled) => {
-                if self.status.bundled && self.mirror.is_none() {
-                    if enabled && self.receiver.is_none() && self.recovery.is_none() {
-                        self.recovery = Some(Recovery::standby(Instant::now()));
-                    } else if !enabled && self.recovery.as_ref().is_some_and(Recovery::is_standby) {
-                        self.recovery = None;
-                        self.disconnect(gate);
-                    }
+                if enabled && matches!(self.receiver, Listener::Stopped) {
+                    self.receiver = Listener::Waiting(Recovery::standby(Instant::now()));
+                } else if !enabled && self.receiver.recovery().is_some_and(Recovery::is_standby) {
+                    self.disconnect(gate, End::Stop);
                 }
             }
             Request::StartReceiver => {
-                if !self.status.bundled || self.mirror.is_some() || self.receiver.is_some() {
+                if self.receiver.process().is_some() {
                     return Err("Receiver cannot start in this state.".into());
                 }
-                self.recovery = None;
-                self.start_receiver(true, true)?;
+                self.receiver = Listener::Stopped;
+                self.start_receiver()?;
             }
             Request::Picture {
-                stream,
                 inner,
                 width,
                 height,
+                ..
             } => {
-                if self.status.stream != Some(stream) {
-                    return Ok(());
-                }
                 let video = self
                     .receiver
-                    .as_ref()
+                    .process()
                     .ok_or("Receiver stopped.")?
                     .video
                     .clone();
@@ -684,9 +656,9 @@ impl Worker {
                     .chain_update(b"Nearside display settings")
                     .chain_update(sender)
                     .finalize();
-                let from_tray = self.recovery.as_ref().is_some_and(Recovery::is_standby);
-                self.mirror = Some(Mirror::video(window, video, width, height)?);
-                self.recovery = None;
+                let from_tray = self.receiver.recovery().is_some_and(Recovery::is_standby);
+                self.receiver
+                    .picture(Mirror::video(window, video, width, height)?);
                 self.status.ticket += 1;
                 self.status.display = Some(Display {
                     revision: self.status.ticket,
@@ -721,16 +693,8 @@ impl Worker {
                     self.stop(gate);
                 }
             }
-            Request::VideoFailed { stream } => {
-                if self.status.stream == Some(stream) {
-                    self.recovery = None;
-                    self.disconnect(gate);
-                }
-            }
-            Request::StopReceiver => {
-                self.recovery = None;
-                self.disconnect(gate)
-            }
+            Request::VideoFailed { .. } => self.disconnect(gate, End::StreamLost),
+            Request::StopReceiver => self.disconnect(gate, End::Stop),
             Request::Forget | Request::ForgetDevice { .. } => {
                 self.restore.cancel();
                 self.stop(gate);
@@ -748,20 +712,9 @@ impl Worker {
                 self.profiles = next;
                 self.status.ticket += 1;
             }
-            Request::Attach { .. } | Request::Detach if self.status.bundled => {
-                return Err("External windows are disabled.".into());
-            }
-            Request::Attach { area } => {
-                self.mirror = Some(Mirror::attach(window, area)?);
-                self.status.ticket += 1;
-            }
-            Request::Detach => {
-                self.mirror = None;
-                self.status.ticket += 1;
-            }
             Request::Bluetooth { start } => {
                 self.link_retry = None;
-                if let Some(recovery) = &mut self.recovery {
+                if let Some(recovery) = self.receiver.recovery_mut() {
                     recovery.bluetooth = start;
                 }
                 self.restore.cancel();
@@ -776,8 +729,8 @@ impl Worker {
             Request::Enable { ticket, settings } => {
                 self.restore.cancel();
                 self.refresh(gate);
-                let Some(mirror) = &self.mirror else {
-                    return Err("Attach the video first.".into());
+                let Some(mirror) = self.receiver.mirror() else {
+                    return Err("Wait for the first frame.".into());
                 };
                 if self.session.is_some()
                     || !gate.allows(stamp, mirror.focused(), false)
@@ -790,20 +743,18 @@ impl Worker {
                     );
                 }
                 let preview = mirror.preview;
-                if self.status.bundled {
-                    self.remember(settings)?;
-                }
+                self.remember(settings)?;
                 self.session = Some(Session::new(stamp, settings, preview));
             }
             Request::Reverse { ticket } | Request::Configure { ticket, .. } => {
                 self.refresh(gate);
-                let (Some(session), Some(mirror)) = (&self.session, &self.mirror) else {
+                let (Some(session), Some(mirror)) = (&self.session, self.receiver.mirror()) else {
                     return Ok(());
                 };
                 if self.status.ticket != ticket
                     || session.stamp != stamp
                     || !gate.allows(stamp, mirror.focused(), false)
-                    || (self.status.bundled && self.saved_settings().is_none())
+                    || self.saved_settings().is_none()
                 {
                     return Ok(());
                 }
@@ -824,9 +775,7 @@ impl Worker {
                     settings
                 };
                 let preview = mirror.preview;
-                if self.status.bundled {
-                    self.remember(settings)?;
-                }
+                self.remember(settings)?;
                 if let Some(session) = &mut self.session {
                     session.settings = settings;
                     session.remap(preview);
@@ -839,8 +788,7 @@ impl Worker {
                 self.stop(gate);
             }
             Request::Edge { token, side, .. } => {
-                if let (Some(s), Some(mirror)) = (&self.session, &self.mirror)
-                    && self.status.bundled
+                if let (Some(s), Some(mirror)) = (&self.session, self.receiver.mirror())
                     && token == stamp.token
                     && stamp == s.stamp
                     && let Some(picture) = s.idle_pointer()
@@ -861,7 +809,7 @@ impl Worker {
             Request::Input { token, input, .. } => {
                 if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
                     &mut self.session,
-                    &self.mirror,
+                    self.receiver.mirror(),
                     &self.bluetooth,
                     self.discovery.revision,
                 ) && token == stamp.token
@@ -890,11 +838,8 @@ impl Worker {
     }
 
     fn run(mut self, window: HWND, shared: &Shared) {
-        self.status.bundled = cfg!(feature = "bundled-receiver");
-        if self.status.bundled {
-            self.profiles = Profiles::load();
-            self.network.observe();
-        }
+        self.profiles = Profiles::load();
+        self.network.observe();
         let gate = &shared.gate;
         let mut last = Instant::now();
         loop {
@@ -902,11 +847,7 @@ impl Worker {
             // session needs frequent foreground checks between commands.
             let wait = if self.session.is_some() {
                 Duration::from_millis(40)
-            } else if self.receiver.is_some()
-                || self.bluetooth.is_some()
-                || self.recovery.is_some()
-                || self.mirror.is_some()
-            {
+            } else if !matches!(self.receiver, Listener::Stopped) || self.bluetooth.is_some() {
                 Duration::from_millis(400).saturating_sub(last.elapsed())
             } else {
                 Duration::from_secs(1)
@@ -934,17 +875,16 @@ impl Worker {
             );
             let explicit_stop = matches!(message, Ok((_, Request::StopReceiver)));
             let resumed = shared.resumed.swap(false, Ordering::AcqRel);
-            if (self.receiver.is_some() || self.recovery.is_some())
+            if !matches!(self.receiver, Listener::Stopped)
                 && (resumed || last.elapsed() >= Duration::from_millis(400))
             {
-                let moved = self.network.poll(resumed);
-                if self.receiver.is_some() && (resumed || moved || self.network.offline) {
-                    self.plan_recovery();
-                    if self.recovery.is_none() {
+                let moved = self.network.poll(resumed, self.receiver.mirror().is_some());
+                if self.receiver.process().is_some() && (resumed || moved || self.network.offline) {
+                    self.disconnect(gate, End::NetworkChanged);
+                    if self.receiver.recovery().is_none() {
                         self.status.error =
                             Some("Connection interrupted. Connect again when online.".into());
                     }
-                    self.disconnect(gate);
                 }
             }
             self.sync_focus(gate);
@@ -973,8 +913,7 @@ impl Worker {
                 self.status.attached,
                 self.status.recovering && !self.status.standby,
             );
-            if self.status.bundled
-                && !explicit_stop
+            if !explicit_stop
                 && let Some(message) = previous.message(next)
                 && unsafe { GetForegroundWindow() } != window
             {
@@ -982,15 +921,14 @@ impl Worker {
             }
         }
         self.stop(gate);
-        self.receiver = None;
+        self.receiver = Listener::Stopped;
     }
 
     fn publish(&mut self, shared: &Shared) {
-        self.status.standby = self.recovery.as_ref().is_some_and(Recovery::is_standby);
-        self.status.recovering = self.recovery.is_some();
-        self.status.attached = self.mirror.is_some();
-        self.status.layout_pending =
-            self.status.bundled && self.mirror.as_ref().is_some_and(|m| !m.layout_ready());
+        self.status.standby = self.receiver.recovery().is_some_and(Recovery::is_standby);
+        self.status.recovering = self.receiver.recovery().is_some();
+        self.status.attached = self.receiver.mirror().is_some();
+        self.status.layout_pending = self.receiver.mirror().is_some_and(|m| !m.layout_ready());
         self.status.profile_count = self.profiles.count();
         self.status.remembered = self.profiles.count() > 0;
         self.status.saved_settings = self.saved_settings();
@@ -1005,7 +943,7 @@ impl Worker {
         self.status.active_settings = self.session.as_ref().map(|s| s.settings);
         self.status.receiver_pin = self
             .receiver
-            .as_ref()
+            .process()
             .filter(|_| !self.status.attached)
             .map(|r| r.pin.clone());
         self.status.bluetooth = self.bluetooth.is_some();
@@ -1018,7 +956,7 @@ impl Worker {
         self.status.token = self.session.as_ref().map(|s| s.stamp.token);
         let mut snapshot = shared.snapshot.lock().unwrap();
         snapshot.status.clone_from(&self.status);
-        snapshot.receiver_pid = self.receiver.as_ref().map(ReceiverProcess::pid);
-        snapshot.video = self.receiver.as_ref().map(|r| r.video.clone());
+        snapshot.receiver_pid = self.receiver.process().map(ReceiverProcess::pid);
+        snapshot.video = self.receiver.process().map(|r| r.video.clone());
     }
 }

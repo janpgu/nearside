@@ -9,7 +9,8 @@ function fail(message: string) {
 async function testWindow() {
   const status = await invoke<Status>("status");
   if (
-    !status.bundled ||
+    status.attached ||
+    status.display !== null ||
     status.bluetooth ||
     status.token !== null ||
     status.stream !== null

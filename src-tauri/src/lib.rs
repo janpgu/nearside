@@ -9,6 +9,7 @@ pub mod edge;
 pub mod geometry;
 pub mod inbox;
 pub mod input;
+pub mod listener;
 pub mod mcp;
 pub mod recovery;
 pub mod reports;

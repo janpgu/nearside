@@ -37,7 +37,7 @@ pub fn set_notifications(enabled: bool) -> Result<(), &'static str> {
 
 #[tauri::command]
 pub fn standby_enabled() -> bool {
-    cfg!(feature = "bundled-receiver") && enabled("Standby", false)
+    enabled("Standby", false)
 }
 
 #[tauri::command]

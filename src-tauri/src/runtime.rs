@@ -126,7 +126,7 @@ pub fn configure(command: &mut Command, exe: &Path, data: &Path) -> Result<(), S
     ] {
         if !file.is_file() {
             return Err(format!(
-                "Missing {}. Reinstall Nearside to restore the receiver.",
+                "Missing {}. Restore the packaged receiver folder beside Nearside.",
                 file.display()
             ));
         }

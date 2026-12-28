@@ -150,7 +150,7 @@ def stage_app():
         "--target",
         TARGET,
         "--features",
-        "custom-protocol,bundled-receiver",
+        "custom-protocol",
         "-e",
         "normal",
         "--prefix",

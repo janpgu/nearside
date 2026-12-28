@@ -8,30 +8,23 @@ import {
   Wifi,
 } from "lucide-react";
 
+import type { Status } from "./bridge";
 import { Guide } from "./Setup";
 import devices from "../assets/devices.svg";
 
 interface Props {
-  standby?: boolean;
-  recovering?: boolean;
+  status: Status;
   help: () => void;
   update: import("react").ReactNode;
-  bundled: boolean;
-  pin: string | null;
-  remembered: boolean;
   starting: boolean;
   problem: string;
   connect: () => void;
 }
 
 export function Welcome({
-  standby,
-  recovering,
+  status: { standby, recovering, receiverPin: pin, remembered },
   help,
   update,
-  bundled,
-  pin,
-  remembered,
   starting,
   problem,
   connect,
@@ -88,15 +81,7 @@ export function Welcome({
           <>
             <img className="devices" alt="" src={devices} />
             <h1>Mirror your iPhone</h1>
-            {bundled && !remembered ? (
-              <Guide />
-            ) : (
-              <p>
-                {bundled
-                  ? "See your screen here and use your mouse and keyboard to control it."
-                  : "Start UxPlay, then attach the video window."}
-              </p>
-            )}
+            <Guide remembered={remembered} />
             <button
               className="primary connect"
               disabled={starting}
@@ -110,23 +95,21 @@ export function Welcome({
               ) : (
                 <>
                   <Airplay />
-                  {bundled ? "Connect iPhone" : "Start UxPlay…"}
+                  Connect iPhone
                   <ArrowRight />
                 </>
               )}
             </button>
-            {bundled && (
-              <div className="requirements">
-                <span>
-                  <Wifi />
-                  Same network
-                </span>
-                <span>
-                  <Bluetooth />
-                  Bluetooth on
-                </span>
-              </div>
-            )}
+            <div className="requirements">
+              <span>
+                <Wifi />
+                Same network
+              </span>
+              <span>
+                <Bluetooth />
+                Bluetooth on
+              </span>
+            </div>
           </>
         )}
 
@@ -137,16 +120,14 @@ export function Welcome({
           </p>
         )}
       </div>
-      {bundled && (
-        <div className="privacy">
-          <LockKeyhole />
-          {pin
-            ? "Waiting for your iPhone"
-            : remembered
-              ? "Control resumes for your approved phone."
-              : "You choose whether to allow control."}
-        </div>
-      )}
+      <div className="privacy">
+        <LockKeyhole />
+        {pin
+          ? "Waiting for your iPhone"
+          : remembered
+            ? "Control resumes for your approved phone."
+            : "You choose whether to allow control."}
+      </div>
     </section>
   );
 }

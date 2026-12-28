@@ -80,43 +80,32 @@ async fn size_window(
     frame: Option<nearside::sizing::Frame>,
     reset: bool,
 ) -> Result<(), String> {
-    if !cfg!(feature = "bundled-receiver")
-        || frame.is_some_and(|f| !f.valid())
-        || frame.is_some() != stream.is_some()
-    {
+    if frame.is_some_and(|f| !f.valid()) || frame.is_some() != stream.is_some() {
         return Err("Invalid mirror dimensions.".into());
     }
     if frame.is_none() && window.is_fullscreen().map_err(|e| e.to_string())? {
         window.set_fullscreen(false).map_err(|e| e.to_string())?;
     }
-    if let Some(id) = stream
-        && controller.stream(id).is_none()
-    {
-        return Ok(());
-    }
+    let picture = if let Some((id, frame)) = stream.zip(frame) {
+        let Some(device) = controller.display_key(id) else {
+            return Ok(());
+        };
+        Some((frame, device))
+    } else {
+        None
+    };
     let (send, mut recv) = tauri::async_runtime::channel(1);
     let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     window
         .run_on_main_thread(move || {
             let _ = send.try_send(window_size::update(
                 windows::Win32::Foundation::HWND(handle as *mut _),
-                frame,
+                picture,
                 reset,
             ));
         })
         .map_err(|e| e.to_string())?;
     recv.recv().await.ok_or("Window was closed.")?
-}
-
-#[cfg(windows)]
-#[tauri::command]
-fn launch(window: WebviewWindow, controller: State<'_, Controller>) -> Result<(), String> {
-    controller.revoke();
-    if cfg!(feature = "bundled-receiver") {
-        controller.dispatch(Request::StartReceiver)
-    } else {
-        receiver::launch_external(window.hwnd().map_err(|e| e.to_string())?)
-    }
 }
 
 #[cfg(windows)]
@@ -271,12 +260,7 @@ fn start_recording(
     Ok(id)
 }
 
-#[cfg(all(
-    test,
-    windows,
-    feature = "custom-protocol",
-    feature = "bundled-receiver"
-))]
+#[cfg(all(test, windows, feature = "custom-protocol"))]
 mod windows_tests;
 
 #[cfg(windows)]
@@ -287,12 +271,10 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                 .get_webview_window("main")
                 .ok_or("Missing main window")?;
             app.manage(Controller::start(window.hwnd()?));
-            if cfg!(feature = "bundled-receiver") {
-                let handle = app.handle().clone();
-                window_size::install(window.hwnd()?, move |resumed| {
-                    handle.state::<Controller>().power_changed(resumed)
-                })?;
-            }
+            let handle = app.handle().clone();
+            window_size::install(window.hwnd()?, move |resumed| {
+                handle.state::<Controller>().power_changed(resumed)
+            })?;
             app.manage(recording::Recordings::default());
             app.manage(loopback::Audio::default());
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
@@ -330,10 +312,7 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                         }
                     }
                     WindowEvent::Focused(false) => controller.blur(),
-                    WindowEvent::Resized(_) if cfg!(feature = "bundled-receiver") => {
-                        controller.pause()
-                    }
-                    WindowEvent::Resized(_) => controller.revoke(),
+                    WindowEvent::Resized(_) => controller.pause(),
                     _ => {}
                 }
             }
@@ -365,7 +344,6 @@ fn main() {
             updates::install_update,
             status,
             request,
-            launch,
             frame,
             size_window,
             mirror_window,
