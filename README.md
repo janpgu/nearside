@@ -2,7 +2,7 @@
 
 # Nearside
 
-A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in one window. You start Screen Mirroring on the phone. No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required. Nearside cannot provide a private locked-phone session.
+A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in one window. You start Screen Mirroring on the phone. Mirroring and control need no companion app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode. The optional [SwiftUI companion](#local-transfers-preview) handles transfers independently. Nearside cannot provide a private locked-phone session.
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
@@ -29,9 +29,28 @@ AirPlay and Bluetooth are independent. Nearside keeps a separate profile for eac
 
 Nearside sends physical keys. Keep the same hardware keyboard layout on both devices. AltGr sends right Alt (Option). Some symbols use different key combinations on Windows and iPhone.
 
-With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. These shortcuts operate entirely on the phone. Nearside never reads the Windows clipboard.
+With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. These shortcuts operate entirely on the phone. Only **Send clipboard** in Transfers reads the Windows clipboard.
 
 **Upgrading from 0.7.x** — The installer removes the two obsolete clipboard pairing files and keeps your control and window settings. On iPhone, remove any Nearside button assignments under **AssistiveTouch → Devices → your PC** and delete the **From PC** and **To PC** shortcuts if you created them for Nearside. Keep AssistiveTouch on for Precise.
+
+## Local transfers (preview)
+
+The optional [companion](ios) needs iOS or iPadOS 17 or later and a QR-capable device. This is a source preview. Open `ios/Nearside.xcodeproj` in Xcode 16 or newer on a Mac. Select your development team, choose a unique bundle ID and run on your device. Installing a development build requires Apple signing and Developer Mode. There is no TestFlight or App Store build yet.
+
+1. On a trusted network, open **Transfers** (two arrows on the welcome screen or inside **Mirror tools**). Select the PC address reachable from the phone and choose **Start transfers**. Allow private network access if Windows asks. No AirPlay, Bluetooth or Shortcuts setup is needed.
+2. In the companion, tap **Scan pairing code**, allow camera and [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) and scan within 90 seconds. Approve on Windows only when both six-digit codes match. Keep the QR private.
+3. **PC to device** — Choose **Send clipboard**, pick a file, or drop one file on the panel and confirm. Within 90 seconds tap **Receive from PC** in the companion. Text or PNG replaces the device clipboard locally. For files, use the share sheet to save to Files or, for supported media, Photos. Dismissing the sheet discards the temporary copy.
+4. **Device to PC** — Use the [system Paste button](https://developer.apple.com/documentation/swiftui/pastebutton), Files or the Photos picker. Approve the request in Nearside to replace the Windows clipboard or save a uniquely named file under **Downloads → Nearside**. Check the filename before opening anything.
+
+One device and one item at a time. Limits are 1 MiB of UTF-8 text, 16 MiB of PNG (16 megapixels, 8192 pixels per side) or 256 MiB per file including photos and videos. Media files can include location metadata. Both apps show file progress and let you cancel during transfer. Retry explicitly, reselecting the source for sends. If delivery was unconfirmed, check the destination first. Cancellation cannot recall a completed copy. Keep both apps open. Backgrounding the companion cancels ongoing work. There is no clipboard monitor or automatic paste.
+
+The PC listens on the selected private IPv4 address on TCP 48372 while sharing. The QR pins its certificate for TLS 1.3. The phone saves its credential in the device-only Keychain. Windows protects the certificate key and credential digest with [DPAPI](https://learn.microsoft.com/en-us/windows/desktop/api/dpapi/nf-dpapi-cryptprotectdata) in `%LOCALAPPDATA%\Nearside\companion.dat`. Closing the panel or minimizing Nearside stops the listener. Uninstalling removes the Windows pairing. If the address changes, edit **Address** on the phone for that session. To replace a pairing, choose **Forget phone** on Windows and **Forget PC** on the device.
+
+**Privacy** — Camera access is for the QR scanner. Local Network connects to the selected PC. Photos add access covers exports you initiate. The app uses system pickers for files, pasting and media selection. It has no analytics, tracking, server storage or background transfer mode. The [privacy manifest](ios/Nearside/PrivacyInfo.xcprivacy) declares no developer collection or required-reason APIs. Recheck [Apple’s privacy definitions](https://developer.apple.com/app-store/app-privacy-details/) and the archive privacy report when changing dependencies or data access.
+
+**Duo and iPad** — Build with the [iOS 27.1 SDK or newer](https://developer.apple.com/videos/play/tech-talks/111461/) for the full Duo display. Transfers adapts to the available width and text size. In [Device Hub](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub), switch between closed, partially open and open in both orientations. Check the pairing instructions, large text and keyboard. On hardware, fold while comparing codes, during a file transfer and with the save sheet open. Check that the code, progress and selection persist without a second request. Backgrounding still cancels work.
+
+**Device checks still needed** — Test without a mirror. Decline a send and check that the clipboard stays unchanged. Round-trip multilingual text, a transparent PNG and a short video. Compare saved file hashes. Cancel mid-transfer, reopen both apps, then verify that forgetting the phone blocks the old credential. Check first-use permissions and Photos export on hardware.
 
 ## Mirror tools
 
@@ -137,6 +156,7 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 | Consent and device state | The [Windows worker](src-tauri/src/controller.rs) owns the receiver, Bluetooth peripheral and active input session. It publishes the video handle and status together. [Approval](src-tauri/src/approval.rs) matches both the AirPlay sender and paired Bluetooth device for each profile. Only one device can control a session. |
 | Input delivery | The [queue](src-tauri/src/inbox.rs) accepts Esc and Disconnect even when busy. [Input checks](src-tauri/src/safety.rs) cancel manual gestures on focus loss and both input sources on layout or consent changes. [Bluetooth](src-tauri/src/bluetooth.rs) checks the paired subscriber again before sending. Only releases can be retried. |
 | Capture | [Recording](src/recording.ts) encodes the mirror canvas. [Rust](src-tauri/src/capture.rs) chooses the destination and checks recording IDs before writing. The [window handler](src-tauri/src/recording.rs) asks the encoder to stop and defers close until the final write finishes. |
+| Local transfers | A separate [TLS service](src-tauri/src/transfer) accepts one item at a time. The [desktop adapter](src-tauri/src/transfers) handles files and clipboard data. The [panel](src/Transfers.tsx) receives metadata and consent prompts. MCP has no transfer tools. |
 | Agent access | The [stdio server](src-tauri/src/mcp.rs) sends typed calls over a [local Windows named pipe](src-tauri/src/pipe.rs). Both peers check the executable path. The desktop owns [approval](src-tauri/src/agent_session.rs), requests frames from the mirror canvas and runs [gestures](src-tauri/src/automation.rs) through the same Bluetooth worker as manual input. |
 
 Keep blocking Windows operations outside the snapshot lock. A queued command has been accepted for processing. Read the next session status to confirm its effect. The worker waits up to 3 seconds per Bluetooth setup or discovery operation and 200 ms per input notification. A notification timeout stops new presses and allows up to 200 ms total for neutral reports before retiring the link. Windows cancellation is best effort. A report already submitted may still arrive, and synchronous driver calls can still block.
@@ -166,6 +186,17 @@ cargo fmt --check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
+
+### Internal TestFlight
+
+1. After Apple activates the developer membership, register the explicit App ID `app.nearside.companion` and create its iOS app record in [App Store Connect](https://appstoreconnect.apple.com/). If the identifier is unavailable, update the project and archive check together before proceeding.
+2. Use a protected GitHub environment named `testflight` restricted to reviewed `main` builds. Configure `APPLE_TEAM_ID` as an environment variable. Store the [team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) ID, issuer UUID and original multiline .p8 contents in environment secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY`. The key must permit app upload and [cloud signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/). Never commit the key or share it in chat.
+3. After the changes land on main and the Apple checks pass, choose **Actions → Internal TestFlight → Run workflow**, select **main** and explicitly check the upload box. This uses the workflow run number as the build number. Start a fresh run for a new build. Only the export step gets Apple credentials. PR checks use unsigned builds and test doubles.
+4. After processing, review any export compliance questions in App Store Connect. The app uses system TLS and CryptoKit. Add the build and your Apple account to an [internal test group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) and accept the invitation in TestFlight. The workflow requests an internal-only build. It does not publish to the App Store or invite testers.
+
+### Build validation
+
+For the companion, run `python3 ios/Release/verify.py` to check the icon, launch assets and privacy manifest. On a Mac with Xcode, run `RUNNER_TEMP="$(mktemp -d)" ios/Release/archive.sh CODE_SIGNING_ALLOWED=NO` to verify a generic arm64 device archive. This checks packaging without Apple credentials. It does not sign, install or upload the app.
 
 The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it.
 

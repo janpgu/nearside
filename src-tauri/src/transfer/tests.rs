@@ -291,3 +291,125 @@ async fn cancelled_files_are_unavailable_and_large_files_are_streamed_intact() {
     send(&mut stream, json!({"action":"done"})).await;
     wait(&server, |s| matches!(s, View::Ready { message: Some(_) })).await;
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("interop");
+    let compiled = Command::new("swiftc")
+        .args([
+            "../ios/Nearside/Protocol.swift",
+            "../ios/Nearside/Channel.swift",
+            "../ios/Tests/Interop.swift",
+            "-o",
+        ])
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let identity = paired();
+    let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
+    let file = dir.path().join("sample.mov");
+    let payload: Vec<u8> = (0u8..=255).cycle().take(262_147).collect();
+    std::fs::write(&file, &payload).unwrap();
+    let received = dir.path().join("received");
+    let pc = Arc::new(Desktop {
+        directory: Some(received.clone()),
+        ..Default::default()
+    });
+    let (server, client) = Client::start(identity, pc.clone()).await;
+    server
+        .offer(Offer::clipboard(Kind::Text, "Grüezi 👋".as_bytes().to_vec()).unwrap())
+        .unwrap();
+    let port = client.addr.port().to_string();
+    let child = tokio::task::spawn_blocking(move || {
+        Command::new(executable)
+            .args([port, pin])
+            .arg(file)
+            .status()
+            .unwrap()
+    });
+    for kind in [Kind::Text, Kind::File] {
+        let View::Incoming { id, item } =
+            wait(&server, |s| matches!(s, View::Incoming { .. })).await
+        else {
+            unreachable!()
+        };
+        assert_eq!(item.kind, kind);
+        server.answer(id, true).unwrap();
+    }
+    assert!(child.await.unwrap().success());
+    assert_eq!(
+        &*pc.copied.lock().unwrap(),
+        "Hello from Swift ✨".as_bytes()
+    );
+    let saved = received.read_dir().unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(saved).unwrap(), payload);
+}
+
+#[tokio::test]
+async fn cancelled_phone_releases_the_prompt_without_waiting_for_timeout() {
+    let (server, client) = Client::start(paired(), Arc::default()).await;
+    let mut socket = client
+        .request(json!({"action":"put","token":token(),"item":{"kind":"text","size":8}}))
+        .await;
+    let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+    else {
+        unreachable!()
+    };
+    socket.shutdown().await.unwrap();
+    wait(&server, |s| matches!(s, View::Ready { .. })).await;
+    assert!(server.answer(id, true).is_err());
+    let mut again = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(read(&mut again).await["status"], "empty");
+}
+
+#[tokio::test]
+async fn cancelling_an_inflight_file_revokes_only_that_transfer_and_discards_partial_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Arc::new(Desktop {
+        directory: Some(dir.path().into()),
+        ..Default::default()
+    });
+    let (server, client) = Client::start(paired(), pc).await;
+    let mut stream = client.request(json!({"action":"put","token":token(),"item":{"kind":"file","name":"video.mov","size":131072}})).await;
+    let View::Incoming { id, .. } = wait(&server, |s| matches!(s, View::Incoming { .. })).await
+    else {
+        unreachable!()
+    };
+    server.answer(id, true).unwrap();
+    assert_eq!(read(&mut stream).await["status"], "ready");
+    stream.write_all(&vec![5; 65536]).await.unwrap();
+    stream.flush().await.unwrap();
+    let View::Progress { id, .. } = wait(&server, |s| {
+        matches!(
+            s,
+            View::Progress {
+                sent: 65536,
+                total: 131072,
+                receiving: true,
+                ..
+            }
+        )
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(server.cancel_file(id + 1).is_err());
+    server.cancel_file(id).unwrap();
+    wait(
+        &server,
+        |s| matches!(s,View::Ready{message:Some(m)} if m.contains("cancelled")),
+    )
+    .await;
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    assert!(server.cancel_file(id).is_err());
+    server
+        .offer(Offer::clipboard(Kind::Text, b"retry".to_vec()).unwrap())
+        .unwrap();
+}

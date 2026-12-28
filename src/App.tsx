@@ -2,7 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useConnection } from "./useConnection";
 import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
-import { Settings as Gear, Camera, CircleHelp, Square } from "lucide-react";
+import { Transfers } from "./Transfers";
+import {
+  ArrowLeftRight,
+  Settings as Gear,
+  Camera,
+  CircleHelp,
+  Square,
+} from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
 import { useShortcuts } from "./Shortcuts";
 import { Preferences, useGestures } from "./Preferences";
@@ -17,6 +24,7 @@ import { PerformancePanel } from "./PerformancePanel";
 import { Diagnostics, ConnectionHelp } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
+import wordmark from "../assets/wordmark.svg";
 import {
   MirrorTools,
   borderless,
@@ -49,6 +57,7 @@ export function App() {
   const { stage, armed, paused, precise, bindings, send, input, focusMirror } =
     useMirrorInput(status, settings, dispatch, gestures.values);
   const updates = useUpdates(status.updates === true);
+  const [transfers, setTransfers] = useState(false);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
   const shooting = useRef(false);
@@ -218,6 +227,14 @@ export function App() {
                   <button
                     onClick={(e) => {
                       e.currentTarget.closest("dialog")?.close();
+                      setTransfers(true);
+                    }}
+                  >
+                    <ArrowLeftRight /> Transfers
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.closest("dialog")?.close();
                       preferences.current?.showModal();
                     }}
                   >
@@ -271,11 +288,31 @@ export function App() {
           </>
         ) : (
           <>
-            <img src={logo} width={26} height={26} alt="" />
-            <strong>Nearside</strong>
+            <img
+              className="app-icon"
+              src={logo}
+              width={28}
+              height={28}
+              alt=""
+            />
+            <img
+              className="wordmark"
+              src={wordmark}
+              width={86}
+              alt="Nearside"
+            />
+            <button
+              className="icon end transfer-button"
+              title="Transfers"
+              aria-label="Transfers"
+              onClick={() => setTransfers(true)}
+            >
+              <ArrowLeftRight />
+              {idle && <span>Transfers</span>}
+            </button>
             {idle && (
               <button
-                className="icon end"
+                className="icon"
                 title="Connection help"
                 aria-label="Connection help"
                 onClick={() => help.current?.showModal()}
@@ -372,6 +409,7 @@ export function App() {
           restoreFocus={focusMirror}
         />
       )}
+      {transfers && <Transfers onClose={() => setTransfers(false)} />}
       {!status.attached && (
         <ConnectionHelp
           help={help}

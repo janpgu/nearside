@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="400" height="250" viewBox="0 0 400 250" fill="none">
   <defs>
     <linearGradient id="glass" x2=".95" y2=".8">
-      <stop stop-color="#014d69"/><stop offset=".52" stop-color="#102558"/><stop offset="1" stop-color="#100f38"/>
+      <stop stop-color="#4b286d"/><stop offset=".52" stop-color="#321758"/><stop offset="1" stop-color="#130d2e"/>
     </linearGradient>
     <linearGradient id="wave" x1=".2" y1=".1" x2=".7" y2="1">
-      <stop stop-color="#bdfef0"/><stop offset=".26" stop-color="#3de1ca"/><stop offset=".61" stop-color="#008dba"/><stop offset="1" stop-color="#143480"/>
+      <stop stop-color="#fff0ce"/><stop offset=".26" stop-color="#ffafae"/><stop offset=".61" stop-color="#cf73d9"/><stop offset="1" stop-color="#5427ad"/>
     </linearGradient>
     <linearGradient id="crest" x1=".3" y1=".1" x2=".5" y2=".94">
-      <stop stop-color="#77ffea"/><stop offset=".4" stop-color="#0294ab"/><stop offset="1" stop-color="#041b54"/>
+      <stop stop-color="#edc2ff"/><stop offset=".4" stop-color="#9760f1"/><stop offset="1" stop-color="#301364"/>
     </linearGradient>
     <linearGradient id="blue" x1=".15" y1=".14" x2=".52" y2=".98">
-      <stop stop-color="#69b7ff"/><stop offset=".32" stop-color="#3976ed"/><stop offset=".78" stop-color="#272b9a"/><stop offset="1" stop-color="#121742"/>
+      <stop stop-color="#d9bbff"/><stop offset=".32" stop-color="#8f5efd"/><stop offset=".78" stop-color="#43258c"/><stop offset="1" stop-color="#201244"/>
     </linearGradient>
     <linearGradient id="edge" x2=".3" y2="1">
       <stop stop-color="#effaff"/><stop offset=".1" stop-color="#9dabb8"/><stop offset=".43" stop-color="#65727f"/><stop offset=".74" stop-color="#272d38"/><stop offset="1" stop-color="#798490"/>
@@ -18,7 +18,7 @@
     <linearGradient id="stand" x2="0" y2="1">
       <stop stop-color="#10121b"/><stop offset=".45" stop-color="#404552"/><stop offset=".93" stop-color="#8b94a2"/><stop offset="1" stop-color="#2f373f"/>
     </linearGradient>
-    <radialGradient id="light"><stop stop-color="#89fcff" stop-opacity=".48"/><stop offset="1" stop-color="#28aaef" stop-opacity="0"/></radialGradient>
+    <radialGradient id="light"><stop stop-color="#ffd0bb" stop-opacity=".48"/><stop offset="1" stop-color="#c784ef" stop-opacity="0"/></radialGradient>
     <radialGradient id="shadow"><stop stop-color="#000" stop-opacity=".75"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
     <clipPath id="screen"><rect x="38" y="27" width="280" height="164" rx="8"/></clipPath>
     <clipPath id="phone"><rect x="265" y="66" width="86" height="165" rx="18"/></clipPath>
