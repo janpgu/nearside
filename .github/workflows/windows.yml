@@ -12,7 +12,7 @@ on:
       - ".github/workflows/installer.yml"
       - ".github/workflows/performance.yml"
       - ".github/scripts/*performance.py"
-      - "README.md"
+      - "**/*.md"
       - "LICENSE"
       - "THIRD-PARTY-NOTICES.txt"
   # Test merges and refresh caches that PRs can restore from the default branch.
@@ -27,7 +27,7 @@ on:
       - ".github/workflows/installer.yml"
       - ".github/workflows/performance.yml"
       - ".github/scripts/*performance.py"
-      - "README.md"
+      - "**/*.md"
       - "LICENSE"
       - "THIRD-PARTY-NOTICES.txt"
   workflow_dispatch:
