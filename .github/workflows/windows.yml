@@ -2,14 +2,51 @@ name: Windows integration
 
 on:
   pull_request:
+    paths-ignore:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+      - ".github/workflows/testflight.yml"
+      - "README.md"
+      - "LICENSE"
+      - "THIRD-PARTY-NOTICES.txt"
+  # Refresh caches that other PRs can restore from the default branch.
   push:
     branches: [main]
+    paths:
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "**/.cargo/**"
+      - "**/rust-toolchain*"
+      - "package-lock.json"
+      - ".github/workflows/windows.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  development:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - run: ./tests/windows/measure.test.ps1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
+      - name: Check development build
+        run: cargo check --locked
+        working-directory: src-tauri
+
   desktop:
     runs-on: windows-2025
     timeout-minutes: 40
@@ -28,16 +65,14 @@ jobs:
       - run: npm run format:check -- --end-of-line auto
       - run: npm run lint
       - run: npm test
-      - run: ./tests/windows/measure.test.ps1
       - run: npm run build
-      - run: cargo fmt --check
-        working-directory: src-tauri
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
       - run: cargo clippy --locked --release --all-targets --features custom-protocol -- -D warnings
         working-directory: src-tauri
       - run: cargo test --locked --release --features custom-protocol
         working-directory: src-tauri
       - name: Close a recording in WebView2
         run: node tests/windows/run.mjs
-      - name: Check development build
-        run: cargo check --locked
-        working-directory: src-tauri
