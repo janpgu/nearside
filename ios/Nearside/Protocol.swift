@@ -101,11 +101,32 @@ struct Item: Codable {
       if name != nil { throw TransferError.invalid }
       return
     }
-    let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
-    guard let name, !name.isEmpty, name.utf8.count <= 180,
-      !name.hasPrefix("."), !name.hasSuffix("."), !name.hasPrefix(" "), !name.hasSuffix(" "),
-      name.rangeOfCharacter(from: unsafe) == nil
-    else { throw TransferError.invalid }
+    guard let name, Self.isSafe(name) else { throw TransferError.invalid }
+  }
+
+  // Characters a filename may not contain. FORBIDDEN in the desktop's transfer/mod.rs must list
+  // the same ranges. Both are checked against src-tauri/src/transfer/names.json.
+  private static let forbidden: [ClosedRange<UInt32>] = [
+    // Controls and characters Windows reserves for paths, streams and patterns
+    0x0...0x1F, 0x22...0x22, 0x2A...0x2A, 0x2F...0x2F, 0x3A...0x3A, 0x3C...0x3C, 0x3E...0x3F,
+    0x5C...0x5C, 0x7C...0x7C, 0x7F...0x9F,
+    // Invisible, blank or direction-changing characters that can disguise a name.
+    // ZWNJ, ZWJ and variation selectors stay allowed for emoji and written languages.
+    0xAD...0xAD, 0x34F...0x34F, 0x61C...0x61C, 0x115F...0x1160, 0x17B4...0x17B5, 0x180E...0x180E,
+    0x200B...0x200B, 0x200E...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0x3164...0x3164,
+    0xFEFF...0xFEFF, 0xFFA0...0xFFA0, 0xFFF9...0xFFFB, 0x1BCA0...0x1BCA3, 0x1D173...0x1D17A,
+    0xE0000...0xE007F,
+  ]
+
+  // Compare scalars, as the desktop does. Swift characters would hide a dot behind an accent.
+  static func isSafe(_ name: String) -> Bool {
+    // A joiner has nothing to join at either end, where it could hide a dot or an extension.
+    let edge: Set<UInt32> = [0x2E, 0x20, 0x200C, 0x200D]
+    let scalars = name.unicodeScalars
+    guard let first = scalars.first, let last = scalars.last, name.utf8.count <= 180,
+      !edge.contains(first.value), !edge.contains(last.value)
+    else { return false }
+    return !scalars.contains { scalar in forbidden.contains { $0.contains(scalar.value) } }
   }
 }
 

@@ -219,26 +219,50 @@ async fn incoming_transfers_require_approval_and_never_publish_partial_files() {
     assert_eq!(std::fs::read(path).unwrap(), b"hello");
 }
 
-#[test]
-fn rejects_paths_misleading_names_and_oversized_payloads() {
-    for name in [
-        "..",
-        "../test",
-        "C:\\bad",
-        "foo:bar",
-        "test\u{202e}gpj",
-        "file.",
-    ] {
-        assert!(
-            Item {
-                kind: Kind::File,
-                size: 1,
-                name: Some(name.into())
-            }
-            .validate()
-            .is_err()
-        );
+fn file(name: &str) -> Item {
+    Item {
+        kind: Kind::File,
+        size: 1,
+        name: Some(name.into()),
     }
+}
+
+// The companion runs the same fixture in ios/Tests/ProtocolTests.swift.
+#[test]
+fn filename_rule_matches_the_list_shared_with_the_companion() {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Names {
+        rejected_characters: Vec<[String; 2]>,
+        accepted: Vec<String>,
+        rejected: Vec<String>,
+    }
+    let names: Names = serde_json::from_str(include_str!("names.json")).unwrap();
+    for name in &names.accepted {
+        assert!(file(name).validate().is_ok(), "{name:?}");
+    }
+    for name in &names.rejected {
+        assert!(file(name).validate().is_err(), "{name:?}");
+    }
+    let ranges: Vec<_> = names
+        .rejected_characters
+        .iter()
+        .map(|range| {
+            let [first, last] = range
+                .each_ref()
+                .map(|n| u32::from_str_radix(n, 16).unwrap());
+            first..=last
+        })
+        .collect();
+    // Every plane that has assigned characters
+    for c in ('\0'..='\u{3ffff}').chain('\u{e0000}'..='\u{effff}') {
+        let rejected = ranges.iter().any(|range| range.contains(&(c as u32)));
+        assert_eq!(safe_name(&format!("a{c}b")), !rejected, "{c:?}");
+    }
+}
+
+#[test]
+fn rejects_oversized_payloads() {
     for kind in [Kind::File, Kind::Png, Kind::Text] {
         assert!(
             Item {

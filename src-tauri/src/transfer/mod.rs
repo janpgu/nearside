@@ -13,6 +13,7 @@ use std::{
     fs::File,
     io,
     net::{Ipv4Addr, SocketAddrV4},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -109,15 +110,51 @@ impl Item {
     }
 }
 
+/// Characters a filename may not contain. The companion's `Item.forbidden` must list the same
+/// ranges. Both are checked against `names.json`.
+const FORBIDDEN: &[RangeInclusive<char>] = &[
+    // Controls and characters Windows reserves for paths, streams and patterns
+    '\0'..='\u{1f}',
+    '"'..='"',
+    '*'..='*',
+    '/'..='/',
+    ':'..=':',
+    '<'..='<',
+    '>'..='?',
+    '\\'..='\\',
+    '|'..='|',
+    '\u{7f}'..='\u{9f}',
+    // Invisible, blank or direction-changing characters that can disguise a name.
+    // ZWNJ, ZWJ and variation selectors stay allowed for emoji and written languages.
+    '\u{ad}'..='\u{ad}',
+    '\u{34f}'..='\u{34f}',
+    '\u{61c}'..='\u{61c}',
+    '\u{115f}'..='\u{1160}',
+    '\u{17b4}'..='\u{17b5}',
+    '\u{180e}'..='\u{180e}',
+    '\u{200b}'..='\u{200b}',
+    '\u{200e}'..='\u{200f}',
+    '\u{2028}'..='\u{202e}',
+    '\u{2060}'..='\u{206f}',
+    '\u{3164}'..='\u{3164}',
+    '\u{feff}'..='\u{feff}',
+    '\u{ffa0}'..='\u{ffa0}',
+    '\u{fff9}'..='\u{fffb}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0000}'..='\u{e007f}',
+];
+
 fn safe_name(name: &str) -> bool {
+    // A joiner has nothing to join at either end, where it could hide a dot or an extension.
+    let edge = ['.', ' ', '\u{200c}', '\u{200d}'];
     !name.is_empty()
         && name.len() <= 180
-        && !name.starts_with(['.', ' '])
-        && !name.ends_with(['.', ' '])
-        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.starts_with(edge)
+        && !name.ends_with(edge)
         && !name
             .chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+            .any(|c| FORBIDDEN.iter().any(|range| range.contains(&c)))
 }
 
 enum Contents {
