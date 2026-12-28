@@ -10,6 +10,8 @@ on:
       - "README.md"
       - "LICENSE"
       - "THIRD-PARTY-NOTICES.txt"
+      - ".github/workflows/performance.yml"
+      - ".github/scripts/*performance.py"
   # Refresh caches that other PRs can restore from the default branch.
   push:
     branches: [main]
@@ -49,10 +51,14 @@ jobs:
       - run: cargo fmt --check
         working-directory: src-tauri
       - run: ./tests/windows/measure.test.ps1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           cache-bin: false
+      - name: Rust cache hit
+        if: steps.rust.outputs.cache-hit == 'true'
+        run: echo "Restored Rust dependencies" >> "$GITHUB_STEP_SUMMARY"
       - name: Check development build
         run: cargo check --locked
         working-directory: src-tauri
@@ -76,10 +82,14 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           cache-bin: false
+      - name: Rust cache hit
+        if: steps.rust.outputs.cache-hit == 'true'
+        run: echo "Restored Rust dependencies" >> "$GITHUB_STEP_SUMMARY"
       - run: cargo clippy --locked --release --all-targets --features custom-protocol -- -D warnings
         working-directory: src-tauri
       - run: cargo test --locked --release --features custom-protocol

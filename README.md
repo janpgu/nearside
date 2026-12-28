@@ -204,6 +204,10 @@ For the companion, run `python3 ios/Release/verify.py` to check the icon, launch
 
 The Rust logic tests and frontend checks run on Linux. For a Windows GNU cross-build, install MinGW-w64, add the Rust target `x86_64-pc-windows-gnu`, build the frontend and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` in `src-tauri`. Include the matching x64 WebView2 loader if the executable imports it.
 
+### CI performance
+
+Run **Actions → CI performance → Run workflow** on `main`. The report samples the last 30 completed runs in the repository. For each successful job it shows the latest and median duration, the slowest step in the latest run and exact Rust and receiver cache hits. Runs without cache instrumentation are excluded from hit rates. Job times include cache uploads and exclude queue time.
+
 ### Windows integration tests
 
 Run `npm run test:windows` on a Windows desktop with WebView2 after `npm ci`. The [test harness](src-tauri/src/windows_tests.rs) opens Nearside with a temporary profile, records a synthetic canvas, waits for the encoder’s start event and requests a native close while frames are still arriving. It checks the resulting WebM for a header and video cluster, then removes the temporary files. The test binary alone accepts the synthetic source.
