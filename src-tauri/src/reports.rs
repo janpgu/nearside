@@ -28,6 +28,16 @@ impl Report {
             Self::Absolute => &[0; 6],
         }
     }
+
+    /// Whether a release report ends a pointer or touch gesture. A lifted
+    /// contact is followed by an idle report, which closes the frame.
+    pub fn ends_gesture(self, release: &[u8]) -> bool {
+        match self {
+            Self::Mouse | Self::Absolute => true,
+            Self::Touch => release == self.idle(),
+            Self::Consumer | Self::Keyboard => false,
+        }
+    }
 }
 
 // Report IDs are in the GATT reference descriptors, never in the payload.
@@ -178,6 +188,15 @@ mod tests {
         for code in ["Escape", "Tab", "MetaLeft", "ControlRight", "KeyAA", "F1"] {
             assert!(key(code, false, None).is_none());
         }
+    }
+    #[test]
+    fn a_touch_gesture_ends_with_the_empty_frame() {
+        assert!(!Report::Touch.ends_gesture(&touch((5, 5), false)));
+        assert!(Report::Touch.ends_gesture(Report::Touch.idle()));
+        assert!(Report::Absolute.ends_gesture(&absolute((5, 5), false, 0)));
+        assert!(Report::Mouse.ends_gesture(Report::Mouse.idle()));
+        assert!(!Report::Keyboard.ends_gesture(Report::Keyboard.idle()));
+        assert!(!Report::Consumer.ends_gesture(Report::Consumer.idle()));
     }
     #[test]
     fn report_reads_are_neutral() {

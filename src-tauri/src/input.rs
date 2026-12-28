@@ -206,6 +206,11 @@ impl Session {
         true
     }
 
+    /// Manual input must come from this session and its current focus period.
+    pub fn accepts(&self, stamp: Stamp, token: u64) -> bool {
+        token == stamp.token && stamp == self.stamp
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.held.is_some()
     }
@@ -1123,6 +1128,18 @@ mod tests {
                 [0; 13],
             ]
         );
+    }
+
+    #[test]
+    fn input_needs_the_token_and_the_focus_period_of_the_session() {
+        let gate = crate::safety::Gate::default();
+        let s = session();
+        assert!(s.accepts(gate.stamp(), 0));
+        assert!(!s.accepts(gate.stamp(), 1));
+        gate.blur();
+        assert!(!s.accepts(gate.stamp(), 0));
+        gate.revoke();
+        assert!(!s.accepts(gate.stamp(), 1));
     }
 
     #[test]
