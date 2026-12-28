@@ -2,6 +2,7 @@ Target amd64-unicode
 Name "Nearside"
 OutFile "${OUTPUT}"
 Icon "../../src-tauri/icons/icon.ico"
+UninstallIcon "../../src-tauri/icons/icon.ico"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 AutoCloseWindow true
