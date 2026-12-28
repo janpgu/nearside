@@ -189,6 +189,8 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ### Internal TestFlight
 
+For a combined internal release, use **Actions → Internal TestFlight → Run workflow** on `main`. Leave the Windows option on and confirm the upload. The installer and companion use the same commit. Windows verification and matching release versions are required before the Apple upload. The summary includes recent changes and both Windows downloads. Uncheck Windows for an iOS-only release.
+
 1. After Apple activates the developer membership, register the explicit App ID `app.nearside.companion` and create its iOS app record in [App Store Connect](https://appstoreconnect.apple.com/). If the identifier is unavailable, update the project and archive check together before proceeding.
 2. Use a protected GitHub environment named `testflight` restricted to reviewed `main` builds. Configure `APPLE_TEAM_ID` as an environment variable. Store the [team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) ID, issuer UUID and original multiline .p8 contents in environment secrets `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY`. The key must permit app upload and [cloud signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/). Never commit the key or share it in chat.
 3. After the changes land on main and the Apple checks pass, choose **Actions → Internal TestFlight → Run workflow**, select **main** and explicitly check the upload box. This uses the workflow run number as the build number. Start a fresh run for a new build. Only the export step gets Apple credentials. PR checks use unsigned builds and test doubles.
