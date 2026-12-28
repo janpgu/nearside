@@ -375,6 +375,19 @@ it("starts the packaged receiver without asking for an executable path", async (
   expect(document.body.textContent).not.toContain("Start UxPlay…");
 });
 
+it("allows a new connection after a start and stop between polls", async () => {
+  await render();
+  await act(async () => button("Connect iPhone").click());
+  expect(button("Connecting").disabled).toBe(true);
+  status.ticket += 2;
+  await tick();
+  expect(button("Connect iPhone").disabled).toBe(false);
+  calls.mockRejectedValueOnce(new Error("Start failed"));
+  await act(async () => button("Connect iPhone").click());
+  expect(button("Connect iPhone").disabled).toBe(false);
+  expect(stage().textContent).toContain("Start failed");
+});
+
 it("keeps the receiver code across retries, hides it on attach and clears it on exit", async () => {
   status.receiverPin = "0042";
   await render();

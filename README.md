@@ -131,7 +131,8 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 
 | Responsibility | Owner |
 | --- | --- |
-| Connection and playback | [useConnection](src/useConnection.ts) follows the Rust session, owns the decoder and asks for one frame at a time. Disconnect closes the decoder after Rust accepts the request. |
+| Receiver lifecycle | [Listener](src-tauri/src/listener.rs) owns the child process, retry plan and live mirror. [Recovery](src-tauri/src/recovery.rs) tracks network changes, retry delays and deadlines. |
+| Connection and playback | [useConnection](src/useConnection.ts) translates the Rust snapshot into UI state and requests one frame at a time. Disconnect closes the decoder after Rust accepts the request. [Setup](src/Setup.tsx) owns the guide, diagnostics and connection help. |
 | Desktop input | [useMirrorInput](src/useMirrorInput.ts) handles focus, layout, physical keys, pointer events and scroll timing. [Controls](src/Controls.tsx) keeps unsaved settings local to the current connection. |
 | Consent and device state | The [Windows worker](src-tauri/src/controller.rs) owns the receiver, Bluetooth peripheral and active input session. It publishes the video handle and status together. [Approval](src-tauri/src/approval.rs) matches both the AirPlay sender and paired Bluetooth device for each profile. Only one device can control a session. |
 | Input delivery | The [queue](src-tauri/src/inbox.rs) accepts Esc and Disconnect even when busy. [Input checks](src-tauri/src/safety.rs) cancel manual gestures on focus loss and both input sources on layout or consent changes. [Bluetooth](src-tauri/src/bluetooth.rs) checks the paired subscriber again before sending. Only releases can be retried. |
