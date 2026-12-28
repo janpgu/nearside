@@ -2,13 +2,16 @@ import CryptoKit
 import Foundation
 import Network
 import Security
+import os
 
 final class Channel {
+  private let failure = OSAllocatedUnfairLock(initialState: TransferError.network)
   private let connection: NWConnection
   private let timeout: DispatchWorkItem
 
   init(peer: Peer, port: NWEndpoint.Port = 48372) {
     let queue = DispatchQueue(label: "app.nearside.transfer")
+    let failure = self.failure
     let tls = NWProtocolTLS.Options()
     sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
     sec_protocol_options_set_verify_block(
@@ -22,7 +25,9 @@ final class Channel {
           return
         }
         let der = SecCertificateCopyData(certificate) as Data
-        complete(Data(SHA256.hash(data: der)).base64URL == peer.pin)
+        let matches = Data(SHA256.hash(data: der)).base64URL == peer.pin
+        if !matches { failure.withLock { $0 = .identity } }
+        complete(matches)
       }, queue)
     let socket = NWConnection(
       host: NWEndpoint.Host(peer.host), port: port,
@@ -30,8 +35,22 @@ final class Channel {
     connection = socket
     timeout = DispatchWorkItem { socket.cancel() }
     queue.asyncAfter(deadline: .now() + 300, execute: timeout)
+    // Do not let a stalled handshake consume the entire transfer deadline.
+    let connecting = DispatchWorkItem { [weak socket] in socket?.cancel() }
+    queue.asyncAfter(deadline: .now() + 20, execute: connecting)
     socket.stateUpdateHandler = { [weak socket] state in
-      if case .waiting = state { socket?.cancel() }
+      switch state {
+      case .waiting, .failed:
+        if socket?.currentPath?.unsatisfiedReason == .localNetworkDenied {
+          failure.withLock { $0 = .localNetwork }
+        }
+        // Network may keep a failed TLS attempt in waiting for automatic retry.
+        // Our requests are single-use and only the user can start another one.
+        connecting.cancel()
+        socket?.cancel()
+      case .ready, .cancelled: connecting.cancel()
+      default: break
+      }
     }
     socket.start(queue: queue)
   }
@@ -46,9 +65,9 @@ final class Channel {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       connection.send(
         content: bytes,
-        completion: .contentProcessed { error in
+        completion: .contentProcessed { [failure] error in
           if error != nil {
-            continuation.resume(throwing: TransferError.network)
+            continuation.resume(throwing: failure.withLock { $0 })
           } else {
             continuation.resume()
           }
@@ -62,9 +81,10 @@ final class Channel {
       try Task.checkCancellation()
       let count = min(65536, size - result.count)
       let chunk: Data = try await withCheckedThrowingContinuation { continuation in
-        connection.receive(minimumIncompleteLength: 1, maximumLength: count) { data, _, _, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: count) {
+          [failure] data, _, _, error in
           guard error == nil, let data, !data.isEmpty else {
-            continuation.resume(throwing: TransferError.network)
+            continuation.resume(throwing: failure.withLock { $0 })
             return
           }
           continuation.resume(returning: data)
@@ -82,27 +102,31 @@ final class Channel {
     return response
   }
 
-  func upload(_ file: URL, size: Int) async throws {
+  func upload(_ file: URL, size: Int, progress: @MainActor (Int) -> Void) async throws {
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
+    var meter = FileProgress(total: size)
     var remaining = size
     while remaining > 0 {
       guard let chunk = try handle.read(upToCount: min(remaining, 65536)), !chunk.isEmpty
       else { throw TransferError.invalid }
       try await send(chunk)
       remaining -= chunk.count
+      if let value = meter.update(remaining: remaining) { await progress(value) }
     }
   }
 
-  func download(_ file: URL, size: Int) async throws {
+  func download(_ file: URL, size: Int, progress: @MainActor (Int) -> Void) async throws {
     try Data().write(to: file, options: .withoutOverwriting)
     let handle = try FileHandle(forWritingTo: file)
     defer { try? handle.close() }
+    var meter = FileProgress(total: size)
     var remaining = size
     while remaining > 0 {
       let chunk = try await read(min(remaining, 65536))
       try handle.write(contentsOf: chunk)
       remaining -= chunk.count
+      if let value = meter.update(remaining: remaining) { await progress(value) }
     }
     try handle.close()
   }

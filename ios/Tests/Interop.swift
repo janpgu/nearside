@@ -4,7 +4,7 @@ import Network
 // The Rust test provides an ephemeral loopback endpoint and a fresh test identity.
 @main
 struct Interop {
-  static func main() async throws {
+  @MainActor static func main() async throws {
     let port = NWEndpoint.Port(rawValue: UInt16(CommandLine.arguments[1])!)!
     let pin = CommandLine.arguments[2]
     let peer = Peer(host: "127.0.0.1", pin: pin, token: Data(repeating: 9, count: 32).base64URL)
@@ -14,7 +14,7 @@ struct Interop {
       try await rejected.send(Request(action: "get", token: peer.token).frame())
       _ = try await rejected.reply("item")
       fatalError("An incorrect pin was accepted")
-    } catch TransferError.network { rejected.close() }
+    } catch TransferError.identity { rejected.close() }
 
     let socket = Channel(peer: peer, port: port)
     defer { socket.close() }
@@ -25,5 +25,30 @@ struct Interop {
     let bytes = try await socket.read(item.size)
     precondition(bytes == Data("Grüezi 👋".utf8))
     try await socket.send(Request(action: "done").frame())
+
+    let clipboard = Channel(peer: peer, port: port)
+    defer { clipboard.close() }
+    let text = Data("Hello from Swift ✨".utf8)
+    let request = Request(
+      action: "put", token: peer.token, item: Item(kind: .text, size: text.count))
+    try await clipboard.send(request.frame())
+    _ = try await clipboard.reply("ready")
+    try await clipboard.send(text)
+    _ = try await clipboard.reply("ok")
+
+    let file = URL(fileURLWithPath: CommandLine.arguments[3])
+    let movie = Channel(peer: peer, port: port)
+    defer { movie.close() }
+    let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize!
+    let media = Item(kind: .file, size: size, name: "test.mov")
+    try await movie.send(Request(action: "put", token: peer.token, item: media).frame())
+    _ = try await movie.reply("ready")
+    var percent = 0
+    try await movie.upload(file, size: size) { next in
+      precondition(next > percent)
+      percent = next
+    }
+    precondition(percent == 100)
+    _ = try await movie.reply("ok")
   }
 }

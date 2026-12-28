@@ -51,6 +51,7 @@ SYSTEM = {
     "bcryptprimitives",
     "combase",
     "comctl32",
+    "comdlg32",
     "crypt32",
     "d2d1",
     "d3d11",
