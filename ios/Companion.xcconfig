@@ -11,3 +11,5 @@ INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_NSCameraUsageDescription = Scan the pairing code shown in Nearside on your PC.
 INFOPLIST_KEY_NSLocalNetworkUsageDescription = Connect directly to your paired PC to transfer items you choose.
 INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = Save received photos or videos when you choose Save in the share sheet.
+PRODUCT_NAME = $(TARGET_NAME)
+ALWAYS_SEARCH_USER_PATHS = NO
