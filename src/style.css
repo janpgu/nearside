@@ -1220,3 +1220,58 @@ dialog label:has(input[type="checkbox"]) {
     top: -10px;
   }
 }
+
+.transfers fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.transfers button:not(.icon) {
+  white-space: normal;
+  height: auto;
+  min-height: 38px;
+}
+.transfers .privacy {
+  white-space: normal;
+}
+.pair-qr {
+  display: block;
+  width: min(100%, 248px);
+  aspect-ratio: 1;
+  margin: auto;
+  background: white;
+  border-radius: 12px;
+}
+.transfer-card,
+.transfer-code {
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed #ffffff38;
+  padding: 16px 8px;
+  background: #101115;
+}
+.transfer-code {
+  font-size: clamp(24px, 8vw, 36px);
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+@media (max-width: 380px) {
+  .transfer-button span {
+    display: none;
+  }
+}
+@media (max-width: 335px) {
+  .simple header:has(.transfer-button) {
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .simple header:has(.transfer-button):has(.disconnect) strong {
+    display: none;
+  }
+}

@@ -2,7 +2,7 @@
 
 # Nearside
 
-A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in one window. You start Screen Mirroring on the phone. No iPhone app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode is required. Nearside cannot provide a private locked-phone session.
+A Windows 11 x64 experiment for viewing and controlling an unlocked iPhone in one window. You start Screen Mirroring on the phone. Mirroring and control need no companion app, jailbreak, Developer Mode, Apple ID, cloud account or stored phone passcode. The optional [SwiftUI companion](#local-transfers-preview) handles transfers independently. Nearside cannot provide a private locked-phone session.
 
 The app uses **Rust, Tauri 2, React and TypeScript**. The packaged [UxPlay](https://github.com/FDH2/UxPlay) process sends H.264 over a private pipe. WebView2 decodes it with WebCodecs and draws the picture inside Nearside. GStreamer handles audio. Rust manages the receiver, Bluetooth LE keyboard, touch digitizer and mouse, input mapping and focus checks.
 
@@ -29,9 +29,24 @@ AirPlay and Bluetooth are independent. Nearside keeps a separate profile for eac
 
 Nearside sends physical keys. Keep the same hardware keyboard layout on both devices. AltGr sends right Alt (Option). Some symbols use different key combinations on Windows and iPhone.
 
-With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. These shortcuts operate entirely on the phone. Nearside never reads the Windows clipboard.
+With the bundled mirror focused and control active, **Ctrl+C** and **Ctrl+V** send Command+C and Command+V to the iPhone. These shortcuts operate entirely on the phone. Only **Send clipboard** in Transfers reads the Windows clipboard.
 
 **Upgrading from 0.7.x** — The installer removes the two obsolete clipboard pairing files and keeps your control and window settings. On iPhone, remove any Nearside button assignments under **AssistiveTouch → Devices → your PC** and delete the **From PC** and **To PC** shortcuts if you created them for Nearside. Keep AssistiveTouch on for Precise.
+
+## Local transfers (preview)
+
+The optional [companion](ios) needs iOS or iPadOS 17 or later and a QR-capable device. This is a source preview. Open `ios/Nearside.xcodeproj` in Xcode 16 or newer on a Mac. Select your development team, choose a unique bundle ID and run on your device. Installing a development build requires Apple signing and Developer Mode. There is no TestFlight or App Store build yet.
+
+1. On a trusted network, open **Transfers** (two arrows on the welcome screen or inside **Mirror tools**). Select the PC address reachable from the phone and choose **Start transfers**. Allow private network access if Windows asks. No AirPlay, Bluetooth or Shortcuts setup is needed.
+2. In the companion, tap **Scan pairing code**, allow camera and [local network access](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) and scan within 90 seconds. Approve on Windows only when both six-digit codes match. Keep the QR private.
+3. **PC to device** — Choose **Send clipboard**, pick a file, or drop one file on the panel and confirm. Within 90 seconds tap **Receive from PC** in the companion. Text or PNG replaces the device clipboard locally. For files, use the share sheet to save to Files or, for supported media, Photos. Dismissing the sheet discards the temporary copy.
+4. **Device to PC** — Use the [system Paste button](https://developer.apple.com/documentation/swiftui/pastebutton), Files or the Photos picker. Approve the request in Nearside to replace the Windows clipboard or save a uniquely named file under **Downloads → Nearside**. Check the filename before opening anything.
+
+One device and one item at a time. Limits are 1 MiB of UTF-8 text, 16 MiB of PNG (16 megapixels, 8192 pixels per side) or 256 MiB per file including photos and videos. Media files can include location metadata. Keep both apps open. Backgrounding the companion cancels ongoing work. There is no clipboard monitor or automatic paste.
+
+The PC listens on the selected private IPv4 address on TCP 48372 while sharing. The QR pins its certificate for TLS 1.3. The phone saves its credential in the device-only Keychain. Windows protects the certificate key and credential digest with [DPAPI](https://learn.microsoft.com/en-us/windows/desktop/api/dpapi/nf-dpapi-cryptprotectdata) in `%LOCALAPPDATA%\Nearside\companion.dat`. Closing the panel or minimizing Nearside stops the listener. Uninstalling removes the Windows pairing. If the address changes, edit **Address** on the phone for that session. To replace a pairing, choose **Forget phone** on Windows and **Forget PC** on the device.
+
+**Device checks still needed** — Test without a mirror. Decline a send and check that the clipboard stays unchanged. Round-trip multilingual text, a transparent PNG and a short video. Compare saved file hashes. Cancel mid-transfer, reopen both apps, then verify that forgetting the phone blocks the old credential. Check first-use permissions and Photos export on hardware.
 
 ## Mirror tools
 
@@ -137,6 +152,7 @@ With a visible mirror, run `./tests/windows/measure.ps1 -Samples 30` in PowerShe
 | Consent and device state | The [Windows worker](src-tauri/src/controller.rs) owns the receiver, Bluetooth peripheral and active input session. It publishes the video handle and status together. [Approval](src-tauri/src/approval.rs) matches both the AirPlay sender and paired Bluetooth device for each profile. Only one device can control a session. |
 | Input delivery | The [queue](src-tauri/src/inbox.rs) accepts Esc and Disconnect even when busy. [Input checks](src-tauri/src/safety.rs) cancel manual gestures on focus loss and both input sources on layout or consent changes. [Bluetooth](src-tauri/src/bluetooth.rs) checks the paired subscriber again before sending. Only releases can be retried. |
 | Capture | [Recording](src/recording.ts) encodes the mirror canvas. [Rust](src-tauri/src/capture.rs) chooses the destination and checks recording IDs before writing. The [window handler](src-tauri/src/recording.rs) asks the encoder to stop and defers close until the final write finishes. |
+| Local transfers | A separate [TLS service](src-tauri/src/transfer) accepts one item at a time. The [desktop adapter](src-tauri/src/transfers) handles files and clipboard data. The [panel](src/Transfers.tsx) receives metadata and consent prompts. MCP has no transfer tools. |
 | Agent access | The [stdio server](src-tauri/src/mcp.rs) sends typed calls over a [local Windows named pipe](src-tauri/src/pipe.rs). Both peers check the executable path. The desktop owns [approval](src-tauri/src/agent_session.rs), requests frames from the mirror canvas and runs [gestures](src-tauri/src/automation.rs) through the same Bluetooth worker as manual input. |
 
 Keep blocking Windows operations outside the snapshot lock. A queued command has been accepted for processing. Read the next session status to confirm its effect. The worker waits up to 3 seconds per Bluetooth setup or discovery operation and 200 ms per input notification. A notification timeout stops new presses and allows up to 200 ms total for neutral reports before retiring the link. Windows cancellation is best effort. A report already submitted may still arrive, and synchronous driver calls can still block.

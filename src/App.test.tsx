@@ -1833,3 +1833,99 @@ it("applies scroll preferences and suppresses gestures over preferences", async 
   wheel(0, 100);
   expect(calls).not.toHaveBeenCalled();
 });
+
+function mockTransfers() {
+  let snapshot: unknown = null;
+  const actions: unknown[] = [];
+  calls.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "status":
+        return structuredClone(status);
+      case "transfer_addresses":
+        return ["192.168.1.25"];
+      case "transfer_action":
+        actions.push(args);
+        return;
+      case "transfer_status":
+        return snapshot;
+    }
+  });
+  return {
+    actions,
+    update(value: unknown) {
+      snapshot = value;
+    },
+  };
+}
+
+it("pairs separately from mirroring and stops the listener on close", async () => {
+  const panel = mockTransfers();
+  await render();
+  expect(calls.mock.calls.some(([cmd]) => cmd.startsWith("transfer_"))).toBe(
+    false,
+  );
+  await act(async () => clickLabel("Transfers"));
+  expect(panel.actions).toEqual([]);
+  panel.update({
+    view: { state: "pair", qr: "data:image/svg+xml;base64,QQ==" },
+  });
+  await act(async () => button("Start transfers").click());
+  expect(panel.actions).toEqual([
+    { action: { type: "open", address: "192.168.1.25" } },
+  ]);
+  expect(document.querySelector(".pair-qr")).toBeTruthy();
+  panel.update({ view: { state: "confirm", code: "012345", id: 12 } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(document.querySelector(".transfer-code")?.textContent).toBe("012345");
+  panel.update({ view: { state: "ready", message: "Phone paired." } });
+  await act(async () => button("Codes match").click());
+  expect(panel.actions.at(-1)).toEqual({
+    action: { type: "answer", id: 12, allow: true },
+  });
+  expect(button("Send clipboard")).toBeTruthy();
+  await act(async () => clickLabel("Close transfers"));
+  expect(panel.actions.at(-1)).toEqual({ action: { type: "close" } });
+  expect(document.querySelector("dialog.transfers")).toBeNull();
+  expect(status.stream).toBeNull();
+});
+
+it("requires a decision for an incoming clipboard and a dropped file", async () => {
+  const panel = mockTransfers();
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  panel.update({
+    view: {
+      state: "incoming",
+      id: 48,
+      item: { kind: "png", size: 4096, name: null },
+    },
+  });
+  await act(async () => button("Start transfers").click());
+  expect(document.body.textContent).toContain(
+    "replaces your Windows clipboard",
+  );
+  expect(panel.actions).toHaveLength(1);
+  panel.update({ view: { state: "ready" }, dropped: "example.mov" });
+  await act(async () => button("Decline").click());
+  expect(panel.actions.at(-1)).toEqual({
+    action: { type: "answer", id: 48, allow: false },
+  });
+  expect(document.body.textContent).toContain("example.mov");
+  panel.update({
+    view: {
+      state: "offering",
+      item: { kind: "file", size: 4096, name: "example.mov" },
+    },
+  });
+  await act(async () => button("Send file").click());
+  expect(panel.actions.at(-1)).toEqual({ action: { type: "sendDrop" } });
+  expect(document.body.textContent).toContain("Receive from PC");
+  panel.update(null);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(document.body.textContent).toContain("Transfers stopped");
+  expect(button("Start transfers")).toBeTruthy();
+});
