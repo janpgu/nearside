@@ -1,5 +1,6 @@
 //! Windows process loopback. Never fall back to endpoint or microphone capture.
 use crate::Controller;
+use nearside::pcm::{self, AudioError, FRAME, SAMPLE_RATE};
 use std::{
     mem::ManuallyDrop,
     sync::{Arc, Mutex, mpsc},
@@ -7,7 +8,7 @@ use std::{
     time::Duration,
 };
 use tauri::State;
-use tokio::sync::{Mutex as AsyncMutex, mpsc as queue};
+use tokio::sync::Mutex as AsyncMutex;
 use windows::{
     Win32::{
         Media::Audio::*,
@@ -75,14 +76,14 @@ fn activate(pid: u32) -> Result<IAudioClient> {
     }
 }
 
-fn pump(pid: u32, tx: queue::Sender<Vec<u8>>) -> Result<()> {
+fn pump(pid: u32, tx: pcm::Writer) -> Result<()> {
     let client = activate(pid)?;
     let format = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
         nChannels: 2,
-        nSamplesPerSec: 44100,
-        nAvgBytesPerSec: 176400,
-        nBlockAlign: 4,
+        nSamplesPerSec: SAMPLE_RATE,
+        nAvgBytesPerSec: SAMPLE_RATE * FRAME as u32,
+        nBlockAlign: FRAME as u16,
         wBitsPerSample: 16,
         cbSize: 0,
     };
@@ -97,13 +98,13 @@ fn pump(pid: u32, tx: queue::Sender<Vec<u8>>) -> Result<()> {
         )?;
         let capture: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
-        while !tx.is_closed() {
+        loop {
             thread::sleep(Duration::from_millis(10));
             let mut chunk = Vec::new();
             while capture.GetNextPacketSize()? > 0 && chunk.len() < 44100 {
                 let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
                 capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                let len = frames as usize * 4;
+                let len = frames as usize * FRAME;
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
                     chunk.resize(chunk.len() + len, 0);
                 } else {
@@ -111,8 +112,7 @@ fn pump(pid: u32, tx: queue::Sender<Vec<u8>>) -> Result<()> {
                 }
                 capture.ReleaseBuffer(frames)?;
             }
-            // Bound queued samples if the WebView stalls. Never replay a backlog.
-            if tx.try_send(chunk).is_err() {
+            if !tx.push(&chunk) {
                 break;
             }
         }
@@ -124,14 +124,14 @@ struct Session {
     id: String,
     stream: u64,
     pid: u32,
-    data: Arc<AsyncMutex<queue::Receiver<Vec<u8>>>>,
+    data: Arc<AsyncMutex<pcm::Reader>>,
 }
 #[derive(Default)]
 pub struct Audio(Mutex<Option<Session>>);
 
 impl Audio {
     pub fn start(&self, id: String, stream: u64, pid: u32) {
-        let (tx, rx) = queue::channel(24);
+        let (tx, rx) = pcm::channel();
         *self.0.lock().unwrap() = Some(Session {
             id,
             stream,
@@ -155,25 +155,27 @@ pub async fn audio_chunk(
     sound: State<'_, Audio>,
     controller: State<'_, Controller>,
     id: String,
-) -> std::result::Result<tauri::ipc::Response, &'static str> {
+) -> std::result::Result<tauri::ipc::Response, AudioError> {
     let (stream, pid, data) = {
         let state = sound.0.lock().unwrap();
         let active = state
             .as_ref()
             .filter(|s| s.id == id)
-            .ok_or("Audio recording ended.")?;
+            .ok_or(AudioError::Ended)?;
         (active.stream, active.pid, active.data.clone())
     };
     let chunk = data
         .try_lock()
-        .map_err(|_| "Audio reader busy.")?
-        .recv()
+        .map_err(|_| AudioError::Failed("Audio reader busy."))?
+        .next()
         .await
-        .ok_or("Cannot capture mirror audio. Try recording without audio.")?;
+        .ok_or(AudioError::Failed(
+            "Cannot capture mirror audio. Try recording without audio.",
+        ))?;
     if controller.audio_source(stream) != Some(pid)
         || !sound.0.lock().unwrap().as_ref().is_some_and(|s| s.id == id)
     {
-        return Err("Audio recording ended.");
+        return Err(AudioError::Ended);
     }
     Ok(tauri::ipc::Response::new(chunk))
 }

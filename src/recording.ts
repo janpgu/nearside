@@ -123,7 +123,7 @@ export function record(
       if (options.audio) {
         sound = new MirrorAudio();
         await sound.attach(id, media, (message) => {
-          if (message !== "Audio recording ended.") failure = message;
+          if (message) failure = message;
           stop();
         });
         if (stopped) {
