@@ -10,9 +10,10 @@ on:
   workflow_dispatch:
 
 # github.workflow is the caller's name in a workflow_call run.
+# A newer push replaces the running checks. Manual and release runs always finish.
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: checks-${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -40,10 +41,16 @@ jobs:
           python3 -m unittest discover -s packaging/windows
           python3 -m unittest discover -s .github/scripts
           python3 ios/Tests/test_release.py
+      - name: Test the performance counter script
+        shell: pwsh
+        run: ./tests/windows/measure.test.ps1
 
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Smaller caches and faster builds. Panics still report their location.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -60,5 +67,16 @@ jobs:
         run: echo "Restored Rust dependencies" >> "$GITHUB_STEP_SUMMARY"
       - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri
+      - name: Install the Windows C compiler and resource compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64-posix
+          rustup target add x86_64-pc-windows-gnu
+      # Tauri embeds dist. An empty folder is enough for lints.
+      - name: Lint the Windows app
+        working-directory: src-tauri
+        run: |
+          mkdir -p ../dist
+          cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu --features custom-protocol -- -D warnings
       - run: cargo test --locked
         working-directory: src-tauri
