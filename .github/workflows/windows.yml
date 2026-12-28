@@ -6,6 +6,7 @@ on:
       - "ios/**"
       - ".github/workflows/ios.yml"
       - ".github/workflows/testflight.yml"
+      - ".github/workflows/installer.yml"
       - "README.md"
       - "LICENSE"
       - "THIRD-PARTY-NOTICES.txt"
@@ -29,6 +30,15 @@ permissions:
   contents: read
 
 jobs:
+  release-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s packaging/windows
+
   development:
     runs-on: windows-2025
     timeout-minutes: 25

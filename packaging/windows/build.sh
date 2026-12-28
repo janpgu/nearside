@@ -36,32 +36,45 @@ mkdir UxPlay
 tar -xf ../uxplay.tar.gz -C UxPlay --strip-components=1
 patch --batch --fuzz=0 -p1 -d UxPlay < "$here/uxplay.patch"
 tar -xf ../ffmpeg-9.1.tar.xz
-# Upstream uses Windows header casing on a case-sensitive build host.
-echo '#include <windows.h>' > ucrt64/include/Windows.h
-echo '#include <wincrypt.h>' > ucrt64/include/Wincrypt.h
-prefix=$PWD/ucrt64
-PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$PWD" \
-cmake -S UxPlay -B ux -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows \
-    -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DNO_MARCH_NATIVE=ON \
-    -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
-    -DCMAKE_C_FLAGS=-mcrtdll=ucrt -DCMAKE_CXX_FLAGS=-mcrtdll=ucrt \
-    -DCMAKE_FIND_ROOT_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
-    -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DOPENSSL_ROOT_DIR="$prefix" \
-    -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.dll.a" \
-    -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.dll.a"
-cmake --build ux -j2
-x86_64-w64-mingw32-strip ux/uxplay.exe
+# Only opt-in CI builds reuse compiled receiver binaries. Always extract a clean
+# SDK and sources for notices, and verify imports and installer contents below.
+receiver=../receiver.tar
+if [[ ${NEARSIDE_CACHE_RECEIVER:-0} == 1 && -f $receiver ]]; then
+    sha256sum --check ../receiver.sha256
+    tar -xf "$receiver"
+    echo "Restored compiled UxPlay and FFmpeg"
+else
+    # Upstream uses Windows header casing on a case-sensitive build host.
+    echo '#include <windows.h>' > ucrt64/include/Windows.h
+    echo '#include <wincrypt.h>' > ucrt64/include/Wincrypt.h
+    prefix=$PWD/ucrt64
+    PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$PWD" \
+    cmake -S UxPlay -B ux -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows \
+        -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DNO_MARCH_NATIVE=ON \
+        -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+        -DCMAKE_C_FLAGS=-mcrtdll=ucrt -DCMAKE_CXX_FLAGS=-mcrtdll=ucrt \
+        -DCMAKE_FIND_ROOT_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+        -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DOPENSSL_ROOT_DIR="$prefix" \
+        -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.dll.a" \
+        -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.dll.a"
+    cmake --build ux -j2
+    x86_64-w64-mingw32-strip ux/uxplay.exe
 
-(
-    cd ffmpeg-9.1
-    ./configure --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
-        --enable-cross-compile --extra-cflags=-mcrtdll=ucrt --extra-ldflags=-mcrtdll=ucrt \
-        --disable-everything --disable-autodetect --enable-shared --disable-static \
-        --disable-doc --disable-programs --disable-debug --disable-avdevice --disable-network \
-        --enable-decoder=aac,aac_latm,alac,h264 --enable-parser=aac,aac_latm,h264 \
-        --enable-bsf=h264_mp4toannexb,extract_extradata
-    make -j3
-)
+    (
+        cd ffmpeg-9.1
+        ./configure --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
+            --enable-cross-compile --extra-cflags=-mcrtdll=ucrt --extra-ldflags=-mcrtdll=ucrt \
+            --disable-everything --disable-autodetect --enable-shared --disable-static \
+            --disable-doc --disable-programs --disable-debug --disable-avdevice --disable-network \
+            --enable-decoder=aac,aac_latm,alac,h264 --enable-parser=aac,aac_latm,h264 \
+            --enable-bsf=h264_mp4toannexb,extract_extradata
+        make -j3
+    )
+    if [[ ${NEARSIDE_CACHE_RECEIVER:-0} == 1 ]]; then
+        tar -cf "$receiver" ux/uxplay.exe ffmpeg-9.1/lib*/*-[0-9]*.dll
+        sha256sum "$receiver" > ../receiver.sha256
+    fi
+fi
 (
     cd "$repo"
     npm run build

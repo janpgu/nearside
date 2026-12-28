@@ -208,6 +208,12 @@ Run `npm run test:windows` on a Windows desktop with WebView2 after `npm ci`. Th
 
 The [Windows workflow](.github/workflows/windows.yml) runs this check on desktop and shared-code pull requests alongside frontend tests, WinRT timeout tests and a [child process](src-tauri/tests/receiver_process.rs) that exercises PIN, volume, video and shutdown over real pipes. The development build runs in parallel. Changes to dependency inputs or the workflow refresh shared caches on `main`. Use **Actions → Windows integration → Run workflow** to run all checks manually. Physical Bluetooth, AirPlay and playback quality still require the [hardware checks](#hardware-checks).
 
+### Download a Windows test build
+
+Open **Actions → Windows installer** and choose a successful run. The Windows verification summary links the unsigned x64 installer and matching receiver sources for seven days. It also shows the installer checksum. Use the commit SHA to identify the build. The workflow runs on relevant changes to `main`, packaging pull requests and manual dispatches. It verifies a fresh installation, reinstall, installed MCP startup and version, then uninstall on a disposable Windows runner.
+
+CI caches compiled UxPlay and FFmpeg by toolchain, input checksums, patch and build script. Local builds compile them from source by default. These test builds never publish to the signed update feed.
+
 ### Build the Windows installer on Linux
 
 With Node.js 24, stable Rust and the Windows GNU target installed, run `npm ci` and `packaging/windows/build.sh` from the repository root. The Debian build host needs Python 3.11+, MinGW-w64 GCC/G++ with UCRT support, CMake, Make, pkg-config, NASM, curl, GNU tar, patch, xz, zstd, NSIS 3.11 and 7-Zip. The script verifies [pinned inputs](packaging/windows/inputs.sha256), builds UxPlay and a shared FFmpeg with H.264, AAC and ALAC decoding, checks DLL imports, and compares the extracted installer with its staging directory. Set `NEARSIDE_CACHE` to reuse downloaded archives.
