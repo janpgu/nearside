@@ -48,14 +48,22 @@ function setup(firstChunk = 1) {
   const make = document.createElement.bind(document);
   vi.spyOn(document, "createElement").mockImplementation((tag) =>
     Object.assign(make(tag), {
-      captureStream: () => ({ getTracks: () => [{ stop: track }] }),
+      captureStream: () => ({
+        getTracks: () => [{ stop: track }],
+        addTrack: vi.fn(),
+      }),
     }),
   );
+  const recorders: Recorder[] = [];
   class Recorder {
     static isTypeSupported() {
       return true;
     }
     state = "inactive";
+    onerror!: () => void;
+    constructor() {
+      recorders.push(this);
+    }
     ondataavailable!: (event: { data: unknown }) => void;
     onstop!: () => void;
     onstart!: () => void;
@@ -76,7 +84,7 @@ function setup(firstChunk = 1) {
     }
   }
   vi.stubGlobal("MediaRecorder", Recorder);
-  return { track, canvas, context };
+  return { track, canvas, context, recorders };
 }
 it("skips duplicate draws but refreshes a still recording and captures new frames immediately", async () => {
   const { canvas, context } = setup();
@@ -132,7 +140,8 @@ it.each([true, false])(
       "finish_recording",
     ]);
     expect(done).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining(fail ? "disk full" : "clip.webm"),
+      (fail ? "disk full. Partial video saved" : "Saved") +
+        " to Videos → Nearside → clip.webm",
     );
   },
 );
@@ -167,6 +176,7 @@ it("finishes once and releases the encoder if a later frame cannot be drawn", as
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
     "start_recording",
     "recording_chunk",
+    "recording_chunk",
     "finish_recording",
   ]);
   expect(vi.getTimerCount()).toBe(0);
@@ -187,6 +197,128 @@ it("rejects oversized encoder output before copying it into the write queue", as
     "finish_recording",
   ]);
 });
+
+it("keeps the bytes before an overflow but nothing after the gap", async () => {
+  const { canvas, recorders } = setup();
+  const done = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (name) =>
+    name === "start_recording" ? "id" : "clip.webm",
+  );
+  record(canvas, 4, done);
+  await vi.advanceTimersByTimeAsync(10);
+  recorders[0].chunk(16 * 1024 * 1024 + 1);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "recording_chunk")
+      .map(([, bytes]) => (bytes as ArrayBuffer).byteLength),
+  ).toEqual([1]);
+  expect(done).toHaveBeenCalledExactlyOnceWith(
+    "Recording stopped. Storage could not keep up. Partial video saved to Videos → Nearside → clip.webm",
+  );
+});
+
+it("reports the first failure when saving the tail also fails", async () => {
+  const { canvas, recorders } = setup();
+  const done = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (args instanceof ArrayBuffer && args.byteLength === 2)
+      throw "Recording interrupted. Check available disk space.";
+    if (name === "finish_recording") throw "Cannot finish recording.";
+    return "id";
+  });
+  record(canvas, 4, done);
+  await vi.advanceTimersByTimeAsync(10);
+  recorders[0].onerror();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(done).toHaveBeenCalledExactlyOnceWith(
+    "Recording interrupted by the video encoder.",
+  );
+});
+
+function stubAudio() {
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      currentTime = 0;
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+      createMediaStreamDestination = () => ({
+        stream: { getAudioTracks: () => [{}] },
+      });
+    },
+  );
+}
+
+it.each([
+  [{ code: "ended" }, false, "Saved to Videos → Nearside → clip.webm"],
+  [
+    { code: "failed", message: "Cannot capture mirror audio." },
+    true,
+    "Cannot capture mirror audio. Partial video saved to Videos → Nearside → clip.webm",
+  ],
+])(
+  "saves the tail when audio stops with %j",
+  async (error, failed, message) => {
+    const { canvas } = setup();
+    stubAudio();
+    let reject!: (error: unknown) => void;
+    let reads = 0;
+    vi.mocked(invoke).mockImplementation((name) => {
+      if (name === "audio_chunk" && reads++)
+        return new Promise((_, r) => (reject = r));
+      return Promise.resolve(
+        name === "audio_chunk"
+          ? new ArrayBuffer(0)
+          : name === "start_recording"
+            ? "id"
+            : "clip.webm",
+      );
+    });
+    const done = vi.fn();
+    record(canvas, 4, done, undefined, undefined, { ...defaults, audio: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(done).not.toHaveBeenCalled();
+    reject(error);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([name]) => name === "recording_chunk")
+        .map(([, bytes]) => (bytes as ArrayBuffer).byteLength),
+    ).toEqual([1, 2]);
+    expect(invoke).toHaveBeenLastCalledWith("finish_recording", {
+      id: "id",
+      failed,
+    });
+    expect(done).toHaveBeenCalledExactlyOnceWith(message);
+  },
+);
+
+it.each([
+  [{ code: "ended" }, false, "Recording stopped before the first frame."],
+  [{ code: "failed", message: "No audio." }, true, "No audio."],
+])(
+  "finishes without a file if audio never starts: %j",
+  async (error, failed, message) => {
+    const { canvas, recorders } = setup();
+    stubAudio();
+    vi.mocked(invoke).mockImplementation(async (name) => {
+      if (name === "audio_chunk") throw error;
+      return name === "start_recording" ? "id" : null;
+    });
+    const done = vi.fn();
+    record(canvas, 4, done, undefined, undefined, { ...defaults, audio: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(recorders).toHaveLength(0);
+    expect(invoke).toHaveBeenLastCalledWith("finish_recording", {
+      id: "id",
+      failed,
+    });
+    expect(done).toHaveBeenCalledExactlyOnceWith(message);
+  },
+);
 
 function closeWindow() {
   const args = vi.mocked(invoke).mock.calls[0][1] as {

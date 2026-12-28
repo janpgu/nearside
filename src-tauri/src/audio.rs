@@ -16,7 +16,9 @@ pub struct Output {
 }
 
 fn outputs() -> windows::core::Result<Vec<Output>> {
-    // Both the window thread and the receiver worker have a COM apartment.
+    // SAFETY: Callers run on the window thread or the receiver worker, which
+    // both have a COM apartment. GetId returns a null-terminated string that we
+    // own, copy and then free exactly once with the COM allocator.
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;

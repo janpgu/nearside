@@ -11,6 +11,7 @@ pub mod inbox;
 pub mod input;
 pub mod listener;
 pub mod mcp;
+pub mod pcm;
 pub mod recovery;
 pub mod reports;
 pub mod runtime;
