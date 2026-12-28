@@ -6,6 +6,13 @@ final class Transfers: ObservableObject {
   enum Recovery {
     case scan, receive, file, photo, paste, settings
   }
+  enum Inbox {
+    case checking, waiting, connected
+    case incoming(PendingItem)
+    case blocked(TransferError)
+  }
+
+  @Published private(set) var inbox: Inbox = .checking
   @Published var recovery: Recovery?
   @Published private(set) var progress: Int?
   @Published var peer: Peer?
@@ -22,6 +29,43 @@ final class Transfers: ObservableObject {
       peer = try Pairing.load()
       address = peer?.host ?? ""
     } catch { status = TransferError.storage.localizedDescription }
+  }
+
+  var target: Peer? { try? paired() }
+
+  // This task belongs to the foreground scene, independent of layout or orientation.
+  // Only a user action can start a content transfer.
+  func observe(_ pc: Peer) async {
+    inbox = .checking
+    var backoff = 1
+    while !Task.isCancelled {
+      let socket = Channel(peer: pc)
+      defer { socket.close() }
+      do {
+        try await withTaskCancellationHandler {
+          try await socket.send(Request(action: "watch", token: pc.token).frame())
+          while !Task.isCancelled {
+            let item = try await socket.nextOffer()
+            try Task.checkCancellation()
+            inbox = item.map(Inbox.incoming) ?? .connected
+            backoff = 1
+          }
+        } onCancel: {
+          socket.close()
+        }
+      } catch {
+        if Task.isCancelled { return }
+        socket.close()
+        if let failure = error as? TransferError, failure != .network {
+          inbox = .blocked(failure)
+          return
+        }
+        // Older desktops only support the explicit Receive action.
+        inbox = .waiting
+        try? await Task.sleep(for: .seconds(backoff))
+        backoff = min(8, backoff * 2)
+      }
+    }
   }
 
   func forget() {
@@ -64,7 +108,11 @@ final class Transfers: ObservableObject {
           status = "Cancelled."
           recovery = retry
         } else {
-          status = failure.localizedDescription
+          if retry == .scan && failure == .network {
+            status = "Can’t connect. Check the PC address in Transfers, then scan a fresh code."
+          } else {
+            status = failure.localizedDescription
+          }
           switch failure {
           case .localNetwork: recovery = .settings
           case .identity, .denied: break
@@ -101,7 +149,7 @@ final class Transfers: ObservableObject {
       try Pairing.save(pc)
       peer = pc
       address = pc.host
-      status = "Paired with your PC."
+      status = ""
     }
   }
 
@@ -110,12 +158,12 @@ final class Transfers: ObservableObject {
     return Peer(host: address, pin: peer.pin, token: peer.token)
   }
 
-  func receive() {
+  func receive(_ preview: PendingItem? = nil) {
     start(.receive) { [self] in
       let pc = try paired()
       let socket = try connect(pc)
       status = "Checking for an item…"
-      try await socket.send(Request(action: "get", token: pc.token).frame())
+      try await socket.send(Request(action: "get", token: pc.token, offer: preview?.id).frame())
       guard let item = try await socket.reply("item").item else { throw TransferError.invalid }
       try item.validate()
       status = "Receiving…"
@@ -149,8 +197,9 @@ final class Transfers: ObservableObject {
     try item.validate()
     let pc = try paired()
     let socket = try connect(pc)
-    status = "Accept the transfer on your PC."
+    status = "Connecting to Windows…"
     try await socket.send(Request(action: "put", token: pc.token, item: item).frame())
+    status = "Approve on Windows to finish sending."
     _ = try await socket.reply("ready")
     status = "Sending…"
     try await write(socket)
