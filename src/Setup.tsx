@@ -190,7 +190,7 @@ export function ConnectionHelp({
         )}
         {idle && status.remembered && (
           <>
-            <h2>Approved devices ({status.profileCount ?? 1})</h2>
+            <h2>Approved devices ({status.profileCount})</h2>
             <p>
               Remove all control approvals. Bluetooth pairing stays in place. To
               remove just one device, open Control settings while connected.
@@ -202,7 +202,7 @@ export function ConnectionHelp({
                 help.current?.close();
               }}
             >
-              {(status.profileCount ?? 1) > 1
+              {status.profileCount > 1
                 ? "Forget all devices"
                 : "Forget control"}
             </button>

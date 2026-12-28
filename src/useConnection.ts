@@ -16,6 +16,12 @@ const initial: Settings = {
 };
 
 const empty: Status = {
+  clickThrough: false,
+  updates: false,
+  recovering: false,
+  standby: false,
+  agent: null,
+  profileCount: 0,
   stream: null,
   display: null,
   monitor: null,

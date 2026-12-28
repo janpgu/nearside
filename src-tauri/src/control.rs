@@ -123,11 +123,157 @@ mod tests {
     use super::*;
     use crate::{
         approval::Approval,
-        geometry::Point,
-        input::{Output, SendError, Session},
-        reports::{self, Report},
+        edge::Edge,
+        geometry::{Orientation, Point, Ratio},
+        input::{Mode, Output, SendError, Session, SideAction},
+        reports::{self, Alt, Report},
     };
-    use std::cell::RefCell;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+    use std::{cell::RefCell, collections::BTreeSet};
+
+    // Name every field without `..`, so adding or renaming a variant or a field
+    // does not compile until this and the shared examples are updated.
+    fn encode(request: Request) -> Value {
+        without_nulls(match request {
+            Request::Automation(_) | Request::Standby(_) => {
+                unreachable!("the WebView cannot send this")
+            }
+            Request::StartReceiver => json!({"type":"startReceiver"}),
+            Request::StopReceiver => json!({"type":"stopReceiver"}),
+            Request::Forget => json!({"type":"forget"}),
+            Request::Blur => json!({"type":"blur"}),
+            Request::Pause => json!({"type":"pause"}),
+            Request::Disable => json!({"type":"disable"}),
+            Request::ForgetDevice { ticket } => json!({"type":"forgetDevice","ticket":ticket}),
+            Request::Reverse { ticket } => json!({"type":"reverse","ticket":ticket}),
+            Request::Bluetooth { start } => json!({"type":"bluetooth","start":start}),
+            Request::VideoFailed { stream } => json!({"type":"videoFailed","stream":stream}),
+            Request::Volume { stream, percent } => {
+                json!({"type":"volume","stream":stream,"percent":percent})
+            }
+            Request::Picture {
+                stream,
+                inner,
+                width,
+                height,
+            } => {
+                json!({"type":"picture","stream":stream,"inner":inner,"width":width,"height":height})
+            }
+            Request::Layout {
+                revision,
+                area,
+                viewport,
+            } => json!({"type":"layout","revision":revision,"area":area,"viewport":viewport}),
+            Request::Edge {
+                side,
+                token,
+                revision,
+            } => {
+                let side = match side {
+                    Edge::Left => "left",
+                    Edge::Right => "right",
+                };
+                json!({"type":"edge","side":side,"token":token,"revision":revision})
+            }
+            Request::Enable { ticket, settings } => {
+                json!({"type":"enable","ticket":ticket,"settings":settings})
+            }
+            Request::Configure {
+                ticket,
+                token,
+                settings,
+            } => json!({"type":"configure","ticket":ticket,"token":token,"settings":settings}),
+            Request::Input {
+                revision,
+                token,
+                input,
+            } => {
+                json!({"type":"input","revision":revision,"token":token,"input":encode_input(input)})
+            }
+        })
+    }
+
+    fn encode_input(input: Input) -> Value {
+        let at = |Point { x, y }| json!({"x":x,"y":y});
+        without_nulls(match input {
+            Input::Side { point, action } => {
+                let action = match action {
+                    SideAction::Home => "home",
+                    SideAction::Switcher => "switcher",
+                    SideAction::Back => "back",
+                    SideAction::Forward => "forward",
+                };
+                json!({"type":"side","point":at(point),"action":action})
+            }
+            Input::Down { point } => json!({"type":"down","point":at(point)}),
+            Input::Move { point } => json!({"type":"move","point":at(point)}),
+            Input::Up => json!({"type":"up"}),
+            Input::Leave => json!({"type":"leave"}),
+            Input::Swipe { point, right } => {
+                json!({"type":"swipe","point":at(point),"right":right})
+            }
+            Input::Wheel { point, down } => {
+                json!({"type":"wheel","point":at(point),"down":down})
+            }
+            Input::Key { code, shift, alt } => {
+                let alt = alt.map(|alt| match alt {
+                    Alt::Left => "left",
+                    Alt::Right => "right",
+                });
+                json!({"type":"key","code":code,"shift":shift,"alt":alt})
+            }
+            Input::Home { twice } => json!({"type":"home","twice":twice}),
+            Input::Edit { paste } => json!({"type":"edit","paste":paste}),
+        })
+    }
+
+    // The WebView omits absent optional fields.
+    fn without_nulls(mut value: Value) -> Value {
+        value.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        value
+    }
+
+    // Serde lists every accepted name when it rejects an unknown one:
+    // unknown variant `?`, expected one of `left`, `right`
+    fn names<T: DeserializeOwned>(unknown: Value) -> BTreeSet<String> {
+        let error = serde_json::from_value::<T>(unknown).err().unwrap();
+        let error = error.to_string();
+        assert!(error.starts_with("unknown variant `?`"), "{error}");
+        error
+            .split('`')
+            .skip(3)
+            .step_by(2)
+            .map(Into::into)
+            .collect()
+    }
+
+    // Shared with src/bridge.test.ts, which checks them against the TypeScript types.
+    #[test]
+    fn every_webview_request_has_an_example_that_parses_completely() {
+        let examples: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/contract/requests.json")).unwrap();
+        for example in &examples {
+            let request = serde_json::from_value(example.clone())
+                .unwrap_or_else(|error| panic!("{example}: {error}"));
+            assert_eq!(encode(request), *example);
+        }
+        let used = |path: &str| -> BTreeSet<String> {
+            let values = examples.iter().filter_map(|e| e.pointer(path));
+            values.map(|v| v.as_str().unwrap().into()).collect()
+        };
+        assert_eq!(used("/type"), names::<Request>(json!({"type":"?"})));
+        assert_eq!(used("/input/type"), names::<Input>(json!({"type":"?"})));
+        assert_eq!(used("/input/action"), names::<SideAction>(json!("?")));
+        assert_eq!(used("/input/alt"), names::<Alt>(json!("?")));
+        assert_eq!(used("/side"), names::<Edge>(json!("?")));
+        assert_eq!(used("/settings/mode"), names::<Mode>(json!("?")));
+        assert_eq!(
+            used("/settings/orientation"),
+            names::<Orientation>(json!("?"))
+        );
+        assert_eq!(used("/settings/ratio"), names::<Ratio>(json!("?")));
+    }
 
     #[test]
     fn only_the_managed_receiver_can_start_a_mirror() {

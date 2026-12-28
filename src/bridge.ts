@@ -3,11 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Display, Monitor } from "./sizing";
 
 export interface Status {
-  clickThrough?: boolean;
-  updates?: boolean;
-  recovering?: boolean;
-  standby?: boolean;
-  agent?: {
+  clickThrough: boolean;
+  updates: boolean;
+  recovering: boolean;
+  standby: boolean;
+  agent: {
     launcher?: { name: string; digest: string } | null;
     remaining?: number | null;
     activity?: string | null;
@@ -25,7 +25,7 @@ export interface Status {
   monitor: Monitor | null;
   stream: number | null;
   remembered: boolean;
-  profileCount?: number;
+  profileCount: number;
   savedSettings: Settings | null;
   activeSettings: Settings | null;
   receiverPin: string | null;
