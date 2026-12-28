@@ -8,28 +8,23 @@ import {
   Wifi,
 } from "lucide-react";
 
+import type { Status } from "./bridge";
 import { Guide } from "./Setup";
 import devices from "../assets/devices.svg";
 
 interface Props {
-  standby?: boolean;
-  recovering?: boolean;
+  status: Status;
   help: () => void;
   update: import("react").ReactNode;
-  pin: string | null;
-  remembered: boolean;
   starting: boolean;
   problem: string;
   connect: () => void;
 }
 
 export function Welcome({
-  standby,
-  recovering,
+  status: { standby, recovering, receiverPin: pin, remembered },
   help,
   update,
-  pin,
-  remembered,
   starting,
   problem,
   connect,
@@ -86,14 +81,7 @@ export function Welcome({
           <>
             <img className="devices" alt="" src={devices} />
             <h1>Mirror your iPhone</h1>
-            {!remembered ? (
-              <Guide />
-            ) : (
-              <p>
-                See your screen here and use your mouse and keyboard to control
-                it.
-              </p>
-            )}
+            <Guide remembered={remembered} />
             <button
               className="primary connect"
               disabled={starting}

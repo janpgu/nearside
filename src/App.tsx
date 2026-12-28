@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useConnection } from "./useConnection";
 import { useBorderlessControls } from "./useBorderlessControls";
 import { useMirrorInput } from "./useMirrorInput";
-import { Settings as Gear, Camera, CircleHelp, Square, X } from "lucide-react";
+import { Settings as Gear, Camera, CircleHelp, Square } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
 import { useShortcuts } from "./Shortcuts";
 import { Preferences, useGestures } from "./Preferences";
@@ -14,7 +14,7 @@ import { screenshot } from "./capture";
 import { Controls } from "./Controls";
 import { useUpdates } from "./useUpdates";
 import { PerformancePanel } from "./PerformancePanel";
-import { Diagnostics, Guide } from "./Setup";
+import { Diagnostics, ConnectionHelp } from "./Setup";
 import { Welcome } from "./Welcome";
 import logo from "../assets/icon.svg";
 import {
@@ -35,6 +35,8 @@ export function App() {
     canvas,
     stats,
     starting,
+    idle,
+    live,
     pending,
     error: problem,
     setError,
@@ -57,11 +59,9 @@ export function App() {
   }, [notice]);
   const [mode, setMode] = useState(standardWindow);
   const changing = useRef(false);
-  const live = status.attached && status.stream !== null;
   const compact = live && mode.compact;
   const agentBar = compact && !!status.agent?.access;
   const edge = useBorderlessControls(compact, agentBar);
-  const simple = !status.attached;
   const takeShot = useCallback(async () => {
     if (shooting.current || !live || status.stream === null || !canvas.current)
       return;
@@ -132,8 +132,6 @@ export function App() {
     }
   });
 
-  const waiting =
-    status.recovering || status.receiverPin !== null || status.stream !== null;
   const stateLabel = paused
     ? "Input paused"
     : armed
@@ -148,7 +146,11 @@ export function App() {
   return (
     <main
       className={
-        simple ? "simple" : compact ? "connected compact" : "connected"
+        !status.attached
+          ? "simple"
+          : compact
+            ? "connected compact"
+            : "connected"
       }
       data-reveal={edge}
       onContextMenu={(e) => e.preventDefault()}
@@ -271,7 +273,7 @@ export function App() {
           <>
             <img src={logo} width={26} height={26} alt="" />
             <strong>Nearside</strong>
-            {!waiting && (
+            {idle && (
               <button
                 className="icon end"
                 title="Connection help"
@@ -281,7 +283,7 @@ export function App() {
                 <CircleHelp />
               </button>
             )}
-            {(!waiting || status.standby) && (
+            {(idle || status.standby) && (
               <button
                 className="icon"
                 aria-label="Preferences"
@@ -293,7 +295,7 @@ export function App() {
             )}
           </>
         )}
-        {waiting && (
+        {!idle && (
           <button
             className="disconnect icon"
             aria-label={status.attached ? "Disconnect" : "Stop receiver"}
@@ -324,18 +326,15 @@ export function App() {
         {!status.attached && (
           <Welcome
             help={() => help.current?.showModal()}
-            standby={status.standby}
-            recovering={status.recovering}
-            pin={status.receiverPin}
-            remembered={status.remembered}
-            starting={starting || waiting || updates.installing}
+            status={status}
+            starting={starting || updates.installing}
             problem={problem}
             connect={connect}
-            update={updates.version && !waiting ? updates.action : null}
+            update={updates.version && idle ? updates.action : null}
           />
         )}
       </div>
-      {!simple && (
+      {status.attached && (
         <Controls
           key={status.token}
           status={status}
@@ -361,7 +360,7 @@ export function App() {
       {status.attached && feedback && (
         <span className="sr-only">{feedback}</span>
       )}
-      {(live || !waiting || status.standby) && (
+      {(live || idle || status.standby) && (
         <Preferences
           key={live ? "live" : "idle"}
           panel={preferences}
@@ -373,62 +372,14 @@ export function App() {
           restoreFocus={focusMirror}
         />
       )}
-      {simple && (
-        <dialog ref={help} aria-label="Connection help">
-          <div className="help">
-            <div className="size-title">
-              <strong>Connection help</strong>
-              <button
-                className="icon"
-                aria-label="Close help"
-                onClick={() => help.current?.close()}
-              >
-                <X />
-              </button>
-            </div>
-            <Diagnostics status={status} />
-            <Guide replay />
-            <h2>Mirror your screen</h2>
-            <p>
-              Connect both devices to the same trusted network. Ethernet works
-              too. Choose Connect iPhone, then open Control Center on your
-              iPhone and select Screen Mirroring → Nearside.
-            </p>
-            <h2>Use your mouse and keyboard</h2>
-            <p>
-              Keep Bluetooth on. On iPhone, enable Settings → Accessibility →
-              Touch → AssistiveTouch. Select Set up control after the picture
-              appears.
-            </p>
-            {!waiting && (
-              <>
-                <h2>Software updates</h2>
-                {updates.action}
-              </>
-            )}
-            {!waiting && status.remembered && (
-              <>
-                <h2>Approved devices ({status.profileCount ?? 1})</h2>
-                <p>
-                  Remove all control approvals. Bluetooth pairing stays in
-                  place. To remove just one device, open Control settings while
-                  connected.
-                </p>
-                <button
-                  className="quiet"
-                  onClick={() => {
-                    send({ type: "forget" });
-                    help.current?.close();
-                  }}
-                >
-                  {(status.profileCount ?? 1) > 1
-                    ? "Forget all devices"
-                    : "Forget control"}
-                </button>
-              </>
-            )}
-          </div>
-        </dialog>
+      {!status.attached && (
+        <ConnectionHelp
+          help={help}
+          status={status}
+          idle={idle}
+          update={updates.action}
+          forget={() => send({ type: "forget" })}
+        />
       )}
     </main>
   );

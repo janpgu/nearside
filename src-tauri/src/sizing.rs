@@ -1,13 +1,17 @@
 use crate::geometry::Rect;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 // Keep manual placement separate from automatic resizes. A temporary work-area
 // clamp or a fold must not replace the scale chosen by dragging the window.
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct Placement {
     pub home: Option<Rect>,
     pub mirror: Option<Rect>,
-    pub zoom: Option<f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    scales: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zoom: Option<f64>,
 }
 
 impl Placement {
@@ -21,8 +25,27 @@ impl Placement {
         };
         saved.home = saved.home.filter(valid);
         saved.mirror = saved.mirror.filter(valid);
-        saved.zoom = saved.zoom.filter(|z| (0.01..=100.0).contains(z));
+        let valid_scale = |z: &f64| (0.01..=100.0).contains(z);
+        saved.zoom = saved.zoom.filter(valid_scale);
+        saved.scales.retain(|key, z| {
+            key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) && valid_scale(z)
+        });
         saved
+    }
+
+    pub fn remember_scale(&mut self, device: &str, scale: f64) {
+        self.scales.insert(device.to_owned(), scale);
+    }
+
+    // Only the first normal mirror inherits a pre-profile window scale.
+    pub fn scale(&mut self, device: &str, reset: bool) -> (f64, bool) {
+        let legacy = self.zoom.take();
+        if let Some(scale) = legacy {
+            self.scales.entry(device.to_owned()).or_insert(scale);
+        }
+        let removed = reset && self.scales.remove(device).is_some();
+        let scale = self.scales.get(device).copied().unwrap_or(1.0);
+        (scale, removed || legacy.is_some())
     }
 }
 
@@ -283,6 +306,7 @@ mod tests {
                 ..Rect::default()
             }),
             zoom: Some(1.25),
+            ..Default::default()
         };
         let read = Placement::decode(&serde_json::to_vec(&saved).unwrap());
         assert_eq!(read.home, saved.home);
@@ -294,6 +318,32 @@ mod tests {
         assert_eq!((restored.x, restored.y), (-580, 180));
         assert!(Placement::decode(b"corrupt").zoom.is_none());
         assert!(Placement::decode(br#"{"zoom":-1}"#).zoom.is_none());
+    }
+
+    #[test]
+    fn old_scale_migrates_once_and_resets_only_the_current_device() {
+        let phone = "a".repeat(64);
+        let tablet = "b".repeat(64);
+        let mut saved = Placement::decode(br#"{"zoom":1.25}"#);
+        assert_eq!(saved.scale(&phone, false), (1.25, true));
+        assert_eq!(saved.scale(&tablet, false), (1.0, false));
+        saved.remember_scale(&tablet, 0.65);
+        let mut saved = Placement::decode(&serde_json::to_vec(&saved).unwrap());
+        assert_eq!(saved.scale(&phone, false), (1.25, false));
+        assert_eq!(saved.scale(&phone, true), (1.0, true));
+        assert_eq!(saved.scale(&tablet, false), (0.65, false));
+        assert_eq!(saved.scale(&phone, false), (1.0, false));
+    }
+
+    #[test]
+    fn invalid_scale_entries_cannot_override_the_default() {
+        let phone = "a".repeat(64);
+        let mut saved = Placement::default();
+        saved.remember_scale(&phone, -1.0);
+        saved.remember_scale("untrusted", 2.0);
+        let mut read = Placement::decode(&serde_json::to_vec(&saved).unwrap());
+        assert!(read.scales.is_empty());
+        assert_eq!(read.scale(&phone, false), (1.0, false));
     }
 
     #[test]

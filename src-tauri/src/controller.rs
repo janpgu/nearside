@@ -170,6 +170,15 @@ impl Controller {
         snapshot.video.clone()
     }
 
+    pub fn display_key(&self, stream: u64) -> Option<String> {
+        let snapshot = self.shared.snapshot.lock().unwrap();
+        let status = &snapshot.status;
+        if status.stream != Some(stream) {
+            return None;
+        }
+        Some(status.display.as_ref()?.key.clone())
+    }
+
     pub fn audio_source(&self, stream: u64) -> Option<u32> {
         let snapshot = self.shared.snapshot.lock().unwrap();
         if snapshot.status.stream != Some(stream) || !snapshot.status.attached {
