@@ -26,6 +26,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Require Duo SDK and build the device archive
         run: |
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -37,4 +41,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-        run: ios/Release/upload.sh
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Nearside.xcarchive/Products/Applications/Nearside.app/Info.plist")
+          ios/Release/upload.sh
+          node ios/Release/status.mjs "$version" "$GITHUB_RUN_NUMBER"
