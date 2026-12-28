@@ -60,8 +60,21 @@ fn desktop(window: &WebviewWindow) -> Result<Desktop, &'static str> {
     })
 }
 
+#[derive(Serialize)]
+pub struct Setup {
+    addresses: Vec<Ipv4Addr>,
+    paired: bool,
+}
+
 #[tauri::command]
-pub async fn transfer_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
+pub async fn transfer_setup(window: WebviewWindow) -> Result<Setup, &'static str> {
+    Ok(Setup {
+        paired: desktop(&window)?.pairing.is_file(),
+        addresses: transfer_addresses().await?,
+    })
+}
+
+async fn transfer_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
     tauri::async_runtime::spawn_blocking(|| {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
             .map_err(|_| "Network information unavailable.")?;

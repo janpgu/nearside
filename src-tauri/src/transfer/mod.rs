@@ -182,6 +182,7 @@ pub trait Destination: Send + Sync + 'static {
 pub enum View {
     Pair {
         qr: String,
+        seconds: u64,
     },
     Confirm {
         id: u64,
@@ -193,6 +194,8 @@ pub enum View {
     },
     Offering {
         item: Item,
+        connected: bool,
+        seconds: u64,
     },
     Progress {
         id: u64,
@@ -255,6 +258,13 @@ pub struct Server {
     worker: JoinHandle<()>,
     qr: String,
     expires: Instant,
+}
+
+fn remaining(deadline: Instant) -> u64 {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs_f64()
+        .ceil() as u64
 }
 
 impl Server {
@@ -350,11 +360,14 @@ impl Server {
         if !state.paired {
             return View::Pair {
                 qr: self.qr.clone(),
+                seconds: remaining(self.expires),
             };
         }
         if let Some(offer) = &state.offer {
             return View::Offering {
                 item: offer.item.clone(),
+                connected: state.updates.receiver_count() > 0,
+                seconds: remaining(offer.expires),
             };
         }
         View::Ready {

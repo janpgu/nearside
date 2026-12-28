@@ -182,7 +182,8 @@ struct TransfersView: View {
         case .waiting:
           TransferOrbit(symbol: "desktopcomputer", compact: compact)
           heading("Waiting for PC")
-          Text("Open Transfers on Windows and choose Start transfers.").foregroundStyle(.secondary)
+          Text("On Windows, open Transfers and choose Receive from device or send an item.")
+            .foregroundStyle(.secondary)
           Button("Receive manually") { model.receive() }
           notice
         case .connected:

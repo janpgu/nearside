@@ -1275,3 +1275,62 @@ dialog label:has(input[type="checkbox"]) {
     display: none;
   }
 }
+.transfer-intro,
+.transfer-peer {
+  border-radius: 15px;
+  background:
+    radial-gradient(ellipse at 0% 5%, #854cdb47, transparent 80%), #211e30;
+  padding: 16px;
+}
+.transfer-intro {
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+  text-align: center;
+}
+.transfer-intro svg,
+.transfer-peer svg {
+  color: var(--accent);
+  width: 26px;
+  height: 26px;
+}
+.transfer-peer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.transfer-intro strong,
+.transfer-peer strong {
+  font-size: 15px;
+}
+.transfer-actions {
+  display: grid;
+  gap: 8px;
+}
+.transfers .transfer-actions button {
+  min-height: 46px;
+}
+.transfer-settings {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.transfer-settings summary,
+.transfers button.transfer-address {
+  color: #cec1eb;
+  cursor: pointer;
+  font-size: 13px;
+}
+.transfer-settings > :not(summary) {
+  margin-top: 10px;
+  width: 100%;
+}
+.transfers .transfer-address {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.transfers .transfer-clock {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

@@ -358,7 +358,7 @@ fn main() {
             diagnostics::check_connection,
             transfers::transfer_action,
             transfers::transfer_status,
-            transfers::transfer_addresses,
+            transfers::transfer_setup,
             preferences::set_notifications,
             preferences::notifications_enabled,
             preferences::set_standby,

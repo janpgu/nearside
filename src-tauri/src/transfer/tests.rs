@@ -110,7 +110,9 @@ fn token() -> String {
 async fn requires_invitation_and_explicit_matching_confirmation_then_remembers_only_a_digest() {
     let pc = Arc::new(Desktop::default());
     let (server, client) = Client::start(Identity::new().unwrap(), pc.clone()).await;
-    assert!(matches!(server.view(),View::Pair{qr} if qr.starts_with("data:image/svg+xml;base64,")));
+    assert!(
+        matches!(server.view(),View::Pair{qr, ..} if qr.starts_with("data:image/svg+xml;base64,"))
+    );
     let pair = |invite: &str| json!({"action":"pair","invite":invite,"token":token()});
     let mut unauthorized = client.request(pair("wrong")).await;
     assert_eq!(read(&mut unauthorized).await["status"], "denied");

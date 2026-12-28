@@ -1834,15 +1834,15 @@ it("applies scroll preferences and suppresses gestures over preferences", async 
   expect(calls).not.toHaveBeenCalled();
 });
 
-function mockTransfers() {
+function mockTransfers(addresses = ["192.168.1.25"], paired = false) {
   let snapshot: unknown = null;
   const actions: unknown[] = [];
   calls.mockImplementation(async (command, args) => {
     switch (command) {
       case "status":
         return structuredClone(status);
-      case "transfer_addresses":
-        return ["192.168.1.25"];
+      case "transfer_setup":
+        return { addresses, paired };
       case "transfer_action":
         actions.push(args);
         return;
@@ -1952,4 +1952,67 @@ it("cancels the specific active file without closing the transfers panel", async
     action: { type: "cancelFile", id: 89 },
   });
   expect(button("Send clipboard")).toBeTruthy();
+});
+
+it("remembers only a verified address and starts a paired send in one click", async () => {
+  const key = "nearside.transfers.address";
+  const home = "192.168.1.160";
+  const panel = mockTransfers(["172.23.48.1", home], true);
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  const address = () =>
+    document.querySelector<HTMLSelectElement>(".transfers select")!;
+  expect(panel.actions).toEqual([]);
+  act(() => {
+    address().value = home;
+    address().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  panel.update({ view: { state: "ready", connected: false }, verified: false });
+  await act(async () => button("Send clipboard").click());
+  expect(panel.actions).toEqual([
+    { action: { type: "open", address: home } },
+    { action: { type: "clipboard" } },
+  ]);
+  expect(localStorage.getItem(key)).toBeNull();
+  panel.update({
+    view: {
+      state: "offering",
+      connected: true,
+      seconds: 61,
+      item: { kind: "text", size: 6 },
+    },
+    verified: true,
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(document.body.textContent).toContain("Tap Copy to clipboard");
+  expect(document.body.textContent).toContain("Expires in 61s");
+  expect(localStorage.getItem(key)).toBe(home);
+  await act(async () => clickLabel("Close transfers"));
+  await act(async () => clickLabel("Transfers"));
+  expect(address().value).toBe(home);
+  panel.update(null);
+  await act(async () => button("Forget phone").click());
+  await act(async () => button("Remove pairing").click());
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(button("Start transfers")).toBeTruthy();
+});
+
+it("falls back to the current network and never reads the clipboard if quick start needs pairing", async () => {
+  const key = "nearside.transfers.address";
+  localStorage.setItem(key, "192.168.1.160");
+  const panel = mockTransfers(["10.0.0.5", "172.23.48.1"], true);
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  panel.update({
+    view: { state: "pair", qr: "data:image/svg+xml;base64,QQ==", seconds: 85 },
+  });
+  await act(async () => button("Send clipboard").click());
+  expect(panel.actions).toEqual([
+    { action: { type: "open", address: "10.0.0.5" } },
+  ]);
+  expect(document.body.textContent).toContain("Code expires in 85s");
+  expect(localStorage.getItem(key)).toBe("192.168.1.160");
+  localStorage.removeItem(key);
 });
