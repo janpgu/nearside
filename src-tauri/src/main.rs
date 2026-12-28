@@ -86,18 +86,21 @@ async fn size_window(
     if frame.is_none() && window.is_fullscreen().map_err(|e| e.to_string())? {
         window.set_fullscreen(false).map_err(|e| e.to_string())?;
     }
-    if let Some(id) = stream
-        && controller.stream(id).is_none()
-    {
-        return Ok(());
-    }
+    let picture = if let Some((id, frame)) = stream.zip(frame) {
+        let Some(device) = controller.display_key(id) else {
+            return Ok(());
+        };
+        Some((frame, device))
+    } else {
+        None
+    };
     let (send, mut recv) = tauri::async_runtime::channel(1);
     let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     window
         .run_on_main_thread(move || {
             let _ = send.try_send(window_size::update(
                 windows::Win32::Foundation::HWND(handle as *mut _),
-                frame,
+                picture,
                 reset,
             ));
         })

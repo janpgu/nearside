@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronLeft, ChevronRight, Activity } from "lucide-react";
+import { ChevronLeft, ChevronRight, Activity, X } from "lucide-react";
 import type { Status } from "./bridge";
 
 const guideKey = "nearside.guide.completed";
@@ -27,7 +27,13 @@ function complete() {
   }
 }
 
-export function Guide({ replay = false }: { replay?: boolean }) {
+export function Guide({
+  replay = false,
+  remembered = false,
+}: {
+  replay?: boolean;
+  remembered?: boolean;
+}) {
   const [step, setStep] = useState(() => (replay || complete() ? -1 : 0));
   function finish() {
     setStep(-1);
@@ -37,7 +43,7 @@ export function Guide({ replay = false }: { replay?: boolean }) {
       /* The guide remains dismissible without storage. */
     }
   }
-  if (step < 0)
+  if (remembered || step < 0)
     return replay ? (
       <button onClick={() => setStep(0)}>Replay setup guide</button>
     ) : (
@@ -47,13 +53,15 @@ export function Guide({ replay = false }: { replay?: boolean }) {
     <section className="guide" aria-label="Setup guide">
       <div aria-live="polite">
         <strong>
-          <span>{step + 1} / 3</span>
+          <span>
+            {step + 1} / {steps.length}
+          </span>
           {steps[step][0]}
         </strong>
         <p>{steps[step][1]}</p>
       </div>
       <div className="guide-nav">
-        {step < 2 && (
+        {step < steps.length - 1 && (
           <button className="quiet" onClick={finish}>
             Skip guide
           </button>
@@ -69,9 +77,11 @@ export function Guide({ replay = false }: { replay?: boolean }) {
         )}
         <button
           className="quiet"
-          onClick={() => (step === 2 ? finish() : setStep(step + 1))}
+          onClick={() =>
+            step === steps.length - 1 ? finish() : setStep(step + 1)
+          }
         >
-          {step === 2 ? "Done" : "Next"}
+          {step === steps.length - 1 ? "Done" : "Next"}
           <ChevronRight />
         </button>
       </div>
@@ -141,5 +151,64 @@ export function Diagnostics({ status }: { status: Status }) {
         </div>
       )}
     </div>
+  );
+}
+
+export function ConnectionHelp({
+  help,
+  status,
+  update,
+  idle,
+  forget,
+}: {
+  help: React.RefObject<HTMLDialogElement | null>;
+  status: Status;
+  update: React.ReactElement;
+  idle: boolean;
+  forget: () => void;
+}) {
+  return (
+    <dialog ref={help} aria-label="Connection help">
+      <div className="help">
+        <div className="size-title">
+          <strong>Connection help</strong>
+          <button
+            className="icon"
+            aria-label="Close help"
+            onClick={() => help.current?.close()}
+          >
+            <X />
+          </button>
+        </div>
+        <Diagnostics status={status} />
+        <Guide replay />
+        {idle && (
+          <>
+            <h2>Software updates</h2>
+            {update}
+          </>
+        )}
+        {idle && status.remembered && (
+          <>
+            <h2>Approved devices ({status.profileCount ?? 1})</h2>
+            <p>
+              Remove all control approvals. Bluetooth pairing stays in place. To
+              remove just one device, open Control settings while connected.
+            </p>
+            <button
+              className="quiet"
+              onClick={() => {
+                forget();
+                help.current?.close();
+              }}
+            >
+              {(status.profileCount ?? 1) > 1
+                ? "Forget all devices"
+                : "Forget control"}
+            </button>
+          </>
+        )}
+      </div>
+    </dialog>
   );
 }

@@ -104,8 +104,11 @@ impl Request {
         }
     }
 
-    pub fn current_for(&self, display: Option<&Display>) -> bool {
+    pub fn current_for(&self, display: Option<&Display>, active: Option<u64>) -> bool {
         match self {
+            Self::Volume { stream, .. }
+            | Self::Picture { stream, .. }
+            | Self::VideoFailed { stream } => Some(*stream) == active,
             Self::Edge { revision, .. } => Some(*revision) == display.map(|d| d.revision),
             Self::Input { revision, .. } | Self::Layout { revision, .. } => {
                 *revision == display.map(|d| d.revision)
@@ -138,6 +141,27 @@ mod tests {
             serde_json::from_str::<Request>(r#"{"type":"startReceiver"}"#),
             Ok(Request::StartReceiver)
         ));
+    }
+
+    #[test]
+    fn late_video_callbacks_cannot_interrupt_a_replacement_receiver() {
+        for event in [
+            Request::VideoFailed { stream: 1 },
+            Request::Picture {
+                stream: 1,
+                inner: false,
+                width: 320,
+                height: 480,
+            },
+            Request::Volume {
+                stream: 1,
+                percent: 50,
+            },
+        ] {
+            assert!(event.current_for(None, Some(1)));
+            assert!(!event.current_for(None, Some(2)));
+            assert!(!event.current_for(None, None));
+        }
     }
 
     #[derive(Default)]
@@ -233,17 +257,17 @@ mod tests {
                 viewport: area,
             };
             let stale = Some(display.revision - 1);
-            assert!(!layout(stale).current_for(Some(&display)));
+            assert!(!layout(stale).current_for(Some(&display), Some(1)));
             assert!(
                 !Request::Input {
                     revision: stale,
                     token: start.token,
                     input: tap(50, 50)
                 }
-                .current_for(Some(&display))
+                .current_for(Some(&display), Some(1))
             );
             let current = layout(Some(display.revision));
-            assert!(current.current_for(Some(&display)));
+            assert!(current.current_for(Some(&display), Some(1)));
             current.interrupt(&gate);
             session.remap(area);
             session.handle(tap(10, 20), &out).unwrap();

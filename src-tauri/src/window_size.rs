@@ -2,7 +2,12 @@ use nearside::{
     geometry::Rect,
     sizing::{Frame, Placement, Sizing},
 };
-use std::{cell::Cell, fs, mem::size_of, path::PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    mem::size_of,
+    path::PathBuf,
+};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{
@@ -49,8 +54,9 @@ pub fn monitor(hwnd: HWND) -> Option<Monitor> {
     Some(Monitor { id, ppi })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Live {
+    device: String,
     frame: Frame,
     previous_size: (i32, i32),
     normal: Option<Rect>,
@@ -61,10 +67,10 @@ struct Live {
 type PowerHandler = Box<dyn Fn(bool)>;
 thread_local! {
     static POWER: std::cell::RefCell<Option<PowerHandler>> = const { std::cell::RefCell::new(None) };
-    static LIVE: Cell<Option<Live>> = const { Cell::new(None) };
-    static PLACEMENT: Cell<Placement> = Cell::new(Placement::default());
+    static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+    static PLACEMENT: RefCell<Placement> = RefCell::new(Placement::default());
     static MOVING: Cell<bool> = const { Cell::new(false) };
-    static PENDING_FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
+    static PENDING_FRAME: Cell<Option<(Frame,String)>> = const { Cell::new(None) };
     static DRAG_RESIZE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -112,13 +118,12 @@ fn preferences_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nearside/window.json"))
 }
 
-fn save(placement: Placement) {
-    PLACEMENT.set(placement);
+fn save(placement: &Placement) {
     let Some(path) = preferences_path() else {
         return;
     };
     let result = fs::create_dir_all(path.parent().unwrap())
-        .and_then(|_| fs::write(path, serde_json::to_vec(&placement)?));
+        .and_then(|_| fs::write(path, serde_json::to_vec(placement)?));
     if result.is_err() {
         eprintln!("Could not save window preferences.");
     }
@@ -128,30 +133,34 @@ fn remember(hwnd: HWND) {
     if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
         return;
     }
-    let mut saved = PLACEMENT.get();
-    if let Some(live) = LIVE.get() {
+    if let Some(live) = LIVE.with_borrow(Clone::clone) {
         if live.frame.floating {
             return;
         }
         let Some((current, sizing)) = bounds(hwnd, live.frame) else {
             return;
         };
-        saved.mirror = Some(current);
-        if DRAG_RESIZE.get() {
-            saved.zoom = Some(sizing.zoom(current));
-        }
+        PLACEMENT.with_borrow_mut(|saved| {
+            saved.mirror = Some(current);
+            if DRAG_RESIZE.get() {
+                saved.remember_scale(&live.device, sizing.zoom(current));
+            }
+            save(saved);
+        });
     } else {
         let mut r = RECT::default();
         if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
             return;
         }
-        saved.home = Some(rect(r));
-        saved.mirror = None;
+        PLACEMENT.with_borrow_mut(|saved| {
+            saved.home = Some(rect(r));
+            saved.mirror = None;
+            save(saved);
+        });
     }
-    save(saved);
 }
 
-fn restore_home(hwnd: HWND, saved: Placement) -> windows::core::Result<()> {
+fn restore_home(hwnd: HWND, saved: &Placement) -> windows::core::Result<()> {
     let Some(anchor) = saved.mirror.or(saved.home) else {
         return Ok(());
     };
@@ -210,8 +219,8 @@ unsafe extern "system" fn sizing_proc(
         }
         WM_SIZING if l.0 != 0 => {
             DRAG_RESIZE.set(true);
-            if let Some(live) = LIVE.get()
-                && let Some((current, sizing)) = bounds(hwnd, live.frame)
+            if let Some(frame) = LIVE.with_borrow(|live| live.as_ref().map(|s| s.frame))
+                && let Some((current, sizing)) = bounds(hwnd, frame)
             {
                 // WM_SIZING supplies a writable screen-space RECT for this call.
                 let proposal = unsafe { &mut *(l.0 as *mut RECT) };
@@ -264,23 +273,24 @@ pub fn install(hwnd: HWND, power: impl Fn(bool) + 'static) -> windows::core::Res
     }
     if let Some(data) = preferences_path().and_then(|p| fs::read(p).ok()) {
         let saved = Placement::decode(&data);
-        PLACEMENT.set(saved);
-        if restore_home(hwnd, saved).is_err() {
+        if restore_home(hwnd, &saved).is_err() {
             eprintln!("Could not restore the last window position.");
         }
+        PLACEMENT.set(saved);
     }
     unsafe { SetWindowSubclass(hwnd, Some(sizing_proc), 1, 0).ok() }
 }
 
-pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), String> {
+pub fn update(hwnd: HWND, picture: Option<(Frame, String)>, reset: bool) -> Result<(), String> {
     // Don't fight Windows' interactive move loop as the DPI or phone view changes.
-    if MOVING.get() && frame.is_some() && !reset {
-        PENDING_FRAME.set(frame);
+    if MOVING.get() && picture.is_some() && !reset {
+        PENDING_FRAME.set(picture);
         return Ok(());
     }
     PENDING_FRAME.set(None);
-    let previous = LIVE.get();
-    let Some(source) = frame.or_else(|| previous.map(|s| s.frame)) else {
+    let frame = picture.as_ref().map(|(frame, _)| *frame);
+    let previous = LIVE.with_borrow(Clone::clone);
+    let Some(source) = frame.or_else(|| previous.as_ref().map(|s| s.frame)) else {
         return Ok(());
     };
     if unsafe { IsIconic(hwnd) }.as_bool() {
@@ -293,32 +303,36 @@ pub fn update(hwnd: HWND, frame: Option<Frame>, reset: bool) -> Result<(), Strin
         let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
     }
     let (current, sizing) = bounds(hwnd, source).ok_or("Cannot measure the Nearside window.")?;
-    let previous_size = previous.map_or((current.width, current.height), |s| s.previous_size);
-    let normal = previous.and_then(|s| s.normal).unwrap_or(current);
-    LIVE.set(frame.map(|frame| Live {
+    let previous_size = previous
+        .as_ref()
+        .map_or((current.width, current.height), |s| s.previous_size);
+    let normal = previous.as_ref().and_then(|s| s.normal).unwrap_or(current);
+    LIVE.set(picture.as_ref().map(|(frame, device)| Live {
+        device: device.clone(),
         normal: frame.floating.then_some(normal),
-        frame,
+        frame: *frame,
         previous_size,
     }));
     if unsafe { IsZoomed(hwnd) }.as_bool() {
         return Ok(());
     }
-    let mut saved = PLACEMENT.get();
-    if reset && !source.floating {
-        saved.zoom = None;
-        save(saved);
-    }
-    let target = if frame.is_some() && source.floating {
-        sizing.floating(previous.filter(|p| p.frame.floating).map(|_| current))
-    } else if frame.is_some() {
-        let anchor = if previous.is_none() {
-            saved.mirror.unwrap_or(current)
-        } else {
-            normal
-        };
-        sizing.scaled(anchor, saved.zoom.unwrap_or(1.0))
-    } else {
-        sizing.work.centered(normal, previous_size)
+    let target = match picture {
+        Some((frame, _)) if frame.floating => {
+            sizing.floating(previous.filter(|p| p.frame.floating).map(|_| current))
+        }
+        Some((_, device)) => PLACEMENT.with_borrow_mut(|saved| {
+            let (zoom, changed) = saved.scale(&device, reset);
+            if changed {
+                save(saved);
+            }
+            let anchor = if previous.is_none() {
+                saved.mirror.unwrap_or(current)
+            } else {
+                normal
+            };
+            sizing.scaled(anchor, zoom)
+        }),
+        None => sizing.work.centered(normal, previous_size),
     };
     if target != current {
         unsafe {

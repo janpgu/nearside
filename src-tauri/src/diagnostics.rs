@@ -59,7 +59,7 @@ impl Network {
         )
         .ok();
     }
-    pub fn poll(&mut self, force: bool) -> bool {
+    pub fn poll(&mut self, force: bool, live: bool) -> bool {
         if self
             .changed
             .swap(false, std::sync::atomic::Ordering::Acquire)
@@ -70,8 +70,10 @@ impl Network {
             if let Ok(online) = has_network() {
                 self.offline = !online;
             }
-            if let Ok(next) = addresses() {
-                return self.addresses.replaced(next);
+            if force {
+                self.addresses.reset(addresses().ok());
+            } else if let Ok(next) = addresses() {
+                return self.addresses.replaced(next, live);
             }
         }
         false

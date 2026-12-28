@@ -375,6 +375,19 @@ it("starts the packaged receiver without asking for an executable path", async (
   expect(document.body.textContent).not.toContain("Start UxPlay…");
 });
 
+it("allows a new connection after a start and stop between polls", async () => {
+  await render();
+  await act(async () => button("Connect iPhone").click());
+  expect(button("Connecting").disabled).toBe(true);
+  status.ticket += 2;
+  await tick();
+  expect(button("Connect iPhone").disabled).toBe(false);
+  calls.mockRejectedValueOnce(new Error("Start failed"));
+  await act(async () => button("Connect iPhone").click());
+  expect(button("Connect iPhone").disabled).toBe(false);
+  expect(stage().textContent).toContain("Start failed");
+});
+
 it("keeps the receiver code across retries, hides it on attach and clears it on exit", async () => {
   status.receiverPin = "0042";
   await render();
@@ -633,6 +646,35 @@ it("stops a bundled session if video decoding is unavailable", async () => {
   press("Escape", "Escape");
   expect(calls).toHaveBeenLastCalledWith("request", {
     request: { type: "disable" },
+  });
+});
+
+it("clears a decoder failure after a replacement picture without restoring control", async () => {
+  status.stream = 11;
+  status.receiverPin = "1111";
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  await render();
+  expect(document.body.textContent).toContain("WebView2");
+  status.stream = status.receiverPin = null;
+  status.standby = status.recovering = true;
+  await tick();
+  expect(stage().textContent).toContain("Starting AirPlay");
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    {} as CanvasRenderingContext2D,
+  );
+  vi.stubGlobal(
+    "VideoDecoder",
+    class {
+      close() {}
+    },
+  );
+  status.stream = 12;
+  status.standby = status.recovering = false;
+  status.attached = true;
+  await tick();
+  expect(document.body.textContent).not.toContain("WebView2");
+  expect(calls).not.toHaveBeenCalledWith("request", {
+    request: expect.objectContaining({ type: "enable" }),
   });
 });
 

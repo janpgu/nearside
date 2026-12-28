@@ -34,6 +34,15 @@ const empty: Status = {
   error: null,
 };
 
+function isIdle(status: Status) {
+  return (
+    !status.attached &&
+    !status.recovering &&
+    status.receiverPin === null &&
+    status.stream === null
+  );
+}
+
 export function useConnection() {
   const [status, setStatus] = useState(empty);
   const stats = useMemo(
@@ -42,6 +51,7 @@ export function useConnection() {
   );
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
+  const [videoError, setVideoError] = useState("");
   const [pending, setPending] = useState(false);
   const stopVideo = useRef<(() => void) | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -58,11 +68,17 @@ export function useConnection() {
     // Keep reading until Rust accepts disconnect. Capture the old decoder
     // so a delayed reply cannot close a replacement stream.
     const stop = command.type === "stopReceiver" ? stopVideo.current : null;
+    if (command.type === "startReceiver") {
+      setStarting(true);
+      setVideoError("");
+    }
+    if (command.type === "stopReceiver") setVideoError("");
     if (command.type === "bluetooth") setPending(true);
     void request(command)
       .then(() => stop?.())
       .catch((e: unknown) => {
-        setPending(false);
+        if (command.type === "bluetooth") setPending(false);
+        if (command.type === "startReceiver") setStarting(false);
         setError(String(e));
       });
   }, []);
@@ -84,9 +100,18 @@ export function useConnection() {
             lastSnapshot = snapshot;
             setStatus(next);
           }
-          if (next.receiverPin || next.stream !== null || next.error)
+          if (
+            next.attached &&
+            (!previous.attached || next.stream !== previous.stream)
+          )
+            setVideoError("");
+          if (next.ticket !== previous.ticket || !isIdle(next) || next.error)
             setStarting(false);
-          if (next.bluetooth !== previous.bluetooth || next.error)
+          if (
+            (previous.attached && !next.attached) ||
+            next.bluetooth !== previous.bluetooth ||
+            next.error
+          )
             setPending(false);
           previous = next;
         }
@@ -136,10 +161,10 @@ export function useConnection() {
     function fail(message: string) {
       if (stream === null) return;
       if (!active) return;
-      setError(message);
-      void request({ type: "videoFailed", stream }).catch((e) =>
-        setError(String(e)),
-      );
+      setVideoError(message);
+      void request({ type: "videoFailed", stream }).catch((e) => {
+        if (active) setError(String(e));
+      });
     }
     stopVideo.current = () => {
       active = false;
@@ -152,25 +177,20 @@ export function useConnection() {
     };
   }, [status.stream, stats]);
 
-  function connect() {
-    setError("");
-    setStarting(true);
-    void request({ type: "startReceiver" }).catch((e: unknown) => {
-      setStarting(false);
-      setError(String(e));
-    });
-  }
+  const idle = isIdle(status);
 
   return {
     status,
     settings,
     canvas,
     stats,
-    starting,
+    idle,
+    live: status.attached && status.stream !== null,
+    starting: starting || !idle,
     pending,
-    error,
+    error: error || status.error || videoError,
     setError,
     dispatch,
-    connect,
+    connect: () => dispatch({ type: "startReceiver" }),
   };
 }
