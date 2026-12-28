@@ -33,15 +33,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: installer-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # Pull requests already run these checks on their own.
   checks:
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/checks.yml
 
   package:
     needs: checks
+    if: >-
+      ${{ !cancelled() && (needs.checks.result == 'success' ||
+      github.event_name == 'pull_request') }}
     runs-on: ubuntu-latest
     # Debian build host. rust-toolchain.toml selects the compiler.
     container: rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
@@ -131,7 +136,7 @@ jobs:
           path: artifacts/Nearside-Receiver-Sources.zip
           archive: false
           overwrite: true
-          retention-days: 7
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
       - name: Upload installer for Windows verification
         id: setup
@@ -141,7 +146,7 @@ jobs:
           path: artifacts/Nearside-Setup-win-x64.exe
           archive: false
           overwrite: true
-          retention-days: 7
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
       - name: Summarize build inputs
         env:
@@ -155,6 +160,8 @@ jobs:
 
   smoke:
     needs: package
+    # The skipped checks of a pull request would also skip this job.
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
