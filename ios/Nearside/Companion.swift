@@ -7,7 +7,7 @@ import VisionKit
 struct Companion: App {
   init() { try? FileManager.default.removeItem(at: SharedFile.root) }
   var body: some Scene {
-    WindowGroup { TransfersView().tint(Color(red: 0.02, green: 0.56, blue: 0.51)) }
+    WindowGroup { TransfersView() }
   }
 }
 
@@ -58,120 +58,163 @@ struct TransfersView: View {
 
   @Environment(\.scenePhase) private var phase
 
+  @Environment(\.horizontalSizeClass) private var widthClass
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private func layout(width: CGFloat) -> AnyLayout {
+    if TransferLayout.sideBySide(
+      width: width, regular: widthClass == .regular,
+      accessibility: typeSize.isAccessibilitySize)
+    {
+      return AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+    }
+    return AnyLayout(VStackLayout(spacing: 16))
+  }
+
+  private func card<Content: View>(
+    _ title: String, _ symbol: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Label(title, systemImage: symbol).font(.headline).accessibilityAddTraits(.isHeader)
+      content()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(18)
+    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+  }
+
+  private var activity: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if let code = model.code {
+        Text(code).font(.largeTitle.monospacedDigit().bold()).tracking(4)
+          .lineLimit(1).minimumScaleFactor(0.45)
+          .accessibilityLabel(code.map(String.init).joined(separator: " "))
+      }
+      HStack {
+        if model.busy && model.progress == nil { ProgressView() }
+        Text(model.status)
+      }
+      if let percent = model.progress {
+        ProgressView(value: Double(percent), total: 100) {
+          Text("\(percent)%").monospacedDigit()
+        }
+      }
+      recovery
+      if model.busy { Button("Cancel", role: .cancel) { model.cancel() }.buttonStyle(.bordered) }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding().background(.tint.opacity(0.10), in: .rect(cornerRadius: 20))
+  }
+
+  @ViewBuilder private var pairing: some View {
+    card("On Windows", "desktopcomputer") {
+      Text("Join the same private network on both devices.")
+      Text("Open Transfers in Nearside and choose Start transfers.")
+    }
+    card("Connect this device", "qrcode.viewfinder") {
+      Text("Scan the QR code, then check that both devices show the same six digits.")
+      Button("Scan pairing code", action: scanCode).buttonStyle(.borderedProminent)
+    }
+  }
+
+  @ViewBuilder private var actions: some View {
+    card("From Windows", "arrow.down.circle.fill") {
+      Text("Send an item from Transfers on your PC, then receive it here.")
+      Button("Receive from PC") { model.receive() }.buttonStyle(.borderedProminent)
+      Text("Text and images replace your clipboard. Choose where to save files.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }
+    card("To Windows", "arrow.up.circle.fill") {
+      Text("Choose one item, then approve it on your PC.")
+      PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
+        if let first = providers.first { model.paste(first) }
+      }
+      Button {
+        picking = true
+      } label: {
+        Label("Choose a file", systemImage: "folder")
+      }
+      Button {
+        choosingPhoto = true
+      } label: {
+        Label("Photo or video", systemImage: "photo.on.rectangle")
+      }
+    }.buttonStyle(.bordered)
+  }
+
+  private var settings: some View {
+    card("Paired PC", "desktopcomputer") {
+      TextField("Private IPv4", text: $model.address).keyboardType(.decimalPad)
+        .textFieldStyle(.roundedBorder).accessibilityLabel("PC address")
+      Button("Forget PC", role: .destructive) { forgetting = true }.buttonStyle(.bordered)
+    }
+  }
+
+  private func transferCards(width: CGFloat) -> some View {
+    let columns = layout(width: width)
+    return VStack(spacing: 16) {
+      if model.busy || !model.status.isEmpty { activity.id("activity") }
+      columns {
+        if model.peer == nil { pairing } else { actions }
+      }.disabled(model.busy)
+      if model.peer != nil { settings.disabled(model.busy) }
+    }
+    .frame(maxWidth: 900)
+    .padding(16)
+    .frame(maxWidth: .infinity)
+  }
+
+  private var content: some View {
+    GeometryReader { proxy in
+      ScrollViewReader { reader in
+        ScrollView { transferCards(width: proxy.size.width) }
+          .onChange(of: model.status) { _, _ in reader.scrollTo("activity", anchor: .top) }
+      }
+    }
+  }
+
   var body: some View {
     NavigationStack {
-      List {
-        if model.busy || !model.status.isEmpty {
-          Section {
-            if let code = model.code {
-              Text(code).font(.largeTitle.monospacedDigit().bold()).tracking(5)
-            }
-            HStack {
-              if model.busy && model.progress == nil { ProgressView() }
-              Text(model.status)
-            }
-            if let percent = model.progress {
-              ProgressView(value: Double(percent), total: 100) {
-                Text("\(percent)%").monospacedDigit()
-              }
-            }
-            recovery
-            if model.busy { Button("Cancel", role: .cancel) { model.cancel() } }
+      content
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Nearside")
+        .scrollDismissesKeyboard(.immediately)
+        .confirmationDialog("Remove this pairing?", isPresented: $forgetting) {
+          Button("Forget PC", role: .destructive) { model.forget() }
+        }
+        .sheet(isPresented: $scan) {
+          NavigationStack {
+            Scanner { raw in
+              scan = false
+              if let raw { model.pair(raw) } else { model.status = "Unable to start the camera." }
+            }.toolbar { Button("Cancel") { scan = false } }
           }
         }
-        if model.peer == nil {
-          Section {
-            Label("Pair your PC", systemImage: "desktopcomputer").font(.title2.bold())
-            Text(
-              "Join the same private network. Open Transfers in Nearside on Windows and scan the code here."
-            )
-            Button {
-              scanCode()
-            } label: {
-              Label("Scan pairing code", systemImage: "qrcode.viewfinder")
-            }
-          }.disabled(model.busy)
-        } else {
-          Section {
-            Button {
-              model.receive()
-            } label: {
-              Label("Receive from PC", systemImage: "arrow.down.circle.fill")
-            }
-          } footer: {
-            Text(
-              "Clipboard items replace the current clipboard. For a file, choose where to save it.")
+        .sheet(item: $model.export) { file in ExportSheet(file: file).onDisappear { file.remove() }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+          switch result {
+          case .success(let url): model.sendFile(url)
+          case .failure:
+            model.recovery = .file
+            model.status = "Unable to open the selected file."
           }
-          .disabled(model.busy)
-          Section {
-            HStack {
-              Text("Send clipboard")
-              Spacer()
-              PasteButton(supportedContentTypes: [.image, .plainText]) { providers in
-                if let first = providers.first { model.paste(first) }
-              }
-            }
-            Button {
-              picking = true
-            } label: {
-              Label("Choose a file", systemImage: "folder")
-            }
-            Button {
-              choosingPhoto = true
-            } label: {
-              Label("Photo or video", systemImage: "photo.on.rectangle")
-            }
-          } header: {
-            Text("Send to PC")
-          } footer: {
-            Text("Keep Nearside open on both devices. Send one item at a time.")
+        }
+        .photosPicker(
+          isPresented: $choosingPhoto, selection: $photo,
+          matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+        )
+        .onChange(of: photo) { _, value in
+          if let value {
+            photo = nil
+            model.sendPhoto(value)
           }
-          .disabled(model.busy)
-          Section("Paired PC") {
-            HStack {
-              Text("Address")
-              TextField("Private IPv4", text: $model.address).keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-            }
-            Button("Forget PC", role: .destructive) { forgetting = true }
-          }.disabled(model.busy)
         }
-      }
-      .navigationTitle("Nearside")
-      .scrollDismissesKeyboard(.immediately)
-      .confirmationDialog("Remove this pairing?", isPresented: $forgetting) {
-        Button("Forget PC", role: .destructive) { model.forget() }
-      }
-      .sheet(isPresented: $scan) {
-        NavigationStack {
-          Scanner { raw in
-            scan = false
-            if let raw { model.pair(raw) } else { model.status = "Unable to start the camera." }
-          }.toolbar { Button("Cancel") { scan = false } }
+        .onChange(of: phase) { _, value in
+          if value == .background { model.cancel() }
         }
-      }
-      .sheet(item: $model.export) { file in ExportSheet(file: file).onDisappear { file.remove() } }
-      .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-        switch result {
-        case .success(let url): model.sendFile(url)
-        case .failure:
-          model.recovery = .file
-          model.status = "Unable to open the selected file."
-        }
-      }
-      .photosPicker(
-        isPresented: $choosingPhoto, selection: $photo,
-        matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
-      )
-      .onChange(of: photo) { _, value in
-        if let value {
-          photo = nil
-          model.sendPhoto(value)
-        }
-      }
-      .onChange(of: phase) { _, value in
-        if value == .background { model.cancel() }
-      }
     }
   }
 }
