@@ -3,6 +3,14 @@ import Foundation
 @main
 struct Tests {
   static func main() throws {
+    var progress = FileProgress(total: 256 * 1024 * 1024)
+    var ticks = [Int]()
+    for bytes in stride(from: progress.total, through: 0, by: -65536) {
+      if let percent = progress.update(remaining: bytes) { ticks.append(percent) }
+    }
+    precondition(ticks == Array(1...100))
+    var tiny = FileProgress(total: 13)
+    precondition(tiny.update(remaining: 0) == 100)
     let key = Data(repeating: 255, count: 32).base64URL
     let qr = "nearside:1:192.168.1.40:48372:\(key):\(key)"
     let invitation = try Invitation(qr)

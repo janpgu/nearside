@@ -11,176 +11,51 @@ struct Companion: App {
   }
 }
 
-@MainActor
-final class Transfers: ObservableObject {
-  @Published var peer: Peer?
-  @Published var address = ""
-  @Published var status = ""
-  @Published var code: String?
-  @Published var export: SharedFile?
-  @Published private(set) var busy = false
-  private var channel: Channel?
-  private var operation: Task<Void, Never>?
-
-  init() {
-    do {
-      peer = try Pairing.load()
-      address = peer?.host ?? ""
-    } catch { status = TransferError.storage.localizedDescription }
-  }
-
-  func forget() {
-    do {
-      try Pairing.forget()
-      peer = nil
-      address = ""
-      status = "On Windows, choose Forget phone before pairing again."
-    } catch { status = error.localizedDescription }
-  }
-
-  func cancel() {
-    operation?.cancel()
-    channel?.close()
-  }
-
-  private func start(_ work: @escaping () async throws -> Void) {
-    guard !busy else { return }
-    busy = true
-    status = "Preparing…"
-    operation = Task {
-      defer {
-        channel?.close()
-        channel = nil
-        code = nil
-        busy = false
-        operation = nil
-      }
-      do { try await work() } catch {
-        if Task.isCancelled {
-          status = "Cancelled."
-        } else {
-          status = (error as? TransferError ?? .network).localizedDescription
-        }
-      }
-    }
-  }
-
-  private func connect(_ pc: Peer) throws -> Channel {
-    try Task.checkCancellation()
-    guard Invitation.isPrivate(pc.host) else { throw TransferError.invitation }
-    let socket = Channel(peer: pc)
-    channel = socket
-    return socket
-  }
-
-  func pair(_ raw: String) {
-    start { [self] in
-      let invitation = try Invitation(raw)
-      let pc = try Pairing.newPeer(invitation)
-      let socket = try connect(pc)
-      status = "Connecting to \(pc.host)…"
-      try await socket.send(
-        Request(action: "pair", token: pc.token, invite: invitation.invite).frame())
-      let response = try await socket.reply("confirm")
-      guard let digits = response.code, digits.count == 6, digits.allSatisfy(\.isNumber)
-      else { throw TransferError.invalid }
-      code = digits
-      status = "Only approve on your PC if both codes match."
-      _ = try await socket.reply("ok")
-      try Task.checkCancellation()
-      try Pairing.save(pc)
-      peer = pc
-      address = pc.host
-      status = "Paired with your PC."
-    }
-  }
-
-  private func paired() throws -> Peer {
-    guard let peer, Invitation.isPrivate(address) else { throw TransferError.network }
-    return Peer(host: address, pin: peer.pin, token: peer.token)
-  }
-
-  func receive() {
-    start { [self] in
-      let pc = try paired()
-      let socket = try connect(pc)
-      status = "Checking for an item…"
-      try await socket.send(Request(action: "get", token: pc.token).frame())
-      guard let item = try await socket.reply("item").item else { throw TransferError.invalid }
-      try item.validate()
-      status = "Receiving…"
-      if let name = item.name {
-        let file = try SharedFile.location(name)
-        do {
-          try await socket.download(file.url, size: item.size)
-          try Task.checkCancellation()
-          export = file
-          status = "Received. Choose where to save your file."
-        } catch {
-          file.remove()
-          throw error
-        }
-      } else {
-        let bytes = try await socket.read(item.size)
-        try Task.checkCancellation()
-        try Clipboard.write(item, data: bytes)
-        status = "Copied to your clipboard."
-      }
-      try await socket.send(Request(action: "done").frame())
-    }
-  }
-
-  private func send(_ item: Item, write: (Channel) async throws -> Void) async throws {
-    try item.validate()
-    let pc = try paired()
-    let socket = try connect(pc)
-    status = "Accept the transfer on your PC."
-    try await socket.send(Request(action: "put", token: pc.token, item: item).frame())
-    _ = try await socket.reply("ready")
-    status = "Sending…"
-    try await write(socket)
-    _ = try await socket.reply("ok")
-    status =
-      item.kind == .file ? "Saved to Downloads → Nearside." : "Copied to the Windows clipboard."
-  }
-
-  func paste(_ provider: NSItemProvider) {
-    start { [self] in
-      let (kind, bytes) = try await Clipboard.readPaste(provider)
-      try await send(Item(kind: kind, size: bytes.count)) { try await $0.send(bytes) }
-    }
-  }
-
-  private func upload(_ url: URL) async throws {
-    let item = try SharedFile.metadata(url)
-    try await send(item) { try await $0.upload(url, size: item.size) }
-  }
-
-  func sendFile(_ url: URL) {
-    start { [self] in
-      let access = url.startAccessingSecurityScopedResource()
-      defer { if access { url.stopAccessingSecurityScopedResource() } }
-      try await upload(url)
-    }
-  }
-
-  func sendPhoto(_ photo: PhotosPickerItem) {
-    start { [self] in
-      guard let file = try await photo.loadTransferable(type: SharedFile.self) else {
-        throw TransferError.unsupported
-      }
-      defer { file.remove() }
-      try await upload(file.url)
-    }
-  }
-}
-
 struct TransfersView: View {
   @StateObject private var model = Transfers()
   @State private var scan = false
   @State private var picking = false
   @State private var forgetting = false
   @State private var photo: PhotosPickerItem?
+  @State private var choosingPhoto = false
+  @Environment(\.openURL) private var openURL
+
+  private func scanCode() {
+    model.recovery = nil
+    Task {
+      guard DataScannerViewController.isSupported else {
+        model.status = "This device doesn’t support camera scanning."
+        return
+      }
+      guard await AVCaptureDevice.requestAccess(for: .video) else {
+        model.status = "Allow Camera in Settings to scan your PC’s pairing code."
+        model.recovery = .settings
+        return
+      }
+      guard DataScannerViewController.isAvailable else {
+        model.status = "The camera is unavailable. Check camera restrictions and try again."
+        model.recovery = .scan
+        return
+      }
+      scan = true
+    }
+  }
+
+  @ViewBuilder private var recovery: some View {
+    switch model.recovery {
+    case .settings:
+      Button("Open Settings") {
+        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+      }
+    case .scan: Button("Scan again") { scanCode() }
+    case .receive: Button("Try receiving again") { model.receive() }
+    case .file: Button("Choose file again") { picking = true }
+    case .photo: Button("Choose photo or video again") { choosingPhoto = true }
+    case .paste: Text("Use Paste again to send your current clipboard.")
+    case nil: EmptyView()
+    }
+  }
+
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
@@ -192,9 +67,15 @@ struct TransfersView: View {
               Text(code).font(.largeTitle.monospacedDigit().bold()).tracking(5)
             }
             HStack {
-              if model.busy { ProgressView() }
+              if model.busy && model.progress == nil { ProgressView() }
               Text(model.status)
             }
+            if let percent = model.progress {
+              ProgressView(value: Double(percent), total: 100) {
+                Text("\(percent)%").monospacedDigit()
+              }
+            }
+            recovery
             if model.busy { Button("Cancel", role: .cancel) { model.cancel() } }
           }
         }
@@ -205,16 +86,7 @@ struct TransfersView: View {
               "Join the same private network. Open Transfers in Nearside on Windows and scan the code here."
             )
             Button {
-              Task {
-                guard DataScannerViewController.isSupported,
-                  await AVCaptureDevice.requestAccess(for: .video),
-                  DataScannerViewController.isAvailable
-                else {
-                  model.status = "Scanning requires camera access and a supported device."
-                  return
-                }
-                scan = true
-              }
+              scanCode()
             } label: {
               Label("Scan pairing code", systemImage: "qrcode.viewfinder")
             }
@@ -244,10 +116,9 @@ struct TransfersView: View {
             } label: {
               Label("Choose a file", systemImage: "folder")
             }
-            PhotosPicker(
-              selection: $photo, matching: .any(of: [.images, .videos]),
-              preferredItemEncoding: .current
-            ) {
+            Button {
+              choosingPhoto = true
+            } label: {
               Label("Photo or video", systemImage: "photo.on.rectangle")
             }
           } header: {
@@ -283,9 +154,15 @@ struct TransfersView: View {
       .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
         switch result {
         case .success(let url): model.sendFile(url)
-        case .failure: model.status = "Unable to open the selected file."
+        case .failure:
+          model.recovery = .file
+          model.status = "Unable to open the selected file."
         }
       }
+      .photosPicker(
+        isPresented: $choosingPhoto, selection: $photo,
+        matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+      )
       .onChange(of: photo) { _, value in
         if let value {
           photo = nil
