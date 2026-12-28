@@ -10,6 +10,7 @@ from unittest.mock import patch
 import authenticode
 import package
 import sign
+import smoke
 
 
 class Installer(unittest.TestCase):
@@ -17,6 +18,69 @@ class Installer(unittest.TestCase):
         package.check_versions(package.REPO, package.VERSION)
         with self.assertRaisesRegex(ValueError, "versions disagree"):
             package.check_versions(package.REPO, "0.0.0")
+
+
+    def test_upgrade_keeps_exactly_the_staged_receiver_binaries(self):
+        files = [
+            Path("Nearside.exe"),
+            Path("receiver/bin/uxplay.exe"),
+            Path("receiver/bin/avcodec-63.dll"),
+            Path("receiver/lib/gstreamer-1.0/libgstapp.dll"),
+            Path("receiver/licenses/zlib/LICENSE"),
+        ]
+        script = list(package.upgrade_script(files))
+        begin = script.index('!insertmacro ObsoleteBegin "receiver\\bin"')
+        self.assertEqual(
+            script[begin + 1 : begin + 4],
+            [
+                '${AndIf} $1 != "uxplay.exe"',
+                '${AndIf} $1 != "avcodec-63.dll"',
+                '!insertmacro ObsoleteEnd "receiver\\bin"',
+            ],
+        )
+        self.assertEqual(sum("$1 !=" in line for line in script), 3)
+        # A folder that lost its last binary is still cleaned.
+        self.assertIn(
+            '!insertmacro ObsoleteBegin "receiver\\libexec\\gstreamer-1.0"', script
+        )
+
+    def test_upgrade_unlinks_parents_first_and_never_recursively(self):
+        script = list(package.upgrade_script([]))
+        links = script[1 : script.index("!macroend")]
+        self.assertEqual(links[0], 'RMDir "$INSTDIR\\receiver"')
+        self.assertLess(
+            links.index('RMDir "$INSTDIR\\receiver\\lib"'),
+            links.index('RMDir "$INSTDIR\\receiver\\lib\\gstreamer-1.0"'),
+        )
+        self.assertFalse([line for line in links if "/r" in line])
+
+    def test_new_code_folder_requires_upgrade_cleanup(self):
+        with self.assertRaisesRegex(ValueError, "RECEIVER_CODE"):
+            list(package.upgrade_script([Path("receiver/plugins/new.dll")]))
+
+
+class Smoke(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        smoke.plant(self.root, smoke.INSTALLED + smoke.USER_FILES)
+
+    def test_detects_obsolete_files_after_an_upgrade(self):
+        smoke.check_upgraded(self.root)
+        smoke.plant(self.root, smoke.OBSOLETE[:1])
+        with self.assertRaisesRegex(RuntimeError, "obsolete"):
+            smoke.check_upgraded(self.root)
+
+    def test_uninstall_must_leave_only_the_users_files(self):
+        with self.assertRaisesRegex(RuntimeError, "Uninstall left"):
+            smoke.check_uninstalled(self.root)
+        for file in smoke.INSTALLED:
+            (self.root / file).unlink()
+        smoke.check_uninstalled(self.root)
+        (self.root / smoke.USER_FILES[0]).unlink()
+        with self.assertRaisesRegex(RuntimeError, "user's file"):
+            smoke.check_uninstalled(self.root)
 
 
 class Publication(unittest.TestCase):

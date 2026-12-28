@@ -23,6 +23,12 @@ TARGET = "x86_64-pc-windows-gnu"
 VERSION = tomllib.loads((REPO / "src-tauri/Cargo.toml").read_text())["package"][
     "version"
 ]
+# Folders the receiver loads code from. Setup removes binaries of earlier versions here.
+RECEIVER_CODE = [
+    Path("receiver/bin"),
+    Path("receiver/lib/gstreamer-1.0"),
+    Path("receiver/libexec/gstreamer-1.0"),
+]
 PLUGINS = [
     "coreelements",
     "app",
@@ -273,6 +279,28 @@ def source_archive():
         archive.write(REPO / "README.md", "README.md")
 
 
+def upgrade_script(files):
+    current = {directory: [] for directory in RECEIVER_CODE}
+    for path in files:
+        if path.parts[0] == "receiver" and path.suffix.lower() in (".dll", ".exe"):
+            if path.parent not in current:
+                raise ValueError(f"Add {path.parent} to RECEIVER_CODE for upgrades")
+            current[path.parent].append(path.name)
+    parents = {d for path in RECEIVER_CODE for d in (path, *path.parents)} - {Path(".")}
+    # RMDir removes a junction but not its target, and keeps a folder with files.
+    # Setup must neither write nor delete through a link that leaves the install.
+    yield "!macro UnlinkReceiver"
+    for path in sorted(parents):
+        yield f'RMDir "$INSTDIR\\{PureWindowsPath(path)}"'
+    yield "!macroend"
+    yield "!macro RemoveObsolete"
+    for path, names in current.items():
+        yield f'!insertmacro ObsoleteBegin "{PureWindowsPath(path)}"'
+        yield from (f'${{AndIf}} $1 != "{name}"' for name in names)
+        yield f'!insertmacro ObsoleteEnd "{PureWindowsPath(path)}"'
+    yield "!macroend"
+
+
 def installer():
     files = sorted(p.relative_to(STAGE) for p in STAGE.rglob("*") if p.is_file())
     directories = {d for path in files for d in path.parents if d != Path(".")}
@@ -283,6 +311,9 @@ def installer():
         for path in sorted(directories, reverse=True):
             print(f'RMDir "$INSTDIR\\{PureWindowsPath(path)}"', file=file)
 
+    upgrade = STAGE.parent / "upgrade.nsh"
+    upgrade.write_text("\n".join(upgrade_script(files)) + "\n")
+
     setup = STAGE.parent / "Nearside-Setup-win-x64.exe"
     subprocess.run(
         [
@@ -292,6 +323,7 @@ def installer():
             f"-DSTAGE={STAGE}",
             f"-DOUTPUT={setup}",
             f"-DMANIFEST={manifest}",
+            f"-DUPGRADE={upgrade}",
             f"-DVERSION={VERSION}",
             HERE / "Nearside.nsi",
         ],

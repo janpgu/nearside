@@ -28,6 +28,8 @@ const MAX_REPLY: usize = 12 * 1024 * 1024;
 pub fn image(process: HANDLE) -> windows::core::Result<Vec<u16>> {
     let mut buffer = vec![0; 32768];
     let mut len = buffer.len() as u32;
+    // SAFETY: len is the capacity of buffer in UTF-16 units and both outlive the call.
+    // Windows validates the process handle and never writes past len.
     unsafe {
         QueryFullProcessImageNameW(
             process,
@@ -43,6 +45,8 @@ pub fn image(process: HANDLE) -> windows::core::Result<Vec<u16>> {
 fn verify(pipe: &impl AsRawHandle, server: bool) -> io::Result<u32> {
     let handle = HANDLE(pipe.as_raw_handle());
     let mut pid = 0;
+    // SAFETY: pipe is borrowed, so its handle stays open. pid is a live u32. peer is owned
+    // here and closed exactly once. GetCurrentProcess is a pseudo handle that needs no close.
     unsafe {
         if server {
             GetNamedPipeClientProcessId(handle, &mut pid)

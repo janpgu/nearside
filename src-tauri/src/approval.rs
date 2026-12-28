@@ -110,22 +110,7 @@ impl Profiles {
                 result => result,
             };
         }
-        // Keep the previous approvals intact on an interrupted or failed write.
-        let temp = path.with_extension(format!(
-            "{:016x}.tmp",
-            getrandom::u64().map_err(|_| io::Error::other("Cannot create settings file"))?
-        ));
-        let mut file = fs::File::create_new(&temp)?;
-        let result = (|| {
-            serde_json::to_writer(&mut file, self)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temp, path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result
+        crate::storage::write_json(path, self)
     }
 }
 

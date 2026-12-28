@@ -105,6 +105,7 @@ pub fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 {
                     let _ = startup.set_checked(!on);
                     use windows::{Win32::UI::WindowsAndMessaging::*, core::w};
+                    // SAFETY: Both strings are static, null-terminated UTF-16. There is no owner.
                     unsafe {
                         MessageBoxW(
                             None,

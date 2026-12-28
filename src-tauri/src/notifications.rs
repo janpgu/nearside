@@ -20,11 +20,15 @@ pub fn notify(message: &'static str) {
     // and registry access off the Bluetooth worker.
     tauri::async_runtime::spawn_blocking(move || {
         if crate::preferences::notifications_enabled()
+            // SAFETY: The pointer-free call affects this blocking thread only. Success, including
+            // an already initialized apartment, is balanced below.
             && unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok()
         {
             if show(message).is_err() {
                 eprintln!("Windows notification unavailable.");
             }
+            // SAFETY: This balances the successful call above on the same thread. show has already
+            // dropped its WinRT objects.
             unsafe { RoUninitialize() };
         }
     });

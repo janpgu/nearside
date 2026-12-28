@@ -9,6 +9,8 @@ use windows::Win32::{
 
 fn creation(handle: HANDLE) -> Option<u64> {
     let mut time = FILETIME::default();
+    // SAFETY: All four pointers refer to live, writable FILETIME values. Windows validates
+    // the handle and its access rights.
     unsafe {
         GetProcessTimes(
             handle,
@@ -23,6 +25,8 @@ fn creation(handle: HANDLE) -> Option<u64> {
 }
 
 pub fn identify(pid: u32) -> Option<Launcher> {
+    // SAFETY: entry is a live local with dwSize set. Every handle comes from a successful
+    // call here, is used only while open and is closed exactly once.
     let path = unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut entry = PROCESSENTRY32W {

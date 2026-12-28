@@ -14,6 +14,8 @@ use windows::{
 };
 
 pub fn agent_window_ready(window: HWND) -> bool {
+    // SAFETY: Windows validates the window and thread. The desktop handle is borrowed, so it
+    // must not be closed. The pointer and size describe active, which outlives the call.
     unsafe {
         if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
             return false;
@@ -37,7 +39,8 @@ pub fn agent_window_ready(window: HWND) -> bool {
 
 fn receiver_pid() -> Result<Option<u32>, String> {
     let mut pid = None;
-    // The snapshot is owned here, including when enumeration ends with an error.
+    // SAFETY: info is a live local with dwSize set. The snapshot is owned here and closed
+    // exactly once, including when enumeration ends with an error.
     unsafe {
         let handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| e.to_string())?;
         let mut info = PROCESSENTRY32W {
@@ -110,6 +113,7 @@ pub fn start() -> Result<runtime::ReceiverProcess, String> {
 
 fn client(hwnd: HWND) -> Option<RECT> {
     let mut r = RECT::default();
+    // SAFETY: r is a live, writable RECT. A closed window returns an error.
     unsafe { GetClientRect(hwnd, &mut r).ok()? };
     (r.right > 1 && r.bottom > 1).then_some(r)
 }
@@ -172,6 +176,7 @@ impl Mirror {
     }
 
     pub fn focused(&self) -> bool {
+        // SAFETY: These take no pointers. IsIconic returns false for an invalid window.
         unsafe {
             GetForegroundWindow() == self.destination
                 && !IsIconic(self.destination).as_bool()

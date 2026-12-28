@@ -316,7 +316,12 @@ mod tests {
             .work
             .centered(read.home.unwrap(), (580, 860));
         assert_eq!((restored.x, restored.y), (-580, 180));
-        assert!(Placement::decode(b"corrupt").zoom.is_none());
+        // Older versions wrote this file in place and could leave it cut short.
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        for damaged in [&b""[..], b"corrupt", &bytes[..bytes.len() / 2]] {
+            let read = Placement::decode(damaged);
+            assert!(read.home.is_none() && read.mirror.is_none() && read.zoom.is_none());
+        }
         assert!(Placement::decode(br#"{"zoom":-1}"#).zoom.is_none());
     }
 

@@ -5,6 +5,8 @@ Icon "../../src-tauri/icons/icon.ico"
 UninstallIcon "../../src-tauri/icons/icon.ico"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+; A silent setup skips files it cannot replace by default and still reports success.
+AllowSkipFiles off
 AutoCloseWindow true
 !ifdef SIGN_WINDOWS
   !uninstfinalize 'python3 "authenticode.py" "%1"' = 0
@@ -55,6 +57,42 @@ UninstPage instfiles
   !insertmacro CheckClosed "$INSTDIR\Nearside.exe" "Setup can't update Nearside.exe. Close the Nearside window. If it's already closed, pause the Nearside MCP server in your client and choose Retry."
 !macroend
 
+; Earlier versions kept no list of their files, so compare the receiver's code
+; folders with this version. Only setup writes there, and GStreamer loads every
+; plugin it finds. Leave everything except .dll and .exe files alone.
+; The caller names the current files in between, as ${AndIf} conditions.
+!macro ObsoleteBegin DIR
+  FindFirst $0 $1 "$INSTDIR\${DIR}\*"
+  ${DoWhile} $1 != ""
+    StrCpy $2 $1 "" -4
+    ${If} $2 == ".dll"
+    ${OrIf} $2 == ".exe"
+      ${If} $1 != ""
+!macroend
+
+!macro ObsoleteEnd DIR
+        ${Do}
+          ${For} $3 0 5
+            ClearErrors
+            Delete "$INSTDIR\${DIR}\$1"
+            ${IfNot} ${Errors}
+              ${ExitDo}
+            ${EndIf}
+            Sleep 200
+          ${Next}
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Setup can't remove an outdated file:$\r$\n$INSTDIR\${DIR}\$1$\r$\nClose programs that use it, then choose Retry." /SD IDCANCEL IDRETRY +2
+          Abort
+        ${Loop}
+      ${EndIf}
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+!macroend
+
+; package.py generates UnlinkReceiver and RemoveObsolete from the staged files.
+!include "${UPGRADE}"
+
 Function .onInit
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Nearside"
   !insertmacro PrepareUpdate
@@ -62,8 +100,11 @@ FunctionEnd
 
 Section
   SetOutPath "$INSTDIR"
+  !insertmacro UnlinkReceiver
   File /r "${STAGE}/*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ; The new version is complete here, so a failed cleanup never breaks the app.
+  !insertmacro RemoveObsolete
   CreateShortcut "$SMPROGRAMS\Nearside.lnk" "$INSTDIR\Nearside.exe"
   WriteRegStr HKCU "${NOTIFYKEY}" "DisplayName" "Nearside"
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "Nearside"
