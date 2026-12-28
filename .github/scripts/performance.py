@@ -79,7 +79,13 @@ def fetch(path):
 
 if __name__ == "__main__":
     runs = fetch("runs?status=completed&per_page=30")["workflow_runs"]
-    workflows = {"windows.yml", "ios.yml", "installer.yml", "testflight.yml"}
+    workflows = {
+        "checks.yml",
+        "windows.yml",
+        "ios.yml",
+        "installer.yml",
+        "testflight.yml",
+    }
     jobs = []
     for run in runs:
         if run["path"].split("/")[-1] in workflows:

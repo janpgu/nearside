@@ -1,27 +1,35 @@
 name: Windows integration
 
+# Portable checks run in checks.yml, which has no path filters.
 on:
   pull_request:
     paths-ignore:
       - "ios/**"
+      - ".github/dependabot.yml"
+      - ".github/workflows/checks.yml"
       - ".github/workflows/ios.yml"
       - ".github/workflows/testflight.yml"
       - ".github/workflows/installer.yml"
+      - ".github/workflows/performance.yml"
+      - ".github/scripts/*performance.py"
       - "README.md"
       - "LICENSE"
       - "THIRD-PARTY-NOTICES.txt"
-      - ".github/workflows/performance.yml"
-      - ".github/scripts/*performance.py"
-  # Refresh caches that other PRs can restore from the default branch.
+  # Test merges and refresh caches that PRs can restore from the default branch.
   push:
     branches: [main]
-    paths:
-      - "src-tauri/Cargo.toml"
-      - "src-tauri/Cargo.lock"
-      - "**/.cargo/**"
-      - "**/rust-toolchain*"
-      - "package-lock.json"
-      - ".github/workflows/windows.yml"
+    paths-ignore:
+      - "ios/**"
+      - ".github/dependabot.yml"
+      - ".github/workflows/checks.yml"
+      - ".github/workflows/ios.yml"
+      - ".github/workflows/testflight.yml"
+      - ".github/workflows/installer.yml"
+      - ".github/workflows/performance.yml"
+      - ".github/scripts/*performance.py"
+      - "README.md"
+      - "LICENSE"
+      - "THIRD-PARTY-NOTICES.txt"
   workflow_dispatch:
 
 concurrency:
@@ -32,15 +40,6 @@ permissions:
   contents: read
 
 jobs:
-  release-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - run: python3 -m unittest discover -s packaging/windows
-
   development:
     runs-on: windows-2025
     timeout-minutes: 25
@@ -48,8 +47,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: cargo fmt --check
-        working-directory: src-tauri
       - run: ./tests/windows/measure.test.ps1
       - id: rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -78,8 +75,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run format:check -- --end-of-line auto
-      - run: npm run lint
       - run: npm test
       - run: npm run build
       - id: rust

@@ -1,0 +1,64 @@
+name: Checks
+
+# Keep this free of path filters. The installer and TestFlight workflows call it
+# to gate the commit they release.
+on:
+  workflow_call:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# github.workflow is the caller's name in a workflow_call run.
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: node --test ios/Tests/status.test.mjs
+      - name: Test release scripts
+        run: |
+          python3 -m unittest discover -s packaging/windows
+          python3 -m unittest discover -s .github/scripts
+          python3 ios/Tests/test_release.py
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - id: rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
+      - name: Rust cache hit
+        if: steps.rust.outputs.cache-hit == 'true'
+        run: echo "Restored Rust dependencies" >> "$GITHUB_STEP_SUMMARY"
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: src-tauri
+      - run: cargo test --locked
+        working-directory: src-tauri
