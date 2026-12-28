@@ -123,7 +123,7 @@ fn save(placement: &Placement) {
         return;
     };
     let result = fs::create_dir_all(path.parent().unwrap())
-        .and_then(|_| fs::write(path, serde_json::to_vec(placement)?));
+        .and_then(|_| nearside::storage::write_json(&path, placement));
     if result.is_err() {
         eprintln!("Could not save window preferences.");
     }
