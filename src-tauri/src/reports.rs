@@ -53,6 +53,20 @@ pub fn mouse(dx: i32, dy: i32, wheel: i8, down: bool) -> [u8; 4] {
     ]
 }
 
+/// Split motion into reports of at most 127 counts per axis along a straight
+/// line. No motion is still one report.
+pub fn motion(dx: i32, dy: i32) -> impl Iterator<Item = (i32, i32)> {
+    const LIMIT: u32 = i8::MAX as u32;
+    let count = i64::from(
+        dx.unsigned_abs()
+            .max(dy.unsigned_abs())
+            .div_ceil(LIMIT)
+            .max(1),
+    );
+    let at = move |d: i32, i: i64| (i64::from(d) * i / count) as i32;
+    (0..count).map(move |i| (at(dx, i + 1) - at(dx, i), at(dy, i + 1) - at(dy, i)))
+}
+
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Alt {
@@ -132,6 +146,22 @@ mod tests {
     #[test]
     fn relative_motion_saturates() {
         assert_eq!(mouse(-300, 350, -1, true), [1, 129, 127, 255]);
+    }
+    #[test]
+    fn long_motion_is_split_evenly_without_losing_counts() {
+        let steps = |dx, dy| motion(dx, dy).collect::<Vec<_>>();
+        assert_eq!(steps(0, 0), [(0, 0)]);
+        assert_eq!(steps(-127, 127), [(-127, 127)]);
+        assert_eq!(steps(-128, 1), [(-64, 0), (-64, 1)]);
+        assert_eq!(steps(300, -150), [(100, -50); 3]);
+        for (dx, dy) in [(1000, -7), (-381, 380), (255, 254), (3839, -2159)] {
+            let steps = steps(dx, dy);
+            assert!(steps.iter().all(|(x, y)| x.abs() <= 127 && y.abs() <= 127));
+            let sum = steps
+                .iter()
+                .fold((0, 0), |sum, d| (sum.0 + d.0, sum.1 + d.1));
+            assert_eq!(sum, (dx, dy));
+        }
     }
     #[test]
     fn only_supported_physical_keys_are_forwarded() {
