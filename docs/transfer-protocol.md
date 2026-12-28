@@ -1,6 +1,6 @@
 # Transfer protocol
 
-Nearside on Windows (the PC) and the iOS companion (the phone) exchange one item at a time over a local TLS connection. The PC always listens and the phone always connects. The PC side is in [`src-tauri/src/transfer`](../src-tauri/src/transfer), the phone side in [`Protocol.swift`](../ios/Nearside/Protocol.swift), [`Channel.swift`](../ios/Nearside/Channel.swift) and [`Transfers.swift`](../ios/Nearside/Transfers.swift).
+Nearside on Windows (the PC) and the iOS companion (the phone) exchange one item at a time over a local TLS connection. The PC listens and the phone connects. The PC side is in [`src-tauri/src/transfer`](../src-tauri/src/transfer), the phone side in [`Protocol.swift`](../ios/Nearside/Protocol.swift), [`Channel.swift`](../ios/Nearside/Channel.swift) and [`Transfers.swift`](../ios/Nearside/Transfers.swift).
 
 The protocol has no version negotiation. The `1` in the pairing code is the only version number.
 
@@ -34,28 +34,28 @@ Requests and replies are JSON objects in UTF-8, preceded by their length as a bi
 
 An item is `{"kind": "text" | "png" | "file", "size": <bytes>, "name": <string or null>}`. Only files have a name.
 
-| Kind | Maximum size | Content |
-| --- | --- | --- |
-| `text` | 1 MiB | UTF-8 without null characters |
-| `png` | 16 MiB | PNG up to 8192 pixels per side and 16,777,216 pixels in total |
-| `file` | 256 MiB | Any bytes |
+| Kind   | Maximum size | Content                                                       |
+| ------ | ------------ | ------------------------------------------------------------- |
+| `text` | 1 MiB        | UTF-8 without null characters                                 |
+| `png`  | 16 MiB       | PNG up to 8192 pixels per side and 16,777,216 pixels in total |
+| `file` | 256 MiB      | Any bytes                                                     |
 
 Empty items are invalid. The PC rejects unknown request fields. The phone ignores unknown reply fields.
 
 ## Requests
 
-| Request | Exchange |
-| --- | --- |
-| `{"action":"pair","invite":…,"token":…}` | `confirm` with `code`, then `ok` or `declined` |
-| `{"action":"watch","token":…}` | Repeated `idle`, or `available` with `offer` (an unsigned 64-bit ID) and `item` |
-| `{"action":"get","token":…,"offer":…}` | `item` with `item`, then the content. The phone confirms with `{"action":"done"}`. `empty` if there is no matching offer |
-| `{"action":"put","token":…,"item":…}` | `ready` after approval, then the phone sends the content and the PC answers `ok`. `declined` or `invalid` otherwise |
+| Request                                  | Exchange                                                                                                                 |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `{"action":"pair","invite":…,"token":…}` | `confirm` with `code`, then `ok` or `declined`                                                                           |
+| `{"action":"watch","token":…}`           | Repeated `idle`, or `available` with `offer` (an unsigned 64-bit ID) and `item`                                          |
+| `{"action":"get","token":…,"offer":…}`   | `item` with `item`, then the content. The phone confirms with `{"action":"done"}`. `empty` if there is no matching offer |
+| `{"action":"put","token":…,"item":…}`    | `ready` after approval, then the phone sends the content and the PC answers `ok`. `declined` or `invalid` otherwise      |
 
 Any request can also be answered with `denied`, which means that the invite or token is not valid.
 
 **Watch** carries metadata only. The PC sends the current state immediately, after each change and at least every 10 seconds. A new observer replaces the previous one.
 
-**Get** consumes the offer when the PC accepts the request, even if the transfer then fails. The user has to offer the item again. An offer expires after 90 seconds. Without `offer`, the request collects whatever is pending.
+**Get** consumes the offer when the PC accepts the request, even if the transfer then fails. The user then offers the item again. An offer expires after 90 seconds. Without `offer`, the request collects whatever is pending.
 
 **Put** needs approval on the PC for every item. The PC declines it while its own offer is pending.
 
@@ -68,7 +68,7 @@ Both apps apply the same rule and test it against [`names.json`](../src-tauri/sr
 - contains no control characters and none of `" * / : < > ? \ |`
 - contains no invisible, blank or direction-changing characters that can disguise it, such as U+200B, U+200E, U+200F, U+061C, U+202A to U+202E, U+2060 to U+206F, U+FEFF and the tag characters
 
-U+200C, U+200D and variation selectors are allowed inside a name because emoji and several languages need them. Flags made of tag characters, such as the flag of Scotland, are therefore not supported. The rule compares Unicode scalar values without normalization.
+U+200C, U+200D and variation selectors are allowed inside a name because emoji and several languages need them. Flags made of tag characters, such as the flag of Scotland, are not supported. The rule compares Unicode scalar values without normalization.
 
 The PC saves a file as `Nearside-<random>-<name>` in Downloads → Nearside. It writes to a temporary file, adds a `Zone.Identifier` stream with `ZoneId=3` and only then gives the file its final name. A drive without alternate data streams (FAT, exFAT, some network shares) still receives the file, and the panel says that it is not marked. Any other error while marking discards the file.
 
@@ -80,16 +80,16 @@ Prompts and content share one slot. An authenticated request waits up to 5 secon
 
 ## Time limits
 
-| Phase | PC | Phone |
-| --- | --- | --- |
-| Connecting, TLS handshake and first request | 5 s | 20 s to connect |
-| Reply that needs no approval | 5 s to send | 30 s |
-| Approval of an item | 90 s | 120 s |
-| Approval of a pairing | Until the invitation expires | 120 s |
-| Content without progress | 30 s per 64 KiB | 30 s per send or receive |
-| All content of an item | 300 s plus 1 s per 64 KiB | Same |
-| Delivery confirmation (`done` or `ok`) | 120 s | 120 s |
-| Observer | Heartbeat every 10 s | 16 s |
+| Phase                                       | PC                           | Phone                    |
+| ------------------------------------------- | ---------------------------- | ------------------------ |
+| Connecting, TLS handshake and first request | 5 s                          | 20 s to connect          |
+| Reply that needs no approval                | 5 s to send                  | 30 s                     |
+| Approval of an item                         | 90 s                         | 120 s                    |
+| Approval of a pairing                       | Until the invitation expires | 120 s                    |
+| Content without progress                    | 30 s per 64 KiB              | 30 s per send or receive |
+| All content of an item                      | 300 s plus 1 s per 64 KiB    | Same                     |
+| Delivery confirmation (`done` or `ok`)      | 120 s                        | 120 s                    |
+| Observer                                    | Heartbeat every 10 s         | 16 s                     |
 
 ## Cancellation and errors
 
@@ -104,10 +104,10 @@ Prompts and content share one slot. An authenticated request waits up to 5 secon
 
 ## Compatibility
 
-All versions share the same messages. Differences to releases up to 0.15.0:
+All versions use the same messages. Preview builds made before the first public release:
 
-- **Time limits.** Older apps end every connection after 300 seconds, including approval. The longer limits apply only when both apps are updated.
-- **Filenames on an older phone.** It rejects names with U+200C, U+200D or another Unicode format character. After such an offer it stops watching until the app returns to the foreground or the PC address changes.
-- **Filenames on an older PC.** It accepts more invisible characters. A current phone shows such an offer as unsupported.
-- **Busy PC.** An older PC accepts no other connection during a transfer, so a second request waits instead of receiving `declined`.
-- **Watching.** PCs without `watch` close the connection. The phone keeps retrying and offers **Receive manually**, which sends `get` without `offer`.
+- end every connection after 300 seconds, including the time for approval
+- reject names with U+200C, U+200D or another Unicode format character on the phone, and accept more invisible characters on the PC
+- accept no second connection on the PC during a transfer
+
+A PC without `watch` closes the connection. The phone then offers **Receive manually**, which sends `get` without `offer`.
