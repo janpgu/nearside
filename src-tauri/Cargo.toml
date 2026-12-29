@@ -29,7 +29,7 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 windows-core = "0.62"
 windows-registry = "0.6"
 windows-future = "0.3"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Devices_Bluetooth_GenericAttributeProfile", "Devices_Enumeration",
   "UI_Notifications", "Data_Xml_Dom", "Devices_Radios", "Networking_Connectivity", "Foundation_Collections", "Storage_Streams",
   "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery",
