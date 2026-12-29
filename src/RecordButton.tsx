@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Square, Video } from "lucide-react";
+import { reason } from "./recordAudio";
 import type { RecordingOptions } from "./recordOptions";
 import type { FrameStats } from "./video";
-import { record } from "./recording";
+import { record, type RecordingDone } from "./recording";
 
 export function RecordButton({
   stream,
@@ -18,7 +19,7 @@ export function RecordButton({
   stats: FrameStats | null;
   options: RecordingOptions;
   canvas: RefObject<HTMLCanvasElement | null>;
-  notify: (message: string) => void;
+  notify: RecordingDone;
 }) {
   const recording = useRef<(() => void) | null>(null);
   const [state, setState] = useState<"ready" | "recording" | "saving">("ready");
@@ -36,10 +37,10 @@ export function RecordButton({
         recording.current = record(
           canvas.current,
           stream,
-          (message) => {
+          (message, outcome) => {
             recording.current = null;
             setState("ready");
-            notify(message);
+            notify(message, outcome);
           },
           () => setState("saving"),
           undefined,
@@ -48,7 +49,7 @@ export function RecordButton({
         );
         setState("recording");
       } catch (e) {
-        notify(String(e));
+        notify(reason(e), "failed");
       }
     }
   }
