@@ -24,7 +24,7 @@ enum Limits {
 
 enum TransferError: LocalizedError {
   case invitation, invalid, tooLarge, denied, declined, empty, network, storage, unsupported
-  case address, localNetwork, identity, file, changed, unconfirmed
+  case address, localNetwork, identity, file, changed, unconfirmed, sharing, clipboard
   var errorDescription: String? {
     switch self {
     case .invitation: return "Scan a new pairing code from Transfers on your PC."
@@ -41,6 +41,9 @@ enum TransferError: LocalizedError {
     case .file: return "Check that the file is available locally and there’s enough free space."
     case .changed: return "The file changed while preparing it. Select it again."
     case .unconfirmed: return "Delivery wasn’t confirmed. Check your PC before sending again."
+    case .sharing:
+      return "Unlock Windows and enable Shared clipboard in Nearside → Transfers."
+    case .clipboard: return "Copy the matching text or image on Windows and try again."
     case .network:
       return
         "Can’t reach Windows. Start Transfers on the same network and check the PC address."
@@ -167,6 +170,7 @@ struct Request: Encodable {
   var invite: String?
   var offer: UInt64?
   var item: Item?
+  var kind: Item.Kind?
 
   func frame() throws -> Data {
     let payload = try JSONEncoder().encode(self)
@@ -204,6 +208,12 @@ struct Response: Decodable {
       return .unsupported(error)
     }
     return .available(PendingItem(id: offer, item: item))
+  }
+
+  func clipboardItem(_ kind: Item.Kind) throws -> Item {
+    guard kind != .file, let item, item.kind == kind else { throw TransferError.clipboard }
+    try item.validate()
+    return item
   }
 
   static func length(_ data: Data) throws -> Int {

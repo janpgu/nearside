@@ -144,6 +144,11 @@ pub enum Input {
     Home {
         twice: bool,
     },
+    PasteWindows {
+        layout: Option<String>,
+        #[serde(skip)]
+        sequence: u32,
+    },
     Edit {
         paste: bool,
     },
@@ -214,7 +219,7 @@ impl Session {
         token == stamp.token && stamp == self.stamp
     }
 
-    pub(crate) fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         self.held.is_some()
     }
 

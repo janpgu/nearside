@@ -146,6 +146,19 @@ fn character(c: char) -> Option<Input> {
 
 pub struct Step(pub Input, pub u64);
 
+pub fn text_steps(text: &str) -> Result<Vec<Step>, &'static str> {
+    if !(1..=128).contains(&text.len()) {
+        return Err("Send 1–128 printable ASCII characters.");
+    }
+    text.chars()
+        .map(|c| {
+            character(c)
+                .map(|key| Step(key, 8))
+                .ok_or("Only printable US ASCII is supported.")
+        })
+        .collect()
+}
+
 impl Call {
     pub fn plan(
         &self,
@@ -219,18 +232,7 @@ impl Call {
                     0,
                 )])
             }
-            Self::TypeText { text } if has(Report::Keyboard) => {
-                if !(1..=128).contains(&text.len()) {
-                    return Err("Send 1–128 printable ASCII characters.");
-                }
-                text.chars()
-                    .map(|c| {
-                        character(c)
-                            .map(|key| Step(key, 8))
-                            .ok_or("Only printable US ASCII is supported.")
-                    })
-                    .collect()
-            }
+            Self::TypeText { text } if has(Report::Keyboard) => text_steps(text),
             _ => Err("Required Bluetooth report unavailable."),
         }
     }
@@ -354,6 +356,29 @@ mod tests {
             .plan(&display(), AREA, &session(), [true; 5])
             .is_err()
         );
+    }
+
+    #[test]
+    fn typing_stops_between_characters_on_focus_loss() {
+        struct Sink(RefCell<Vec<u8>>);
+        impl Output for Sink {
+            fn wait(&self, _: u64) {}
+            fn send(&self, _: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
+                let mut log = self.0.borrow_mut();
+                if !release && !log.is_empty() {
+                    return Err(SendError::Interrupted);
+                }
+                log.push(bytes[2]);
+                Ok(())
+            }
+        }
+        let sink = Sink(RefCell::default());
+        let keys = text_steps("abc").unwrap();
+        assert_eq!(
+            execute(keys, &mut session(), &sink),
+            Err(SendError::Interrupted)
+        );
+        assert_eq!(*sink.0.borrow(), [4, 0]);
     }
 
     #[test]

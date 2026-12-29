@@ -6,7 +6,7 @@ The protocol has no version negotiation. The `1` in the pairing code is the only
 
 ## Transport
 
-- TCP port 48372 on one private IPv4 address that the user selects. The PC listens only while the Transfers panel is open and closes connections from other than private or loopback IPv4 addresses.
+- Manual transfers listen on TCP port 48372 on the selected private IPv4 address while the Transfers panel is open. Optional [Shared clipboard](#shared-clipboard) uses TCP port 48373. Both listeners accept only private or loopback IPv4 peers.
 - TLS 1.3 only. The PC presents a self-signed certificate and requests no client certificate.
 - The phone ignores names and certificate authorities. It accepts only a certificate whose SHA-256 digest (of the DER encoding) equals the pinned value from the pairing code.
 - Each connection carries one request. The phone never retries a content request by itself.
@@ -61,6 +61,19 @@ Any request can also be answered with `denied`, which means that the invite or t
 
 **Put** needs approval on the PC for every item. The PC declines it while its own offer is pending.
 
+## Shared clipboard
+
+Shared clipboard requires a paired phone and a separate opt-in on Windows. The selected private IPv4 address is stored with the DPAPI-protected pairing. Nearside restores the listener on startup, checks the Windows Private network profile and active desktop, and pauses on lock or loss of that address. Turning sharing off or forgetting the phone closes this listener.
+
+The clipboard listener uses the same pinned certificate, token check, framing and size limits. It accepts only these requests. The manual listener rejects both.
+
+| Request | Exchange |
+| --- | --- |
+| `{"action":"pull","token":…,"kind":"text"}` | `item` followed by the current clipboard contents of the requested kind (`text` or `png`), or `empty` when unavailable. No `done` is required. |
+| `{"action":"push","token":…,"item":…}` | `ready`, then the phone sends the content. The PC validates and publishes it before replying `ok`. Files and named items are rejected. |
+
+The iPhone actions require an unlocked device. Shortcuts provides input or copies the result. Each action opens a fresh connection with an eight-second idle limit. The PC checks sharing permission before reading, after preparing a response and immediately before publishing incoming content.
+
 ## Filenames
 
 Both apps apply the same rule and test it against [`names.json`](../src-tauri/src/transfer/names.json), which lists the forbidden characters and examples. A name:
@@ -78,7 +91,7 @@ The PC saves a file as `Nearside-<random>-<name>` in Downloads → Nearside. It 
 
 The PC runs up to 16 handshakes at once, at most four per address. Further connections from one address are closed, and further addresses wait. A connection counts until its first request is answered or admitted.
 
-Prompts and content share one slot. An authenticated request waits up to 5 seconds for it and is then answered with `declined`. The observer does not use the slot.
+Each listener has one slot for prompts and content. An authenticated request waits up to 5 seconds for it and is then answered with `declined`. The observer does not use the slot.
 
 ## Time limits
 
@@ -98,7 +111,7 @@ Prompts and content share one slot. An authenticated request waits up to 5 secon
 - Either side cancels by closing the connection. There is no cancel message.
 - If the phone disconnects or sends data while a prompt is open, the PC withdraws the prompt.
 - An incomplete file is deleted on both sides. The clipboard changes only after all content has arrived and was decoded.
-- Closing the panel on the PC ends all connections. Nothing is written to the clipboard or to Downloads afterwards.
+- Closing the panel ends all manual connections and prevents further writes from them. The clipboard listener has its own lifecycle.
 - After sending all content, the sender reports delivery as unconfirmed if it receives no valid `ok` or `done`. The receiver keeps the local result, including any download warning, even if sending confirmation fails.
 - A wrong certificate, `denied` or missing local network permission stops the phone from watching until the user acts. After other errors it reconnects, waiting 1 to 8 seconds.
 - An offer that the phone cannot accept is shown as unsupported. The phone keeps watching and recovers with the next change.
@@ -106,7 +119,7 @@ Prompts and content share one slot. An authenticated request waits up to 5 secon
 
 ## Compatibility
 
-All versions use the same messages. Preview builds made before the first public release:
+The manual transfer messages are unchanged. Shared clipboard requires support on both devices. Preview builds made before the first public release:
 
 - end every connection after 300 seconds, including the time for approval
 - reject names with U+200C, U+200D or another Unicode format character on the phone, and accept more invisible characters on the PC

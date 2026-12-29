@@ -15,6 +15,8 @@ function sideAction(value: unknown): SideAction {
 
 const key = "nearside.gestures";
 export interface Gestures {
+  windowsPaste: boolean;
+  pasteLayout: string;
   speed: number;
   reverse: boolean;
   swipe: boolean;
@@ -22,6 +24,8 @@ export interface Gestures {
   forward: SideAction;
 }
 const defaults: Gestures = {
+  windowsPaste: false,
+  pasteLayout: "",
   speed: 1,
   reverse: false,
   swipe: true,
@@ -43,6 +47,12 @@ function load(): Gestures {
       typeof saved.swipe === "boolean"
     )
       return {
+        windowsPaste: saved.windowsPaste === true,
+        pasteLayout:
+          typeof saved.pasteLayout === "string" &&
+          /^(us|[a-f0-9]{64})$/.test(saved.pasteLayout)
+            ? saved.pasteLayout
+            : "",
         speed: saved.speed,
         reverse: saved.reverse,
         swipe: saved.swipe,
@@ -69,6 +79,47 @@ export function useGestures() {
     }
   }
   return { values, change, problem };
+}
+
+function PasteLayout({
+  value,
+  change,
+}: {
+  value: string;
+  change: (layout: string) => void;
+}) {
+  const [layouts, setLayouts] = useState<[string, string][] | null>(null);
+  function refresh() {
+    void invoke<[string, string][]>("keyboard_layouts").then(
+      (choices) => setLayouts(choices ?? []),
+      () => setLayouts([]),
+    );
+  }
+  useEffect(refresh, []);
+  return (
+    <label>
+      Paste layout
+      <select
+        aria-label="Paste layout"
+        value={value}
+        onFocus={refresh}
+        onChange={(e) => change(e.target.value)}
+      >
+        <option value="">Automatic (Windows)</option>
+        <option value="us">US (built-in)</option>
+        {layouts?.map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+        {value && value !== "us" && !layouts?.some(([id]) => id === value) && (
+          <option value={value} disabled>
+            {layouts ? "Layout unavailable" : "Loading…"}
+          </option>
+        )}
+      </select>
+    </label>
+  );
 }
 
 export function Preferences({
@@ -125,6 +176,28 @@ export function Preferences({
         Standby advertises Nearside on your network while the app runs. Use it
         on trusted networks only. Stop receiver pauses it until you connect or
         restart. Standby takes priority over timed retries.
+      </p>
+      <h2>Mirror keyboard</h2>
+      <section>
+        <label>
+          <input
+            type="checkbox"
+            checked={values.windowsPaste}
+            onChange={(e) => change({ windowsPaste: e.target.checked })}
+          />
+          Use Ctrl+V to type Windows text on the phone
+        </label>
+        {values.windowsPaste && (
+          <PasteLayout
+            value={values.pasteLayout}
+            change={(pasteLayout) => change({ pasteLayout })}
+          />
+        )}
+      </section>
+      <p>
+        Automatic follows the active Windows layout. Choose a different layout
+        if the phone’s hardware keyboard uses one. Paste up to 128 characters on
+        one line. Ctrl+Shift+V pastes from the phone when enabled.
       </p>
       <h2>Mouse and trackpad</h2>
       <section>

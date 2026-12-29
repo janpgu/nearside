@@ -53,6 +53,16 @@ struct Tests {
 
   static func main() throws {
     try fileSnapshots()
+    func clipboard(_ kind: String, size: Int) throws -> Response {
+      let json = #"{"status":"item","item":{"kind":"\#(kind)","size":\#(size)}}"#
+      return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
+    }
+    _ = try clipboard("text", size: 12).clipboardItem(.text)
+    _ = try clipboard("png", size: 100).clipboardItem(.png)
+    precondition((try? clipboard("file", size: 1).clipboardItem(.file)) == nil)
+    precondition((try? clipboard("text", size: 1).clipboardItem(.png)) == nil)
+    precondition((try? clipboard("png", size: 16_777_217).clipboardItem(.png)) == nil)
+    precondition((try? clipboard("text", size: 0).clipboardItem(.text)) == nil)
     var progress = FileProgress(total: 256 * 1024 * 1024)
     var ticks = [Int]()
     for bytes in stride(from: progress.total, through: 0, by: -65536) {

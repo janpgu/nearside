@@ -22,7 +22,7 @@ An optional [companion app](docs/user-guide.md#local-transfers) for iPhone and i
 - **Control** with mouse, keyboard, scroll wheel and touchpad, remembered for each phone you approve
 - **Screenshots and recordings**, with optional audio from the phone only
 - **Automatic reconnection** and an AirPlay standby mode in the system tray
-- **Local transfers** of text, images and files up to 256 MiB
+- **Local transfers** of text, images and files up to 256 MiB, with optional [clipboard shortcuts](docs/user-guide.md#shared-clipboard)
 - **MCP server** (experimental) that lets an assistant on the same PC see and operate the mirror, with your approval for every session
 
 ## Requirements
@@ -46,7 +46,7 @@ Press <kbd>Esc</kbd> at any time to stop sending input. The [user guide](docs/us
 - Mirroring, control and transfers stay between your devices. Nearside collects no analytics.
 - Control needs your approval for each phone and stops when the connection changes.
 - Nearside only handles input while its window is focused. It installs no global keyboard hooks.
-- Transfers use TLS 1.3, pinned to the PC you paired. Every item needs your action or approval.
+- Transfers use TLS 1.3, pinned to the PC you paired. Shared clipboard is off by default. Enabling it lets the paired device read and replace clipboard text and images while Windows is unlocked. Files still require approval.
 - MCP access is off until you start it. Screenshots may contain private content, and your client may send them to its AI provider.
 
 To report a vulnerability, see the [security policy](SECURITY.md).

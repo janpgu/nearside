@@ -232,7 +232,7 @@ impl Controller {
         Ok(guard)
     }
 
-    pub fn dispatch(&self, request: Request) -> Result<(), String> {
+    pub fn dispatch(&self, mut request: Request) -> Result<(), String> {
         request.interrupt(&self.shared.gate);
         if policy::stops_agent(&request) {
             self.agent.stop();
@@ -244,6 +244,14 @@ impl Controller {
         {
             self.blur();
             return Ok(());
+        }
+        if let Request::Input {
+            input: Input::PasteWindows { sequence, .. },
+            ..
+        } = &mut request
+        {
+            // A queued paste must never pick up something copied after Ctrl+V.
+            *sequence = clipboard_sequence();
         }
         self.shared.inbox.send(stamp, request).map_err(|message| {
             self.revoke();
@@ -257,6 +265,29 @@ impl Drop for Controller {
         self.revoke();
         self.shared.inbox.close();
     }
+}
+
+fn clipboard_sequence() -> u32 {
+    // SAFETY: No handles or pointers are passed.
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+fn paste_steps(
+    window: HWND,
+    sequence: u32,
+    layout: Option<&str>,
+) -> Result<Vec<automation::Step>, &'static str> {
+    let changed = "Clipboard changed. Press Ctrl+V again.";
+    if sequence == 0 || clipboard_sequence() != sequence {
+        return Err(changed);
+    }
+    let text = arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .map_err(|_| "Copy plain text on Windows first.")?;
+    if clipboard_sequence() != sequence {
+        return Err(changed);
+    }
+    crate::keyboard::windows::paste(window, layout, &text)
 }
 
 fn show_inactive(window: HWND) {
@@ -643,7 +674,7 @@ impl Worker {
                 self.stop(gate);
             }
             Request::Edge { token, side, .. } => self.edge(window, gate, stamp, token, side)?,
-            Request::Input { token, input, .. } => self.input(gate, stamp, token, input)?,
+            Request::Input { token, input, .. } => self.input(window, gate, stamp, token, input)?,
         }
         Ok(())
     }
@@ -829,7 +860,14 @@ impl Worker {
         Ok(())
     }
 
-    fn input(&mut self, gate: &Gate, stamp: Stamp, token: u64, input: Input) -> Result<(), String> {
+    fn input(
+        &mut self,
+        window: HWND,
+        gate: &Gate,
+        stamp: Stamp,
+        token: u64,
+        input: Input,
+    ) -> Result<(), String> {
         if let (Some(s), Some(mirror), Some(bluetooth), Some(revision)) = (
             &mut self.session,
             self.receiver.mirror(),
@@ -848,7 +886,22 @@ impl Worker {
                 revision,
                 stamp,
             };
-            match s.handle(input, &sender) {
+            let result = if let Input::PasteWindows { sequence, layout } = input {
+                if s.busy() || !self.discovery.available[Report::Keyboard as usize - 1] {
+                    return Ok(());
+                }
+                self.status.error = None;
+                match paste_steps(window, sequence, layout.as_deref()) {
+                    Ok(steps) => automation::execute(steps, s, &sender),
+                    Err(message) => {
+                        self.status.error = Some(message.into());
+                        return Ok(());
+                    }
+                }
+            } else {
+                s.handle(input, &sender)
+            };
+            match result {
                 Ok(()) => {}
                 Err(SendError::Interrupted) => self.pause(gate, gate.stamp()),
                 Err(SendError::Transport(e)) => return Err(e),

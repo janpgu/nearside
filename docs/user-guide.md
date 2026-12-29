@@ -70,6 +70,8 @@ If Bluetooth cannot keep up, drags skip positions in between but end in the righ
 
 Change the mode in **Control settings** and choose **Apply changes**. Nearside remembers your choice for each display and orientation.
 
+- To toggle AssistiveTouch with a triple-click of the side or Home button, select only **AssistiveTouch** under **Settings → Accessibility → Accessibility Shortcut**.
+- For a button next to Screen Mirroring, create a shortcut in **Shortcuts** with the **Set AssistiveTouch** action. Tap **Turn** and choose **Toggle**. Name it **Toggle AssistiveTouch**, then [add it to Control Center](https://support.apple.com/en-ca/guide/shortcuts/apd06a9201d4/ios) using **Add a Control → Shortcut → Choose**. Tap it once when you start mirroring and again when you finish.
 - To hide the AssistiveTouch menu, turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) and leave **AssistiveTouch** on.
 - If clicks land in the wrong place, press **Ctrl+R** to rotate the mapping by 90°. In **Zoom tap**, this reverses the direction.
 - In **Pointer** mode, watch the iPhone pointer. It can drift from the Windows pointer.
@@ -78,7 +80,15 @@ If the picture includes black bars, choose the phone's shape under **Control set
 
 ### Keyboard
 
-Nearside sends physical keys, so set the same hardware keyboard layout on both devices. AltGr acts as the right Option key. Ctrl+C and Ctrl+V act as Command+C and Command+V on the phone and use the phone's own clipboard.
+Nearside sends physical keys, so set the same hardware keyboard layout on both devices. AltGr acts as the right Option key. By default, **Ctrl+C** and **Ctrl+V** use the phone's clipboard.
+
+To paste from Windows, enable **Preferences → Mirror keyboard → Use Ctrl+V to type Windows text on the phone**. Copy on Windows, focus the destination field in the mirror and press **Ctrl+V**. Nearside types the text over Bluetooth. The phone's clipboard stays unchanged. **Ctrl+Shift+V** still pastes from the phone and **Ctrl+C** still copies there.
+
+**Paste layout → Automatic (Windows)** follows the Windows layout active in Nearside at each paste. Nearside can't read the iPhone's hardware layout. If the two differ, choose a matching installed Windows layout or **US (built-in)** under **Paste layout**. This affects Windows paste only. If you remove a selected layout, choose another before pasting again.
+
+Use one line of up to 128 characters. Nearside checks the whole line before typing. Accents available on a single key work, including with Shift. Some AltGr symbols differ on iPhone because iOS uses Option. For exact text, accents that need multiple keys, emoji, multiple lines or pictures, use [Shared clipboard](#shared-clipboard).
+
+The phone can apply autocorrect or capitalization. **Esc** or switching windows stops typing and leaves any characters already entered.
 
 ### Scrolling and gestures
 
@@ -163,6 +173,28 @@ The companion for iPhone and iPad sends text, images and files to and from your 
 
 To remove a pairing, choose **Forget phone** in Nearside and **Forget PC** in the companion.
 
+### Shared clipboard
+
+After pairing, open **Transfers → Shared clipboard** on Windows. Check the address and choose **Enable shared clipboard**. Use only a trusted network marked **Private** in Windows. Nearside can now run in the tray with Transfers closed. The paired device can read or replace clipboard text and images, including passwords, without another Windows prompt. Only enable this for a device you control.
+
+In **Shortcuts** on the iPhone, create the shortcuts you need. Connect the output of the first action to the second. Enable **Local Only** in **Copy to Clipboard** to keep the result off other Apple devices.
+
+| Shortcut | First action | Second action |
+| --- | --- | --- |
+| Text from PC | Nearside → Get Windows Text | Copy to Clipboard |
+| Text to PC | Get Clipboard | Nearside → Send Text to Windows |
+| Image from PC | Nearside → Get Windows Image | Copy to Clipboard |
+| Image to PC | Get Clipboard | Nearside → Send Image to Windows |
+
+Run each once while unlocked and allow the requested access. In **Settings → Accessibility → Touch → [Back Tap](https://support.apple.com/guide/shortcuts/apd897693606/ios)**, assign **Double Tap** to Text from PC and **Triple Tap** to Text to PC. You can also assign a shortcut to the Action Button or Control Center on supported devices.
+
+- Copy on Windows, double-tap the back of the iPhone, then paste in the destination app.
+- Copy on the iPhone, triple-tap its back, then press **Ctrl+V** in a Windows app.
+
+Each shortcut transfers a single item when you run it. Neither app monitors clipboard changes. Sharing pauses while Windows is locked or the selected address is unavailable on a Private network. If the PC address changes, turn sharing off, select the new address under **Connection**, then enable it again. Update **Paired PC → PC address** on the iPhone too.
+
+Choose **Turn off shared clipboard** to revoke access. **Forget phone** also removes it. Manual transfers, including files, still use the steps below.
+
 ### Send to the phone
 
 Choose **Send clipboard** or **Choose a file**, or drop a file on the panel and confirm. The item appears in the companion for 90 seconds. Tap **Copy to clipboard** or **Save or share** to accept it.
@@ -181,7 +213,7 @@ Windows treats received files like downloads and may warn before opening them. D
 | Image from the clipboard | 16 MiB, 16 megapixels, 8192 pixels per side |
 | File                     | 256 MiB                                     |
 
-- Transfers handle one item at a time. Keep both apps open.
+- Keep both apps open for manual transfers. Send one item at a time.
 - Sending a file needs temporary space on the sending device for a copy of the file. Edits made while waiting for approval won’t be sent.
 - If delivery is unconfirmed, check the receiving device before sending again to avoid duplicates.
 - A transfer stops after 30 seconds without progress. Start it again yourself if you want to retry.
@@ -190,7 +222,7 @@ Windows treats received files like downloads and may warn before opening them. D
 
 ### Privacy
 
-- The PC accepts connections only while the Transfers panel is open.
+- Manual transfers stop when you close the panel. Shared clipboard stays available while Nearside runs if you enabled it.
 - The QR code tells the phone which certificate to trust, and all traffic uses TLS 1.3.
 - The phone stores its credentials in the Keychain. Windows protects the PC's credentials with DPAPI.
 - The companion has no analytics, tracking or servers.

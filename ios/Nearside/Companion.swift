@@ -69,7 +69,14 @@ struct TransfersView: View {
         } header: {
           Text("Windows address")
         } footer: {
-          Text("Use the address shown in Transfers on your PC for this session.")
+          Text("Use the address shown in Transfers. Shortcuts also use this address.")
+        }
+        Section("Shared clipboard") {
+          Text("Enable Shared clipboard in Transfers on Windows.")
+          Text(
+            "In Shortcuts, use Get Windows Text → Copy to Clipboard or Get Clipboard → Send Text to Windows. Image actions are also available."
+          )
+          Text("Assign your shortcuts in Settings → Accessibility → Touch → Back Tap.")
         }
         Section {
           Button("Forget PC", role: .destructive) { forgetting = true }
@@ -86,9 +93,16 @@ struct TransfersView: View {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { settings = false } }
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") {
-            model.address = editedAddress
-            model.status = ""
-            model.recovery = nil
+            do {
+              if editedAddress != model.address {
+                model.peer = try Pairing.updateAddress(editedAddress)
+                model.address = editedAddress
+              }
+              model.status = ""
+              model.recovery = nil
+            } catch {
+              model.status = error.localizedDescription
+            }
             settings = false
           }.disabled(!Invitation.isPrivate(editedAddress))
         }
