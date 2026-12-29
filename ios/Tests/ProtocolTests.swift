@@ -33,7 +33,26 @@ struct Tests {
     }
   }
 
+  private static func fileSnapshots() throws {
+    let source = try SharedFile.location("notes.txt")
+    defer { source.remove() }
+    let original = Data("first".utf8)
+    for options: Data.WritingOptions in [[], .atomic] {
+      try original.write(to: source.url)
+      let copy = try SharedFile.copy(source.url)
+      defer { copy.remove() }
+      let item = try copy.item
+      precondition(item.name == "notes.txt" && item.size == original.count)
+      try Data("edited during approval".utf8).write(to: source.url, options: options)
+      let contents = try Data(contentsOf: copy.url)
+      precondition(contents == original)
+    }
+    try Data().write(to: source.url)
+    precondition((try? SharedFile.copy(source.url)) == nil)
+  }
+
   static func main() throws {
+    try fileSnapshots()
     var progress = FileProgress(total: 256 * 1024 * 1024)
     var ticks = [Int]()
     for bytes in stride(from: progress.total, through: 0, by: -65536) {

@@ -237,19 +237,20 @@ final class Transfers: ObservableObject {
     }
   }
 
-  private func upload(_ url: URL) async throws {
-    let item = try SharedFile.metadata(url)
+  private func upload(_ file: SharedFile) async throws {
+    let item = try file.item
     try await send(item) { socket in
       progress = 0
-      try await socket.upload(url, size: item.size) { self.progress = $0 }
+      try await socket.upload(file.url, size: item.size) { self.progress = $0 }
     }
   }
 
   func sendFile(_ url: URL) {
     start(.file) { [self] in
-      let access = url.startAccessingSecurityScopedResource()
-      defer { if access { url.stopAccessingSecurityScopedResource() } }
-      try await upload(url)
+      let file = try await SharedFile.prepare(url)
+      defer { file.remove() }
+      try Task.checkCancellation()
+      try await upload(file)
     }
   }
 
@@ -259,7 +260,7 @@ final class Transfers: ObservableObject {
         throw TransferError.unsupported
       }
       defer { file.remove() }
-      try await upload(file.url)
+      try await upload(file)
     }
   }
 }

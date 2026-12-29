@@ -182,6 +182,8 @@ Windows treats received files like downloads and may warn before opening them. D
 | File                     | 256 MiB                                     |
 
 - Transfers handle one item at a time. Keep both apps open.
+- Sending a file needs temporary space on the sending device for a copy of the file. Edits made while waiting for approval won’t be sent.
+- If delivery is unconfirmed, check the receiving device before sending again to avoid duplicates.
 - A transfer stops after 30 seconds without progress. Start it again yourself if you want to retry.
 - Names with hidden, control or reserved characters are rejected.
 - Photos and videos can contain location data.

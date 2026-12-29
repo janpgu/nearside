@@ -53,7 +53,7 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
       - name: Test Swift framing and validation
         run: |
-          swiftc ios/Nearside/Protocol.swift ios/Tests/ProtocolTests.swift -o "$RUNNER_TEMP/protocol-tests"
+          swiftc ios/Nearside/Protocol.swift ios/Nearside/SharedFile.swift ios/Tests/ProtocolTests.swift -o "$RUNNER_TEMP/protocol-tests"
           "$RUNNER_TEMP/protocol-tests"
           swiftc ios/Nearside/TransferLayout.swift ios/Tests/LayoutTests.swift -o "$RUNNER_TEMP/layout-tests"
           "$RUNNER_TEMP/layout-tests"

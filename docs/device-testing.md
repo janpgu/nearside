@@ -72,6 +72,7 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 
 - [ ] Pair, decline a request, then send text, a PNG and a video in both directions. File hashes match.
 - [ ] Send a file with an emoji in its name, and one close to 256 MiB.
+- [ ] In both directions, edit or replace the original while waiting for approval. The received file matches the version offered. Include a file from iCloud or another provider.
 - [ ] Cancel during a transfer. No partial file remains.
 - [ ] Forget the phone. The old pairing stops working.
 - [ ] The properties of a received file show that it came from another computer. On an exFAT drive, the panel says that the mark is missing.

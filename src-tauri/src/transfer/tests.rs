@@ -338,6 +338,33 @@ async fn closing_during_confirmation_revokes_the_invitation() {
 }
 
 #[tokio::test]
+async fn file_offer_keeps_the_selected_bytes_until_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let (server, client) = Client::start(paired(), Arc::default()).await;
+    std::fs::write(&path, b"first").unwrap();
+    server.offer(Offer::file(&path).unwrap()).unwrap();
+    std::fs::write(&path, b"edited after offer").unwrap();
+
+    let mut stream = client
+        .request(json!({"action":"get","token":token()}))
+        .await;
+    assert_eq!(
+        read(&mut stream).await["item"],
+        json!({"kind":"file","name":"notes.txt","size":5})
+    );
+    let mut bytes = [0; 5];
+    stream.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"first");
+    send(&mut stream, json!({"action":"done"})).await;
+    wait(
+        &server,
+        |s| matches!(s, View::Ready {message:Some(m), ..} if m == "Received on iPhone."),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn cancelled_files_are_unavailable_and_large_files_are_streamed_intact() {
     use std::io::Write;
     let (server, client) = Client::start(paired(), Arc::default()).await;
@@ -380,6 +407,7 @@ async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
     let compiled = Command::new("swiftc")
         .args([
             "../ios/Nearside/Protocol.swift",
+            "../ios/Nearside/SharedFile.swift",
             "../ios/Nearside/Channel.swift",
             "../ios/Tests/Interop.swift",
             "-o",
@@ -699,7 +727,14 @@ async fn authenticated_peers_are_cut_off_when_they_stall_or_trickle() {
         .request(json!({"action":"get","token":token()}))
         .await;
     assert_eq!(read(&mut stream).await["status"], "item");
-    wait(&server, stalled).await;
+    let mut bytes = [0; 5];
+    stream.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"hello");
+    wait(
+        &server,
+        |s| matches!(s, View::Ready {message:Some(m), ..} if m.contains("wasn’t confirmed")),
+    )
+    .await;
 
     // Each chunk arrives in time, but the whole item does not.
     let limits = wire::Limits {
@@ -875,6 +910,20 @@ async fn decoding_keeps_the_panel_responsive_and_closing_prevents_the_copy() {
             assert_eq!(read(&mut stream).await["status"], "ok");
             assert_eq!(&*pc.copied.lock().unwrap(), b"hello");
         }
+    }
+}
+
+#[tokio::test]
+async fn lost_confirmation_preserves_the_local_result_and_download_warning() {
+    for message in [
+        "Saved. This drive can’t mark files as downloaded.",
+        "Copied to the Windows clipboard.",
+    ] {
+        let (mut stream, phone) = tokio::io::duplex(64);
+        drop(phone);
+        let shown = wire::confirm_receipt(&mut stream, message.into()).await;
+        assert!(shown.starts_with(message));
+        assert!(shown.contains("Couldn’t send confirmation"));
     }
 }
 

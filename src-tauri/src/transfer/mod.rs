@@ -170,10 +170,12 @@ pub struct Offer {
 
 impl Offer {
     pub fn file(path: &Path) -> Result<Self, &'static str> {
+        use std::io::{Read, Seek};
+
+        const READ_ERROR: &str = "Cannot read the selected file.";
+        const COPY_ERROR: &str = "Cannot prepare a temporary copy. Check available disk space.";
         let file = File::open(path).map_err(|_| "Cannot open the selected file.")?;
-        let meta = file
-            .metadata()
-            .map_err(|_| "Cannot read the selected file.")?;
+        let meta = file.metadata().map_err(|_| READ_ERROR)?;
         if !meta.is_file() {
             return Err("Choose one file, not a folder.");
         }
@@ -183,10 +185,25 @@ impl Offer {
             name: path.file_name().and_then(|n| n.to_str()).map(str::to_owned),
         };
         item.validate()?;
+
+        // Bound the copy even if a writer keeps appending. Only the snapshot
+        // stays open while the phone decides whether to collect the offer.
+        let mut snapshot = tempfile::tempfile().map_err(|_| COPY_ERROR)?;
+        let copied =
+            io::copy(&mut (&file).take(item.size), &mut snapshot).map_err(|_| COPY_ERROR)?;
+        let after = file.metadata().map_err(|_| READ_ERROR)?;
+        if copied != item.size
+            || after.len() != item.size
+            || after.modified().map_err(|_| READ_ERROR)?
+                != meta.modified().map_err(|_| READ_ERROR)?
+        {
+            return Err("The file changed while preparing it. Select it again.");
+        }
+        snapshot.rewind().map_err(|_| COPY_ERROR)?;
         Ok(Self {
             item,
             id: getrandom::u64().map_err(|_| "Cannot prepare this item.")?,
-            contents: Contents::File(file),
+            contents: Contents::File(snapshot),
             expires: Instant::now() + TTL,
         })
     }

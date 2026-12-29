@@ -104,7 +104,7 @@ export function Transfers({ onClose }: { onClose: () => void }) {
       setSetup((prev) => (prev.paired ? prev : { ...prev, paired: true }));
   }, []);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<Action["type"] | null>(null);
   const [forget, setForget] = useState(false);
   const active = snapshot !== null;
   const view = snapshot?.view;
@@ -161,7 +161,7 @@ export function Transfers({ onClose }: { onClose: () => void }) {
   async function perform(action: Action) {
     if (pending) return;
     setError("");
-    setPending(true);
+    setPending(action.type);
     setForget(false);
     try {
       // Returning users can choose the item in the same click that starts sharing.
@@ -181,7 +181,7 @@ export function Transfers({ onClose }: { onClose: () => void }) {
     } catch (e) {
       setError(String(e));
     } finally {
-      setPending(false);
+      setPending(null);
     }
   }
   const run = (action: Action) => void perform(action);
@@ -218,7 +218,7 @@ export function Transfers({ onClose }: { onClose: () => void }) {
             <X />
           </button>
         </div>
-        <fieldset disabled={pending}>
+        <fieldset disabled={pending !== null}>
           {!view ? (
             <>
               {setup.paired ? (
@@ -385,10 +385,12 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                     {view.connected ? "Device connected" : "Ready to share"}
                   </strong>
                   <p>
-                    {view.message ??
-                      (view.connected
-                        ? "Choose an item or send from your device."
-                        : "Open Nearside on your paired device.")}
+                    {pending === "file" || pending === "sendDrop"
+                      ? "Preparing file…"
+                      : (view.message ??
+                        (view.connected
+                          ? "Choose an item or send from your device."
+                          : "Open Nearside on your paired device."))}
                   </p>
                 </div>
               </div>
