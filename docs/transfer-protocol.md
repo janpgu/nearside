@@ -42,6 +42,8 @@ An item is `{"kind": "text" | "png" | "file", "size": <bytes>, "name": <string o
 
 Empty items are invalid. The PC rejects unknown request fields. The phone ignores unknown reply fields.
 
+Before advertising a file or requesting approval, the sender stages a private temporary copy. The advertised size and the bytes sent come from that copy. Editing or replacing the original after preparation does not change a pending transfer.
+
 ## Requests
 
 | Request                                  | Exchange                                                                                                                 |
@@ -97,7 +99,7 @@ Prompts and content share one slot. An authenticated request waits up to 5 secon
 - If the phone disconnects or sends data while a prompt is open, the PC withdraws the prompt.
 - An incomplete file is deleted on both sides. The clipboard changes only after all content has arrived and was decoded.
 - Closing the panel on the PC ends all connections. Nothing is written to the clipboard or to Downloads afterwards.
-- If the phone sent all content but got no `ok`, it reports the delivery as unconfirmed. If the PC got no `done`, it reports the transfer as interrupted, although the phone may have the item.
+- After sending all content, the sender reports delivery as unconfirmed if it receives no valid `ok` or `done`. The receiver keeps the local result, including any download warning, even if sending confirmation fails.
 - A wrong certificate, `denied` or missing local network permission stops the phone from watching until the user acts. After other errors it reconnects, waiting 1 to 8 seconds.
 - An offer that the phone cannot accept is shown as unsupported. The phone keeps watching and recovers with the next change.
 - The PC ignores connections that are reset before it accepts them. After eight other accept errors in a row it stops listening and shows the reason.

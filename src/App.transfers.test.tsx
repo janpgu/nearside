@@ -99,6 +99,22 @@ it("requires a decision for an incoming clipboard and a dropped file", async () 
   expect(button("Start transfers")).toBeTruthy();
 });
 
+it("shows file preparation and restores the controls if staging fails", async () => {
+  const panel = mockTransfers(undefined, true);
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  panel.update({ view: { state: "ready" } });
+  await act(async () => button("Receive from device").click());
+  let fail!: (reason: string) => void;
+  calls.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+  await act(async () => button("Choose a file").click());
+  expect(document.body.textContent).toContain("Preparing file…");
+  await act(async () => fail("Check free space."));
+  expect(document.body.textContent).not.toContain("Preparing file…");
+  expect(document.body.textContent).toContain("Check free space.");
+  expect(button("Choose a file").closest("fieldset")?.disabled).toBe(false);
+});
+
 it("tracks the accepted file through progress and returns to a connected transfer panel", async () => {
   const panel = mockTransfers(undefined, true);
   await render();

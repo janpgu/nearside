@@ -2,43 +2,19 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SharedFile: Identifiable, Transferable {
-  let url: URL
-  var id: URL { url }
-  static let root = FileManager.default.temporaryDirectory.appendingPathComponent(
-    "Nearside", isDirectory: true)
+extension SharedFile: Transferable {
+  static func prepare(_ url: URL) async throws -> SharedFile {
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
 
-  static func location(_ name: String) throws -> SharedFile {
-    try Item(kind: .file, size: 1, name: name).validate()
-    let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    return SharedFile(url: folder.appendingPathComponent(name))
-  }
-
-  func remove() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-
-  static func metadata(_ url: URL) throws -> Item {
-    let info = try url.resourceValues(forKeys: [
-      .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey,
-    ])
-    guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize else {
-      throw TransferError.invalid
+    var error: NSError?
+    var result: Result<SharedFile, Error>?
+    NSFileCoordinator().coordinate(readingItemAt: url, error: &error) { source in
+      result = Result { try copy(source) }
     }
-    let item = Item(kind: .file, size: size, name: url.lastPathComponent)
-    try item.validate()
-    return item
-  }
-
-  private static func copy(_ url: URL) throws -> SharedFile {
-    _ = try metadata(url)
-    let file = try location(url.lastPathComponent)
-    do {
-      try FileManager.default.copyItem(at: url, to: file.url)
-      return file
-    } catch {
-      file.remove()
-      throw error
-    }
+    if let error { throw error }
+    guard let result else { throw TransferError.file }
+    return try result.get()
   }
 
   static var transferRepresentation: some TransferRepresentation {

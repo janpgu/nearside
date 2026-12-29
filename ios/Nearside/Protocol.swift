@@ -24,7 +24,7 @@ enum Limits {
 
 enum TransferError: LocalizedError {
   case invitation, invalid, tooLarge, denied, declined, empty, network, storage, unsupported
-  case address, localNetwork, identity, file, unconfirmed
+  case address, localNetwork, identity, file, changed, unconfirmed
   var errorDescription: String? {
     switch self {
     case .invitation: return "Scan a new pairing code from Transfers on your PC."
@@ -39,6 +39,7 @@ enum TransferError: LocalizedError {
     case .identity:
       return "This PC’s identity doesn’t match. Check its address before pairing again."
     case .file: return "Check that the file is available locally and there’s enough free space."
+    case .changed: return "The file changed while preparing it. Select it again."
     case .unconfirmed: return "Delivery wasn’t confirmed. Check your PC before sending again."
     case .network:
       return

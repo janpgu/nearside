@@ -142,6 +142,17 @@ async fn reply(stream: &mut (impl AsyncWrite + Unpin), message: Value) -> io::Re
     .await?
 }
 
+// A failed acknowledgement cannot undo a saved file or a clipboard update.
+pub(super) async fn confirm_receipt(
+    stream: &mut (impl AsyncWrite + Unpin),
+    mut message: String,
+) -> String {
+    if reply(stream, json!({"status":"ok"})).await.is_err() {
+        message.push_str(" Couldn’t send confirmation to your device.");
+    }
+    message
+}
+
 async fn refuse(stream: &mut (impl AsyncWrite + Unpin), status: &str) {
     if reply(stream, json!({"status":status})).await.is_ok() {
         let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
@@ -481,13 +492,12 @@ impl Session {
                             .await?;
                     }
                 }
-                if !matches!(
-                    timeout(self.limits.confirm, read(stream)).await??,
-                    Request::Done
-                ) {
-                    return Err(invalid());
+                match timeout(self.limits.confirm, read(stream)).await {
+                    Ok(Ok(Request::Done)) => Ok("Received on iPhone.".into()),
+                    _ => Ok(
+                        "Delivery wasn’t confirmed. Check your device before sending again.".into(),
+                    ),
                 }
-                Ok("Received on iPhone.".into())
             }
             Request::Put { item, .. } => {
                 self.panel.lock().unwrap().verified = true;
@@ -501,8 +511,7 @@ impl Session {
                 }
                 reply(stream, json!({"status":"ready"})).await?;
                 let message = self.receive(stream, item).await?;
-                reply(stream, json!({"status":"ok"})).await?;
-                Ok(message)
+                Ok(confirm_receipt(stream, message).await)
             }
             Request::Watch { .. } | Request::Done => Err(invalid()),
         }

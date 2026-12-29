@@ -50,15 +50,17 @@ struct Interop {
     try await clipboard.upload(text)
     _ = try await clipboard.reply("ok")
 
-    let file = URL(fileURLWithPath: CommandLine.arguments[3])
+    let source = URL(fileURLWithPath: CommandLine.arguments[3])
+    let file = try SharedFile.copy(source)
+    defer { file.remove() }
     let movie = Channel(peer: peer, port: port)
     defer { movie.close() }
-    let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize!
-    let media = Item(kind: .file, size: size, name: "test.mov")
+    let media = try file.item
     try await movie.send(Request(action: "put", token: peer.token, item: media).frame())
+    try Data("changed".utf8).write(to: source, options: .atomic)
     _ = try await movie.reply("ready")
     var percent = 0
-    try await movie.upload(file, size: size) { next in
+    try await movie.upload(file.url, size: media.size) { next in
       precondition(next > percent)
       percent = next
     }
