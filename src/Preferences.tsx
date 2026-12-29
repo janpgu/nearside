@@ -16,6 +16,7 @@ function sideAction(value: unknown): SideAction {
 const key = "nearside.gestures";
 export interface Gestures {
   windowsPaste: boolean;
+  pasteLayout: string;
   speed: number;
   reverse: boolean;
   swipe: boolean;
@@ -24,6 +25,7 @@ export interface Gestures {
 }
 const defaults: Gestures = {
   windowsPaste: false,
+  pasteLayout: "",
   speed: 1,
   reverse: false,
   swipe: true,
@@ -46,6 +48,11 @@ function load(): Gestures {
     )
       return {
         windowsPaste: saved.windowsPaste === true,
+        pasteLayout:
+          typeof saved.pasteLayout === "string" &&
+          /^(us|[a-f0-9]{64})$/.test(saved.pasteLayout)
+            ? saved.pasteLayout
+            : "",
         speed: saved.speed,
         reverse: saved.reverse,
         swipe: saved.swipe,
@@ -72,6 +79,47 @@ export function useGestures() {
     }
   }
   return { values, change, problem };
+}
+
+function PasteLayout({
+  value,
+  change,
+}: {
+  value: string;
+  change: (layout: string) => void;
+}) {
+  const [layouts, setLayouts] = useState<[string, string][] | null>(null);
+  function refresh() {
+    void invoke<[string, string][]>("keyboard_layouts").then(
+      (choices) => setLayouts(choices ?? []),
+      () => setLayouts([]),
+    );
+  }
+  useEffect(refresh, []);
+  return (
+    <label>
+      Paste layout
+      <select
+        aria-label="Paste layout"
+        value={value}
+        onFocus={refresh}
+        onChange={(e) => change(e.target.value)}
+      >
+        <option value="">Automatic (Windows)</option>
+        <option value="us">US (built-in)</option>
+        {layouts?.map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+        {value && value !== "us" && !layouts?.some(([id]) => id === value) && (
+          <option value={value} disabled>
+            {layouts ? "Layout unavailable" : "Loading…"}
+          </option>
+        )}
+      </select>
+    </label>
+  );
 }
 
 export function Preferences({
@@ -139,11 +187,17 @@ export function Preferences({
           />
           Use Ctrl+V to type Windows text on the phone
         </label>
+        {values.windowsPaste && (
+          <PasteLayout
+            value={values.pasteLayout}
+            change={(pasteLayout) => change({ pasteLayout })}
+          />
+        )}
       </section>
       <p>
-        Use a US hardware keyboard layout on the phone. Supports one line of up
-        to 128 printable ASCII characters. Ctrl+Shift+V pastes from the phone
-        when enabled.
+        Automatic follows the active Windows layout. Choose a different layout
+        if the phone’s hardware keyboard uses one. Paste up to 128 characters on
+        one line. Ctrl+Shift+V pastes from the phone when enabled.
       </p>
       <h2>Mouse and trackpad</h2>
       <section>

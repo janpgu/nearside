@@ -77,7 +77,7 @@ export type Input =
   | { type: "swipe"; point: Point; right: boolean }
   | { type: "wheel"; point: Point; down: boolean }
   | { type: "key"; code: string; shift: boolean; alt?: "left" | "right" }
-  | { type: "pasteWindows" }
+  | { type: "pasteWindows"; layout?: string }
   | { type: "edit"; paste: boolean }
   | { type: "home"; twice: boolean };
 

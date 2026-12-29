@@ -71,7 +71,7 @@ If Bluetooth cannot keep up, drags skip positions in between but end in the righ
 Change the mode in **Control settings** and choose **Apply changes**. Nearside remembers your choice for each display and orientation.
 
 - To toggle AssistiveTouch with a triple-click of the side or Home button, select only **AssistiveTouch** under **Settings → Accessibility → Accessibility Shortcut**.
-- For automatic switching, try **Shortcuts → Automation → Bluetooth**. If your PC appears, select it and choose **Is Connected → Run Immediately → Set AssistiveTouch → On**. If **Is Disconnected** is available, make a second automation that sets it to **Off**. Skip the second automation if you use AssistiveTouch outside Nearside. These follow Bluetooth, which can connect before the picture appears or reconnect during a session. iOS doesn't expose an equivalent Screen Mirroring trigger to Nearside.
+- For a button next to Screen Mirroring, create a shortcut in **Shortcuts** with the **Set AssistiveTouch** action. Tap **Turn** and choose **Toggle**. Name it **Toggle AssistiveTouch**, then [add it to Control Center](https://support.apple.com/en-ca/guide/shortcuts/apd06a9201d4/ios) using **Add a Control → Shortcut → Choose**. Tap it once when you start mirroring and again when you finish.
 - To hide the AssistiveTouch menu, turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) and leave **AssistiveTouch** on.
 - If clicks land in the wrong place, press **Ctrl+R** to rotate the mapping by 90°. In **Zoom tap**, this reverses the direction.
 - In **Pointer** mode, watch the iPhone pointer. It can drift from the Windows pointer.
@@ -82,9 +82,13 @@ If the picture includes black bars, choose the phone's shape under **Control set
 
 Nearside sends physical keys, so set the same hardware keyboard layout on both devices. AltGr acts as the right Option key. By default, **Ctrl+C** and **Ctrl+V** use the phone's clipboard.
 
-To paste from Windows, enable **Preferences → Mirror keyboard → Use Ctrl+V to type Windows text on the phone**. Set the phone's hardware keyboard layout to US. Copy on Windows, focus the destination field in the mirror and press **Ctrl+V**. Nearside types the text over Bluetooth. The phone's clipboard stays unchanged. **Ctrl+Shift+V** still pastes from the phone and **Ctrl+C** still copies there.
+To paste from Windows, enable **Preferences → Mirror keyboard → Use Ctrl+V to type Windows text on the phone**. Copy on Windows, focus the destination field in the mirror and press **Ctrl+V**. Nearside types the text over Bluetooth. The phone's clipboard stays unchanged. **Ctrl+Shift+V** still pastes from the phone and **Ctrl+C** still copies there.
 
-Use this for one line of up to 128 printable ASCII characters. Nearside checks the entire line first so a newline cannot submit a message. The phone can apply autocorrect or capitalization. **Esc** or switching windows stops typing and leaves any characters already entered. For longer text, accents, emoji, multiple lines or pictures, use [Shared clipboard](#shared-clipboard).
+**Paste layout → Automatic (Windows)** follows the Windows layout active in Nearside at each paste. Nearside can't read the iPhone's hardware layout. If the two differ, choose a matching installed Windows layout or **US (built-in)** under **Paste layout**. This affects Windows paste only. If you remove a selected layout, choose another before pasting again.
+
+Use one line of up to 128 characters. Nearside checks the whole line before typing. Accents available on a single key work, including with Shift. Some AltGr symbols differ on iPhone because iOS uses Option. For exact text, accents that need multiple keys, emoji, multiple lines or pictures, use [Shared clipboard](#shared-clipboard).
+
+The phone can apply autocorrect or capitalization. **Esc** or switching windows stops typing and leaves any characters already entered.
 
 ### Scrolling and gestures
 

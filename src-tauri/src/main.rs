@@ -13,6 +13,8 @@ mod bluetooth;
 mod controller;
 #[cfg(windows)]
 mod diagnostics;
+#[cfg(any(windows, test))]
+mod keyboard;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
@@ -356,6 +358,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             diagnostics::check_connection,
+            keyboard::windows::keyboard_layouts,
             transfers::transfer_action,
             transfers::transfer_status,
             transfers::transfer_setup,

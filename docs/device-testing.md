@@ -42,7 +42,9 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 - [ ] AltGr symbols and accented letters on a non-US layout.
 - [ ] Switch windows while holding AltGr. Typing works normally afterward.
 - [ ] **Home** and **App switcher**.
-- [ ] Enable Windows paste and test a URL with punctuation in Notes on a US hardware layout. Ctrl+Shift+V still pastes the phone clipboard. Multiline or unsupported text types nothing.
+- [ ] Enable Windows paste and test a URL with punctuation in Notes. Ctrl+Shift+V still pastes the phone clipboard. Multiline or unsupported text types nothing.
+- [ ] With **Automatic (Windows)** selected, switch layouts with Win+Space while Nearside has focus. Match the phone’s hardware layout and test Italian `città`, German `Yz` and an AltGr symbol. Check for differences between AltGr and Option.
+- [ ] Pin a paste layout, switch Windows layouts and restart Nearside. The pinned layout still applies. Removing it from Windows blocks paste until you choose another layout.
 - [ ] Press Esc or switch windows during a long paste. No further characters appear after refocusing.
 
 ## Display

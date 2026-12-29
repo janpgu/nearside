@@ -200,7 +200,10 @@ export function useMirrorInput(
           input(
             event.shiftKey
               ? { type: "edit", paste: true }
-              : { type: "pasteWindows" },
+              : {
+                  type: "pasteWindows",
+                  layout: gestures.pasteLayout || undefined,
+                },
           );
         return;
       }

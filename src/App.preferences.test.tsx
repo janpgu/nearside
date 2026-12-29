@@ -221,3 +221,55 @@ it("keeps gesture preferences across launches and saves connection settings sepa
   expect(check("Reverse").checked).toBe(true);
   localStorage.removeItem("nearside.gestures");
 });
+
+it("remembers a paste layout and keeps an unavailable choice until changed", async () => {
+  const id = "a".repeat(64);
+  let layouts = [[id, "Italiano · qwerty"]];
+  calls.mockImplementation(async (command) =>
+    command === "status"
+      ? structuredClone(status)
+      : command === "keyboard_layouts"
+        ? layouts
+        : undefined,
+  );
+  const picker = () =>
+    document.querySelector<HTMLSelectElement>('[aria-label="Paste layout"]')!;
+  try {
+    await liveMirror();
+    clickLabel("Mirror tools");
+    act(() => button("Preferences").click());
+    expect(picker()).toBeNull();
+    const label = Array.from(
+      document.querySelectorAll(".preferences label"),
+    ).find((l) => l.textContent?.includes("Use Ctrl+V"))!;
+    await act(async () => label.querySelector("input")!.click());
+    expect(picker().value).toBe("");
+    act(() => {
+      picker().value = id;
+      picker().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => root.render(null));
+    await render();
+    await tick();
+    clickLabel("Mirror tools");
+    act(() => button("Preferences").click());
+    expect(picker().value).toBe(id);
+    expect(picker().selectedOptions[0].textContent).toBe("Italiano · qwerty");
+    layouts = [];
+    await act(async () => picker().focus());
+    expect(picker().value).toBe(id);
+    expect(picker().selectedOptions[0].disabled).toBe(true);
+    clickLabel("Close preferences");
+    calls.mockClear();
+    act(() => press("v", "KeyV", true));
+    expect(calls).toHaveBeenCalledWith("request", {
+      request: {
+        type: "input",
+        token: 8,
+        input: { type: "pasteWindows", layout: id },
+      },
+    });
+  } finally {
+    localStorage.removeItem("nearside.gestures");
+  }
+});

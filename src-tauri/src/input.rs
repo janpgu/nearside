@@ -145,6 +145,7 @@ pub enum Input {
         twice: bool,
     },
     PasteWindows {
+        layout: Option<String>,
         #[serde(skip)]
         sequence: u32,
     },

@@ -133,6 +133,12 @@ const requests: Request[] = [
     type: "input",
     revision: 7,
     token: 3,
+    input: { type: "pasteWindows", layout: "us" },
+  },
+  {
+    type: "input",
+    revision: 7,
+    token: 3,
     input: { type: "edit", paste: true },
   },
   {
