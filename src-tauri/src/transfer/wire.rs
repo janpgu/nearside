@@ -114,6 +114,8 @@ enum Request {
     Watch { token: String },
     Get { token: String, offer: Option<u64> },
     Put { token: String, item: Item },
+    Pull { token: String, kind: Kind },
+    Push { token: String, item: Item },
     Done,
 }
 
@@ -174,7 +176,7 @@ fn authenticated(identity: &Identity, token: &str) -> bool {
 pub(super) struct Session {
     pub(super) limits: Limits,
     pub(super) identity: Mutex<Identity>,
-    pub(super) invite: String,
+    pub(super) access: Access,
     pub(super) expires: Instant,
     pub(super) panel: Arc<Mutex<Panel>>,
     pub(super) destination: Arc<dyn Destination>,
@@ -310,16 +312,20 @@ impl Session {
     /// Whether the request carries the invitation or the credential of the paired phone.
     fn admits(&self, request: &Request) -> bool {
         let identity = self.identity.lock().unwrap();
-        match request {
-            Request::Pair { invite, .. } => {
+        match (&self.access, request) {
+            (Access::Manual(secret), Request::Pair { invite, .. }) => {
                 identity.peer.is_none()
                     && Instant::now() < self.expires
-                    && bool::from(self.invite.as_bytes().ct_eq(invite.as_bytes()))
+                    && bool::from(secret.as_bytes().ct_eq(invite.as_bytes()))
             }
-            Request::Watch { token } | Request::Get { token, .. } | Request::Put { token, .. } => {
+            (
+                Access::Manual(_),
+                Request::Watch { token } | Request::Get { token, .. } | Request::Put { token, .. },
+            )
+            | (Access::Clipboard(_), Request::Pull { token, .. } | Request::Push { token, .. }) => {
                 authenticated(&identity, token)
             }
-            Request::Done => false,
+            _ => false,
         }
     }
 
@@ -513,6 +519,61 @@ impl Session {
                 let message = self.receive(stream, item).await?;
                 Ok(confirm_receipt(stream, message).await)
             }
+            Request::Pull { kind, .. } => {
+                let Access::Clipboard(address) = self.access else {
+                    return Err(invalid());
+                };
+                let destination = self.destination.clone();
+                let panel = self.panel.clone();
+                let snapshot = tokio::task::spawn_blocking(move || {
+                    if kind == Kind::File
+                        || !destination.sharing_allowed(address)
+                        || panel.lock().unwrap().closed
+                    {
+                        return None;
+                    }
+                    let offer = destination.read_clipboard(kind).ok()?;
+                    (offer.item.kind == kind
+                        && destination.sharing_allowed(address)
+                        && !panel.lock().unwrap().closed)
+                        .then_some(offer)
+                })
+                .await?;
+                let Some(Offer {
+                    item,
+                    contents: Contents::Clipboard(bytes),
+                    ..
+                }) = snapshot
+                else {
+                    reply(stream, json!({"status":"empty"})).await?;
+                    return Ok(String::new());
+                };
+                reply(stream, json!({"status":"item","item":item})).await?;
+                // Stop a large image between chunks if the desktop locks or sharing is revoked.
+                timeout(self.limits.content(item.size), async {
+                    for chunk in bytes.chunks(65536) {
+                        if !self.destination.unlocked() || self.panel.lock().unwrap().closed {
+                            return Err(invalid());
+                        }
+                        timeout(self.limits.idle, stream.write_all(chunk)).await??;
+                    }
+                    timeout(self.limits.idle, stream.flush()).await?
+                })
+                .await??;
+                Ok(String::new())
+            }
+            Request::Push { item, .. } => {
+                if item.kind == Kind::File
+                    || item.validate().is_err()
+                    || !self.destination.unlocked()
+                {
+                    reply(stream, json!({"status":"invalid"})).await?;
+                    return Err(invalid());
+                }
+                reply(stream, json!({"status":"ready"})).await?;
+                let message = self.receive(stream, item).await?;
+                Ok(confirm_receipt(stream, message).await)
+            }
             Request::Watch { .. } | Request::Done => Err(invalid()),
         }
     }
@@ -587,10 +648,16 @@ impl Session {
         let destination = self.destination.clone();
         let panel = self.panel.clone();
         let publishing = self.publishing.clone();
+        let shared = match self.access {
+            Access::Manual(_) => None,
+            Access::Clipboard(ip) => Some(ip),
+        };
         tokio::task::spawn_blocking(move || {
             let publish = destination.clipboard(item.kind, bytes)?;
             let _publishing = publishing.lock().unwrap();
-            if panel.lock().unwrap().closed {
+            if shared.is_some_and(|ip| !destination.sharing_allowed(ip))
+                || panel.lock().unwrap().closed
+            {
                 return Err(invalid());
             }
             publish()

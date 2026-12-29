@@ -1,8 +1,10 @@
 mod desktop;
+mod sharing;
 
 use desktop::Desktop;
 use nearside::transfer::{Offer, Server, View};
 use serde::{Deserialize, Serialize};
+use sharing::Sharing;
 use std::{
     net::Ipv4Addr,
     path::PathBuf,
@@ -22,12 +24,27 @@ struct Panel {
 }
 
 #[derive(Default)]
-pub struct Transfers(Mutex<Panel>);
+pub struct Transfers {
+    panel: Mutex<Panel>,
+    sharing: Arc<tokio::sync::Mutex<Sharing>>,
+}
 
 impl Transfers {
+    pub fn start(window: &WebviewWindow) -> Self {
+        if !cfg!(test)
+            && let Ok(storage) = desktop(window)
+        {
+            return Self {
+                sharing: Sharing::restore(Arc::new(storage)),
+                ..Default::default()
+            };
+        }
+        Self::default()
+    }
+
     pub fn close(&self) {
         let closed = {
-            let mut panel = self.0.lock().unwrap();
+            let mut panel = self.panel.lock().unwrap();
             let next = Panel {
                 generation: panel.generation.wrapping_add(1),
                 ..Default::default()
@@ -39,7 +56,7 @@ impl Transfers {
     }
 
     pub fn drop_files(&self, paths: &[PathBuf]) {
-        let mut panel = self.0.lock().unwrap();
+        let mut panel = self.panel.lock().unwrap();
         if panel.dropped.is_none()
             && let Some(server) = &panel.server
             && matches!(server.view(), View::Ready { .. })
@@ -69,13 +86,26 @@ fn desktop(window: &WebviewWindow) -> Result<Desktop, &'static str> {
 pub struct Setup {
     addresses: Vec<Ipv4Addr>,
     paired: bool,
+    shared: Option<Ipv4Addr>,
+    listening: bool,
 }
 
 #[tauri::command]
-pub async fn transfer_setup(window: WebviewWindow) -> Result<Setup, &'static str> {
+pub async fn transfer_setup(
+    window: WebviewWindow,
+    transfers: State<'_, Transfers>,
+) -> Result<Setup, &'static str> {
+    let addresses = transfer_addresses().await;
+    let sharing = transfers.sharing.lock().await;
     Ok(Setup {
+        shared: sharing.address,
+        listening: sharing.server.is_some(),
         paired: desktop(&window)?.pairing.is_file(),
-        addresses: transfer_addresses().await?,
+        addresses: match addresses {
+            Ok(ips) => ips,
+            Err(_) if sharing.address.is_some() => Vec::new(),
+            Err(error) => return Err(error),
+        },
     })
 }
 
@@ -125,7 +155,7 @@ pub struct Snapshot {
 
 #[tauri::command]
 pub fn transfer_status(transfers: State<'_, Transfers>) -> Option<Snapshot> {
-    let panel = transfers.0.lock().unwrap();
+    let panel = transfers.panel.lock().unwrap();
     let server = panel.server.as_ref()?;
     let dropped = panel
         .dropped
@@ -151,6 +181,7 @@ pub enum Action {
     ClearDrop,
     Cancel,
     CancelFile { id: u64 },
+    Shared { address: Option<Ipv4Addr> },
     Forget,
     Close,
 }
@@ -172,14 +203,21 @@ pub async fn transfer_action(
     {
         return Err("Focus Nearside to continue.");
     }
+    if let Action::Shared { address } = action {
+        let storage = Arc::new(desktop(&window)?);
+        return transfers.sharing.lock().await.set(storage, address).await;
+    }
     if matches!(action, Action::Forget) {
+        let mut sharing = transfers.sharing.lock().await;
         transfers.close();
-        return desktop(&window)?
+        desktop(&window)?
             .forget()
-            .map_err(|_| "Cannot remove the saved pairing.");
+            .map_err(|_| "Cannot remove the saved pairing.")?;
+        *sharing = Sharing::default();
+        return Ok(());
     }
     let generation = {
-        let mut panel = transfers.0.lock().unwrap();
+        let mut panel = transfers.panel.lock().unwrap();
         if let Action::Open { .. } = action {
             if panel.server.is_some() {
                 return Err("Transfers already open.");
@@ -218,7 +256,7 @@ pub async fn transfer_action(
         let server = Server::open(address, identity, storage)
             .await
             .map_err(|_| "Cannot start Transfers on this address. Check TCP port 48372.")?;
-        let mut panel = transfers.0.lock().unwrap();
+        let mut panel = transfers.panel.lock().unwrap();
         if generation != panel.generation || panel.server.is_some() {
             return Err(CLOSED);
         }
@@ -228,9 +266,11 @@ pub async fn transfer_action(
 
     // Do not hold a panel lock while the system picker or clipboard is open.
     let offer = match action {
-        Action::Clipboard => tauri::async_runtime::spawn_blocking(desktop::clipboard_offer)
-            .await
-            .map_err(|_| "Clipboard read interrupted.")??,
+        Action::Clipboard => {
+            tauri::async_runtime::spawn_blocking(|| desktop::clipboard_offer(None))
+                .await
+                .map_err(|_| "Clipboard read interrupted.")??
+        }
         Action::File | Action::SendDrop => {
             let path = if matches!(action, Action::File) {
                 let owner = window.hwnd().map_err(|_| CLOSED)?.0 as usize;
@@ -240,7 +280,7 @@ pub async fn transfer_action(
                 .await
                 .map_err(|_| "File selection interrupted.")??
             } else {
-                transfers.0.lock().unwrap().dropped.take()
+                transfers.panel.lock().unwrap().dropped.take()
             };
             let Some(path) = path else {
                 return Ok(());
@@ -251,7 +291,7 @@ pub async fn transfer_action(
         }
         _ => return Err(CLOSED),
     };
-    let panel = transfers.0.lock().unwrap();
+    let panel = transfers.panel.lock().unwrap();
     if generation != panel.generation {
         return Err(CLOSED);
     }

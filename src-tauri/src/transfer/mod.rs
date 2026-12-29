@@ -1,4 +1,4 @@
-//! One local transfer panel, one paired phone, one user-approved item at a time.
+//! Manual transfers and opt-in clipboard requests from one paired phone.
 //! The transfer protocol has no access to the mirror or input controller.
 mod wire;
 
@@ -25,6 +25,13 @@ use tokio_rustls::{
 };
 
 pub const PORT: u16 = 48372;
+const CLIPBOARD_PORT: u16 = 48373;
+
+enum Access {
+    Manual(String),
+    Clipboard(Ipv4Addr),
+}
+
 // Windows may also list virtual adapters. Prefer the active connection without
 // assuming that a specific private range belongs to the physical network.
 pub fn rank_addresses(mut adapters: Vec<(Ipv4Addr, bool)>) -> Vec<Ipv4Addr> {
@@ -40,11 +47,13 @@ pub fn rank_addresses(mut adapters: Vec<(Ipv4Addr, bool)>) -> Vec<Ipv4Addr> {
 
 const TTL: Duration = Duration::from_secs(90);
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Identity {
     cert: Vec<u8>,
     key: Vec<u8>,
     peer: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_address: Option<Ipv4Addr>,
 }
 
 impl Identity {
@@ -55,7 +64,12 @@ impl Identity {
             cert: generated.cert.der().to_vec(),
             key: generated.signing_key.serialize_der(),
             peer: None,
+            shared_address: None,
         })
+    }
+
+    pub fn paired(&self) -> bool {
+        self.peer.is_some()
     }
 
     fn tls(&self) -> io::Result<TlsAcceptor> {
@@ -229,9 +243,12 @@ pub type Publish = Box<dyn FnOnce() -> io::Result<()> + Send>;
 
 // Implementations keep storage and clipboard access local to the desktop.
 pub trait Destination: Send + Sync + 'static {
+    fn unlocked(&self) -> bool;
+    fn sharing_allowed(&self, address: Ipv4Addr) -> bool;
+    fn read_clipboard(&self, kind: Kind) -> Result<Offer, &'static str>;
     fn remember(&self, identity: &Identity) -> io::Result<()>;
     /// Decodes and checks the data without touching the clipboard. The returned step
-    /// runs only if the panel is still open.
+    /// runs only while the listener is still authorized.
     fn clipboard(&self, kind: Kind, bytes: Vec<u8>) -> io::Result<Publish>;
     fn folder(&self) -> io::Result<PathBuf>;
     /// Marks a complete file as downloaded before it gets its final name. Returns
@@ -353,7 +370,23 @@ impl Server {
             addr,
             identity,
             destination,
-            URL_SAFE_NO_PAD.encode(secret),
+            Access::Manual(URL_SAFE_NO_PAD.encode(secret)),
+        )
+    }
+
+    pub async fn shared(identity: Identity, destination: Arc<dyn Destination>) -> io::Result<Self> {
+        let ip = identity
+            .shared_address
+            .filter(|ip| ip.is_private() && identity.paired())
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let addr = SocketAddrV4::new(ip, CLIPBOARD_PORT);
+        Self::start(
+            TcpListener::bind(addr).await?,
+            wire::Limits::default(),
+            addr,
+            identity,
+            destination,
+            Access::Clipboard(ip),
         )
     }
 
@@ -363,15 +396,19 @@ impl Server {
         addr: SocketAddrV4,
         identity: Identity,
         destination: Arc<dyn Destination>,
-        invite: String,
+        access: Access,
     ) -> io::Result<Self> {
-        let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
-        let payload = format!("nearside:1:{}:{}:{pin}:{invite}", addr.ip(), addr.port());
-        let image = QrCode::new(payload)
-            .map_err(io::Error::other)?
-            .render::<svg::Color>()
-            .build();
-        let qr = format!("data:image/svg+xml;base64,{}", STANDARD.encode(image));
+        let qr = if let Access::Manual(invite) = &access {
+            let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
+            let payload = format!("nearside:1:{}:{}:{pin}:{invite}", addr.ip(), addr.port());
+            let image = QrCode::new(payload)
+                .map_err(io::Error::other)?
+                .render::<svg::Color>()
+                .build();
+            format!("data:image/svg+xml;base64,{}", STANDARD.encode(image))
+        } else {
+            String::new()
+        };
         let tls = identity.tls()?;
         let panel = Arc::new(Mutex::new(Panel {
             paired: identity.peer.is_some(),
@@ -382,7 +419,7 @@ impl Server {
         let session = wire::Session {
             limits,
             identity: Mutex::new(identity),
-            invite,
+            access,
             expires,
             panel: panel.clone(),
             destination,

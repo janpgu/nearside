@@ -84,16 +84,46 @@ impl Desktop {
             result => result,
         }
     }
-}
 
-impl Destination for Desktop {
-    fn remember(&self, identity: &Identity) -> io::Result<()> {
+    fn staged(&self, identity: &Identity) -> io::Result<tempfile::NamedTempFile> {
         let bytes = protect(serde_json::to_vec(identity)?, true)?;
         let parent = self.pairing.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         file.write_all(&bytes)?;
-        file.persist_noclobber(&self.pairing).map_err(|e| e.error)?;
+        Ok(file)
+    }
+
+    pub fn update(&self, identity: &Identity) -> io::Result<()> {
+        self.staged(identity)?
+            .persist(&self.pairing)
+            .map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+impl Destination for Desktop {
+    fn unlocked(&self) -> bool {
+        crate::receiver::desktop_active()
+    }
+
+    fn sharing_allowed(&self, address: std::net::Ipv4Addr) -> bool {
+        // Binding can precede the atomic save. Never grant access on a failed save.
+        self.pairing.is_file()
+            && self
+                .identity()
+                .is_ok_and(|id| id.paired() && id.shared_address == Some(address))
+            && super::sharing::allowed(address)
+    }
+
+    fn read_clipboard(&self, kind: Kind) -> Result<Offer, &'static str> {
+        clipboard_offer(Some(kind))
+    }
+
+    fn remember(&self, identity: &Identity) -> io::Result<()> {
+        self.staged(identity)?
+            .persist_noclobber(&self.pairing)
+            .map_err(|e| e.error)?;
         Ok(())
     }
 
@@ -199,10 +229,15 @@ fn encode(pixels: ImageData<'_>) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
-pub(super) fn clipboard_offer() -> Result<Offer, &'static str> {
+pub(super) fn clipboard_offer(kind: Option<Kind>) -> Result<Offer, &'static str> {
     let mut clipboard = Clipboard::new().map_err(|_| "The clipboard is busy.")?;
-    if let Ok(pixels) = clipboard.get_image() {
-        return Offer::clipboard(Kind::Png, encode(pixels)?);
+    if kind != Some(Kind::Text) {
+        if let Ok(pixels) = clipboard.get_image() {
+            return Offer::clipboard(Kind::Png, encode(pixels)?);
+        }
+        if kind.is_some() {
+            return Err("Copy an image first.");
+        }
     }
     let text = clipboard
         .get_text()
@@ -296,6 +331,16 @@ mod tests {
             clear
         );
         assert!(desktop.remember(&identity).is_err());
+        let mut changed = identity;
+        changed.shared_address = Some("192.168.1.25".parse().unwrap());
+        desktop.update(&changed).unwrap();
+        assert_eq!(
+            desktop.identity().unwrap().shared_address,
+            changed.shared_address
+        );
+        changed.shared_address = None;
+        desktop.update(&changed).unwrap();
+        assert!(desktop.identity().unwrap().shared_address.is_none());
         desktop.forget().unwrap();
         assert!(!desktop.pairing.exists());
     }

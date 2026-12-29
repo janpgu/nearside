@@ -3,7 +3,11 @@ import { act } from "react";
 import { expect, it, vi } from "vitest";
 import { button, calls, clickLabel, render, status } from "./App.harness";
 
-function mockTransfers(addresses = ["192.168.1.25"], paired = false) {
+function mockTransfers(
+  addresses = ["192.168.1.25"],
+  paired = false,
+  shared: string | null = null,
+) {
   let snapshot: unknown = null;
   const actions: unknown[] = [];
   calls.mockImplementation(async (command, args) => {
@@ -11,7 +15,12 @@ function mockTransfers(addresses = ["192.168.1.25"], paired = false) {
       case "status":
         return structuredClone(status);
       case "transfer_setup":
-        return { addresses, paired };
+        return {
+          addresses,
+          paired,
+          shared,
+          listening: !!shared && addresses.includes(shared),
+        };
       case "transfer_action":
         actions.push(args);
         return;
@@ -240,4 +249,31 @@ it("falls back to the current network and never reads the clipboard if quick sta
   expect(document.body.textContent).toContain("Code expires in 85s");
   expect(localStorage.getItem(key)).toBe("192.168.1.160");
   localStorage.removeItem(key);
+});
+
+it("enables shared clipboard separately and closes only the manual panel", async () => {
+  const panel = mockTransfers(["192.168.1.25"], true);
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  expect(panel.actions).toEqual([]);
+  expect(document.body.textContent).toContain("including passwords");
+  await act(async () => button("Enable shared clipboard").click());
+  expect(document.body.textContent).toContain("Shared clipboard · On");
+  await act(async () => clickLabel("Close transfers"));
+  expect(panel.actions).toEqual([
+    { action: { type: "shared", address: "192.168.1.25" } },
+    { action: { type: "close" } },
+  ]);
+});
+
+it("allows revoking shared clipboard when the network is unavailable", async () => {
+  const panel = mockTransfers([], true, "192.168.1.25");
+  await render();
+  await act(async () => clickLabel("Transfers"));
+  expect(document.body.textContent).toContain("Shared clipboard · Paused");
+  await act(async () => button("Turn off shared clipboard").click());
+  expect(panel.actions).toEqual([
+    { action: { type: "shared", address: null } },
+  ]);
+  expect(document.body.textContent).toContain("Shared clipboard · Off");
 });

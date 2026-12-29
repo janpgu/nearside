@@ -30,7 +30,12 @@ type View =
     }
   | { state: "stopped"; reason: string }
   | { state: "busy" | "expired" };
-type Setup = { addresses: string[]; paired: boolean };
+type Setup = {
+  addresses: string[];
+  paired: boolean;
+  shared: string | null;
+  listening: boolean;
+};
 type Snapshot = {
   verified: boolean;
   view: View;
@@ -38,6 +43,7 @@ type Snapshot = {
   dropError: boolean;
 };
 type Action =
+  | { type: "shared"; address: string | null }
   | { type: "open"; address: string }
   | { type: "cancelFile"; id: number }
   | { type: "answer"; id: number; allow: boolean }
@@ -95,7 +101,12 @@ const apply = (action: Action) => invoke<void>("transfer_action", { action });
 
 export function Transfers({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [setup, setSetup] = useState<Setup>({ addresses: [], paired: false });
+  const [setup, setSetup] = useState<Setup>({
+    addresses: [],
+    paired: false,
+    shared: null,
+    listening: false,
+  });
   const [address, setAddress] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const updateSnapshot = useCallback((next: Snapshot | null) => {
@@ -118,7 +129,11 @@ export function Transfers({ onClose }: { onClose: () => void }) {
     void invoke<Setup>("transfer_setup")
       .then((next) => {
         setSetup(next);
-        setAddress(preferredAddress(next.addresses));
+        setAddress(
+          next.shared && next.addresses.includes(next.shared)
+            ? next.shared
+            : preferredAddress(next.addresses),
+        );
         if (!next.addresses.length)
           setError("Join a private IPv4 network and reopen Transfers.");
       })
@@ -172,9 +187,22 @@ export function Transfers({ onClose }: { onClose: () => void }) {
         if (started?.view.state !== "ready" || !dialog.current?.open) return;
       }
       await apply(action);
+      if (action.type === "shared") {
+        setSetup((prev) => ({
+          ...prev,
+          shared: action.address,
+          listening: !!action.address,
+        }));
+        return;
+      }
       if (action.type === "forget") {
         rememberAddress(null);
-        setSetup((prev) => ({ ...prev, paired: false }));
+        setSetup((prev) => ({
+          ...prev,
+          paired: false,
+          shared: null,
+          listening: false,
+        }));
       }
       const next = await invoke<Snapshot | null>("transfer_status");
       updateSnapshot(next);
@@ -232,8 +260,8 @@ export function Transfers({ onClose }: { onClose: () => void }) {
                     <ArrowDownToLine /> Receive from device
                   </button>
                   <p>
-                    Sharing starts when you choose an action. Close this panel
-                    or minimize Nearside to stop.
+                    Close this panel or minimize Nearside to stop manual
+                    transfers.
                   </p>
                 </>
               ) : (
@@ -438,6 +466,47 @@ export function Transfers({ onClose }: { onClose: () => void }) {
             </>
           ) : (
             <p role="status">Finishing…</p>
+          )}
+          {setup.paired && (!view || view.state === "ready") && (
+            <details className="transfer-settings">
+              <summary>
+                Shared clipboard ·{" "}
+                {setup.shared ? (setup.listening ? "On" : "Paused") : "Off"}
+              </summary>
+              <p>
+                Your paired device can read and replace clipboard text and
+                images, including passwords, without approval while Nearside
+                runs. Sharing pauses when Windows locks or leaves the Private
+                network.
+              </p>
+              {setup.shared ? (
+                <>
+                  <p>
+                    {setup.listening
+                      ? "Listening"
+                      : "Waiting for a private connection"}{" "}
+                    on {setup.shared}. Files still require approval.
+                  </p>
+                  <p>
+                    In iPhone Shortcuts, use Get Windows Text → Copy to
+                    Clipboard, or Get Clipboard → Send Text to Windows. Assign
+                    each shortcut to Back Tap.
+                  </p>
+                  <button
+                    onClick={() => run({ type: "shared", address: null })}
+                  >
+                    Turn off shared clipboard
+                  </button>
+                </>
+              ) : (
+                <button
+                  disabled={!address}
+                  onClick={() => run({ type: "shared", address })}
+                >
+                  Enable shared clipboard on {address || "this network"}
+                </button>
+              )}
+            </details>
           )}
           {(view?.state === "ready" || view?.state === "pair") && (
             <button

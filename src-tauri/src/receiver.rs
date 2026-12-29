@@ -14,14 +14,24 @@ use windows::{
 };
 
 pub fn agent_window_ready(window: HWND) -> bool {
-    // SAFETY: Windows validates the window and thread. The desktop handle is borrowed, so it
-    // must not be closed. The pointer and size describe active, which outlives the call.
+    // SAFETY: Windows validates the window handle.
     unsafe {
         if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
             return false;
         }
-        // The foreground app can change. Block input on a locked or secure desktop.
-        let Ok(desktop) = GetThreadDesktop(GetWindowThreadProcessId(window, None)) else {
+        active_thread_desktop(GetWindowThreadProcessId(window, None))
+    }
+}
+
+pub fn desktop_active() -> bool {
+    // SAFETY: The calling thread belongs to the interactive Nearside process.
+    active_thread_desktop(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() })
+}
+
+fn active_thread_desktop(thread: u32) -> bool {
+    // SAFETY: The desktop is borrowed. The output buffer is a live BOOL.
+    unsafe {
+        let Ok(desktop) = GetThreadDesktop(thread) else {
             return false;
         };
         let mut active = BOOL::default();

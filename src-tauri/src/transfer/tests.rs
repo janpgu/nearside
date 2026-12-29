@@ -13,6 +13,8 @@ use tokio_rustls::{
 
 #[derive(Default)]
 struct Desktop {
+    shared: bool,
+    locked: std::sync::atomic::AtomicBool,
     saved: Mutex<Vec<u8>>,
     copied: Arc<Mutex<Vec<u8>>>,
     decoding: Mutex<Option<Gate>>,
@@ -27,6 +29,16 @@ struct Gate {
     release: std::sync::mpsc::Receiver<()>,
 }
 impl Destination for Desktop {
+    fn unlocked(&self) -> bool {
+        !self.locked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn sharing_allowed(&self, _: Ipv4Addr) -> bool {
+        self.shared && self.unlocked()
+    }
+    fn read_clipboard(&self, _: Kind) -> Result<Offer, &'static str> {
+        assert!(self.shared);
+        Offer::clipboard(Kind::Text, self.copied.lock().unwrap().clone())
+    }
     fn remember(&self, id: &Identity) -> io::Result<()> {
         *self.saved.lock().unwrap() = serde_json::to_vec(id)?;
         Ok(())
@@ -85,13 +97,18 @@ impl Client {
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
+        let access = if destination.shared {
+            Access::Clipboard(Ipv4Addr::LOCALHOST)
+        } else {
+            Access::Manual("test-invitation".into())
+        };
         let server = Server::start(
             incoming(listener),
             limits,
             local,
             identity,
             destination,
-            "test-invitation".into(),
+            access,
         )
         .unwrap();
         (
@@ -418,6 +435,15 @@ async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
     assert!(compiled.success());
     let identity = paired();
     let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&identity.cert));
+    let (_shared, shortcut) = Client::start(
+        identity.clone(),
+        Arc::new(Desktop {
+            shared: true,
+            ..Default::default()
+        }),
+    )
+    .await;
+    let shared_port = shortcut.addr.port().to_string();
     let sample = dir.path().join("sample.mov");
     let payload: Vec<u8> = (0u8..=255).cycle().take(262_147).collect();
     std::fs::write(&sample, &payload).unwrap();
@@ -441,6 +467,7 @@ async fn apple_network_client_checks_pin_and_transfers_in_both_directions() {
         Command::new(executable)
             .args([port, pin])
             .arg(sample)
+            .arg(shared_port)
             .status()
             .unwrap()
     });
@@ -960,4 +987,86 @@ async fn received_files_are_marked_before_they_are_published() {
         assert_eq!(dir.path().read_dir().unwrap().count(), saved);
     }
     assert_eq!(*pc.marked.lock().unwrap(), vec![b"hello".to_vec(); 3]);
+}
+
+#[tokio::test]
+async fn shortcuts_require_separate_consent_and_never_admit_files_or_pairing() {
+    let identity = paired();
+    assert!(identity.shared_address.is_none());
+    assert!(
+        Server::shared(identity, Arc::new(Desktop::default()))
+            .await
+            .is_err()
+    );
+    let pull = json!({"action":"pull","token":token(),"kind":"text"});
+    let push = json!({"action":"push","token":token(),"item":{"kind":"text","size":5}});
+    let (_manual, client) = Client::start(paired(), Arc::default()).await;
+    for request in [pull.clone(), push.clone()] {
+        assert_eq!(
+            read(&mut client.request(request).await).await["status"],
+            "denied"
+        );
+    }
+    let pc = Arc::new(Desktop {
+        shared: true,
+        ..Default::default()
+    });
+    let (_server, client) = Client::start(paired(), pc.clone()).await;
+    for request in [
+        json!({"action":"pull","token":"wrong","kind":"text"}),
+        json!({"action":"push","token":"wrong","item":{"kind":"text","size":1}}),
+        json!({"action":"pair","token":token(),"invite":"test-invitation"}),
+        json!({"action":"watch","token":token()}),
+        json!({"action":"get","token":token()}),
+        json!({"action":"put","token":token(),"item":{"kind":"text","size":1}}),
+    ] {
+        assert_eq!(
+            read(&mut client.request(request).await).await["status"],
+            "denied"
+        );
+    }
+    for item in [
+        json!({"kind":"file","name":"x","size":1}),
+        json!({"kind":"png","size":16777217}),
+        json!({"kind":"text","name":"x","size":1}),
+    ] {
+        let request = json!({"action":"push","token":token(),"item":item});
+        assert_eq!(
+            read(&mut client.request(request).await).await["status"],
+            "invalid"
+        );
+    }
+    let mut upload = client.request(push.clone()).await;
+    assert_eq!(read(&mut upload).await["status"], "ready");
+    upload.write_all(b"hello").await.unwrap();
+    assert_eq!(read(&mut upload).await["status"], "ok");
+    for kind in ["png", "file"] {
+        let request = json!({"action":"pull","token":token(),"kind":kind});
+        assert_eq!(
+            read(&mut client.request(request).await).await["status"],
+            "empty"
+        );
+    }
+    let mut download = client.request(pull.clone()).await;
+    assert_eq!(read(&mut download).await["item"]["size"], 5);
+    let mut bytes = [0; 5];
+    download.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"hello");
+    let mut image = client
+        .request(json!({"action":"push","token":token(),"item":{"kind":"png","size":3}}))
+        .await;
+    assert_eq!(read(&mut image).await["status"], "ready");
+    image.write_all(b"png").await.unwrap();
+    assert_eq!(read(&mut image).await["status"], "ok");
+    assert_eq!(&*pc.copied.lock().unwrap(), b"png");
+    let mut pending = client.request(push).await;
+    assert_eq!(read(&mut pending).await["status"], "ready");
+    pc.locked.store(true, std::sync::atomic::Ordering::SeqCst);
+    pending.write_all(b"other").await.unwrap();
+    assert!(pending.read_u32().await.is_err());
+    assert_eq!(&*pc.copied.lock().unwrap(), b"png");
+    assert_eq!(
+        read(&mut client.request(pull).await).await["status"],
+        "empty"
+    );
 }

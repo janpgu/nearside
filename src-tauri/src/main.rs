@@ -278,7 +278,7 @@ fn desktop() -> tauri::Builder<tauri::Wry> {
                 handle.state::<Controller>().power_changed(resumed)
             })?;
             app.manage(recording::Recordings::default());
-            app.manage(transfers::Transfers::default());
+            app.manage(transfers::Transfers::start(&window));
             app.manage(loopback::Audio::default());
             let tray_ready = !cfg!(test) && tray::install(app).is_ok();
             if tray_ready && preferences::standby_enabled() {
