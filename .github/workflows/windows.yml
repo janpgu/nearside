@@ -11,6 +11,7 @@ on:
       - ".github/dependabot.yml"
       - ".github/workflows/checks.yml"
       - ".github/workflows/ios.yml"
+      - ".github/workflows/simulator.yml"
       - ".github/workflows/testflight.yml"
       - ".github/workflows/installer.yml"
       - ".github/workflows/performance.yml"
