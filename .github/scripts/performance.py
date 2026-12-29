@@ -83,6 +83,7 @@ if __name__ == "__main__":
         "checks.yml",
         "windows.yml",
         "ios.yml",
+        "simulator.yml",
         "installer.yml",
         "testflight.yml",
     }

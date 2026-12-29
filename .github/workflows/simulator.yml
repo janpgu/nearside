@@ -1,0 +1,51 @@
+name: iPhone simulator
+
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - "!ios/Release/**"
+      - "!ios/Tests/**"
+      - ".github/workflows/simulator.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  duo:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the app and UI tests
+        run: |
+          xcodebuild -version
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices[] | .[] | select(.name == "iPhone Duo")][0].udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcodebuild -quiet -project ios/Nearside.xcodeproj -scheme TransferUI \
+            -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/build" build-for-testing
+      # The test runner times out if the simulator is still starting.
+      - name: Start the simulator
+        run: xcrun simctl bootstatus "$DEVICE" -b
+      - name: Exercise transfers on iPhone Duo
+        run: |
+          xcodebuild -quiet -project ios/Nearside.xcodeproj -scheme TransferUI \
+            -destination "id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/build" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Transfers.xcresult" \
+            test-without-building
+      - name: Save simulator screenshots and test results
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Duo-transfer-tests
+          path: ${{ runner.temp }}/Transfers.xcresult
+          retention-days: 7
+          if-no-files-found: warn

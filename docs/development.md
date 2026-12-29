@@ -73,7 +73,8 @@ AirPlay, Bluetooth and playback need [device testing](device-testing.md).
 | ---------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------- |
 | [Checks](../.github/workflows/checks.yml)                  | Pull requests, `main`                                | Formatting, lint and tests on Linux, and lint for the Windows app |
 | [Windows integration](../.github/workflows/windows.yml)    | Pull requests that change the desktop app            | Tests with WebView2, pipes and Windows APIs                       |
-| [Apple companion](../.github/workflows/ios.yml)            | Pull requests that change the companion or transfers | Swift and Rust interoperability, archive and simulator tests      |
+| [Apple companion](../.github/workflows/ios.yml)            | Pull requests that change the companion or transfers | Swift and Rust interoperability, and an unsigned archive          |
+| [iPhone simulator](../.github/workflows/simulator.yml)     | Pull requests that change the companion              | UI tests on iPhone Duo                                            |
 | [Windows installer](../.github/workflows/installer.yml)    | `main`, and pull requests that change packaging      | Installer build, installation and upgrade test                    |
 | [Internal TestFlight](../.github/workflows/testflight.yml) | Manual                                               | Companion [release](releasing.md#companion-app)                   |
 | [CI performance](../.github/workflows/performance.yml)     | Manual                                               | Job durations and cache hits                                      |
