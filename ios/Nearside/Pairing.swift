@@ -27,6 +27,16 @@ enum Pairing {
     }
   }
 
+  static func updateAddress(_ host: String) throws -> Peer {
+    guard Invitation.isPrivate(host), let pc = try load() else { throw TransferError.address }
+    let peer = Peer(host: host, pin: pc.pin, token: pc.token)
+    let change = [kSecValueData as String: try JSONEncoder().encode(peer)]
+    guard SecItemUpdate(query as CFDictionary, change as CFDictionary) == errSecSuccess else {
+      throw TransferError.storage
+    }
+    return peer
+  }
+
   static func forget() throws {
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {

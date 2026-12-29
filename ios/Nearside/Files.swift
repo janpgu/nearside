@@ -42,6 +42,19 @@ enum Clipboard {
     else { throw TransferError.unsupported }
   }
 
+  static func png(_ bytes: Data) throws -> Data {
+    try checkImage(bytes, requirePNG: false)
+    guard let png = UIImage(data: bytes)?.pngData() else { throw TransferError.unsupported }
+    return png
+  }
+
+  static func text(_ data: Data) throws -> String {
+    guard let string = String(data: data, encoding: .utf8), !data.contains(0) else {
+      throw TransferError.invalid
+    }
+    return string
+  }
+
   static func readPaste(_ provider: NSItemProvider) async throws -> (Item.Kind, Data) {
     if let type = provider.registeredTypeIdentifiers.first(where: {
       UTType($0)?.conforms(to: .image) == true
@@ -55,9 +68,7 @@ enum Clipboard {
           }
         }
       }
-      try checkImage(bytes, requirePNG: false)
-      guard let png = UIImage(data: bytes)?.pngData() else { throw TransferError.unsupported }
-      return (.png, png)
+      return (.png, try png(bytes))
     }
     let text: String = try await withCheckedThrowingContinuation { continuation in
       provider.loadObject(ofClass: NSString.self) { value, _ in
@@ -76,10 +87,7 @@ enum Clipboard {
     let value: [String: Any]
     switch item.kind {
     case .text:
-      guard let string = String(data: data, encoding: .utf8), !data.contains(0) else {
-        throw TransferError.invalid
-      }
-      value = [UTType.utf8PlainText.identifier: string]
+      value = [UTType.utf8PlainText.identifier: try text(data)]
     case .png:
       try checkImage(data, requirePNG: true)
       value = [UTType.png.identifier: data]

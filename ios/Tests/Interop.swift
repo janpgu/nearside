@@ -67,6 +67,15 @@ struct Interop {
     precondition(percent == 100)
     _ = try await movie.reply("ok")
 
+    let sharedPort = NWEndpoint.Port(rawValue: UInt16(CommandLine.arguments[4])!)!
+    let push = Channel(peer: peer, port: sharedPort)
+    defer { push.close() }
+    try await push.push(token: peer.token, kind: .text, bytes: text)
+    let pull = Channel(peer: peer, port: sharedPort)
+    defer { pull.close() }
+    let copied = try await pull.pull(token: peer.token, kind: .text)
+    precondition(copied == text)
+
     // An authenticated PC that goes silent while content is due is cut off.
     let silent = Channel(peer: peer, port: port, idle: 1)
     try await silent.send(Request(action: "watch", token: peer.token).frame())

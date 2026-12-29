@@ -111,6 +111,29 @@ final class Channel {
     return try await JSONDecoder().decode(Response.self, from: read(count, idle: seconds))
   }
 
+  func pull(token: String, kind: Item.Kind) async throws -> Data {
+    try await send(Request(action: "pull", token: token, kind: kind).frame())
+    do {
+      let item = try await reply("item", within: idle).clipboardItem(kind)
+      return try await receive(item.size)
+    } catch TransferError.empty {
+      throw TransferError.clipboard
+    }
+  }
+
+  func push(token: String, kind: Item.Kind, bytes: Data) async throws {
+    let item = Item(kind: kind, size: bytes.count)
+    try item.validate()
+    try await send(Request(action: "push", token: token, item: item).frame())
+    _ = try await reply("ready", within: idle)
+    try await upload(bytes)
+    do {
+      _ = try await reply("ok", within: idle)
+    } catch {
+      throw TransferError.unconfirmed
+    }
+  }
+
   func nextOffer() async throws -> Preview {
     // The PC sends a heartbeat every ten seconds, even with no pending item.
     try await response(within: 16).preview()
