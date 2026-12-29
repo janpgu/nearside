@@ -12,6 +12,9 @@ const MIN_GAP: Duration = Duration::from_millis(25);
 // One pointer move covers about 1,000 pixels at most, so that a release never
 // waits behind an unbounded run of reports.
 const MAX_MOTION: usize = 8;
+// A normal release can finish a capped move. Never start another report
+// after this budget, even if a slow notification used the rest of it.
+const FINISH_DRAG: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,7 +150,7 @@ pub enum Input {
 }
 
 enum Held {
-    Mouse { started: Instant },
+    Mouse { started: Instant, target: Point },
     Absolute { at: (u16, u16), started: Instant },
     Touch { at: (u16, u16), started: Instant },
 }
@@ -228,6 +231,25 @@ impl Session {
         self.lift(out)
     }
 
+    fn finish_drag(&mut self, out: &impl Output, target: Point) -> Result<(), SendError> {
+        // Hover starts at the release point even if we run out of time.
+        let Some(last) = self.last.replace(target) else {
+            return Ok(());
+        };
+        let (dx, dy) = (target.x - last.x, target.y - last.y);
+        if (dx, dy) == (0, 0) {
+            return Ok(());
+        }
+        let deadline = out.now() + FINISH_DRAG;
+        for (x, y) in reports::motion(dx, dy) {
+            if out.now() >= deadline {
+                break;
+            }
+            out.send(Report::Mouse, &reports::mouse(x, y, 0, true), false)?;
+        }
+        Ok(())
+    }
+
     fn lift(&mut self, out: &impl Output) -> Result<(), SendError> {
         match self.held.take() {
             None => Ok(()),
@@ -298,7 +320,10 @@ impl Session {
                     Mode::Pointer => {
                         let sent = out.send(Report::Mouse, &reports::mouse(0, 0, 0, true), false);
                         if sent != Err(SendError::Interrupted) {
-                            self.held = Some(Held::Mouse { started: out.now() });
+                            self.held = Some(Held::Mouse {
+                                started: out.now(),
+                                target: point,
+                            });
                         }
                         sent?;
                     }
@@ -330,6 +355,9 @@ impl Session {
                         last.y += dy;
                         self.last = Some(last);
                     }
+                    if let Some(Held::Mouse { target, .. }) = &mut self.held {
+                        *target = point;
+                    }
                 } else if self.held.is_some() {
                     self.contact(out, at)?;
                 }
@@ -338,7 +366,15 @@ impl Session {
             Input::Up => {
                 match self.held {
                     Some(Held::Touch { started, .. }) => out.wait_until(started + MIN_HOLD),
-                    Some(Held::Mouse { started } | Held::Absolute { started, .. }) => {
+                    Some(Held::Mouse { started, target }) => {
+                        let motion = self.finish_drag(out, target);
+                        if motion.is_ok() {
+                            out.wait_until(started + Duration::from_millis(80));
+                        }
+                        // A failed or interrupted move must still release the button.
+                        return self.lift(out).and(motion);
+                    }
+                    Some(Held::Absolute { started, .. }) => {
                         out.wait_until(started + Duration::from_millis(80))
                     }
                     _ => {}
@@ -1266,28 +1302,105 @@ mod tests {
         assert_eq!(sent(), (3, 255));
     }
 
+    fn unfinished_drag() -> Session {
+        let mut s = wide_pointer_session();
+        let out = Sink::default();
+        s.handle(
+            Input::Down {
+                point: Point { x: 0, y: 0 },
+            },
+            &out,
+        )
+        .unwrap();
+        s.handle(move_to(1524, 0), &out).unwrap();
+        // Eight of twelve reports fit in the ordinary move.
+        assert_eq!(&out.0.borrow()[1..], &[[1, 127, 0, 0]; 8]);
+        s
+    }
+
+    #[test]
+    fn release_finishes_a_long_drag_before_hover_resumes() {
+        let mut s = unfinished_drag();
+        let out = Sink::default();
+        s.handle(Input::Up, &out).unwrap();
+        s.handle(move_to(1525, 0), &out).unwrap();
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                [1, 127, 0, 0],
+                [1, 127, 0, 0],
+                [1, 127, 0, 0],
+                [1, 127, 0, 0],
+                [0; 4],
+                [0, 1, 0, 0],
+            ]
+        );
+    }
+
+    #[test]
+    fn slow_drag_release_discards_excess_motion_after_its_deadline() {
+        struct SlowMouse {
+            now: std::cell::Cell<Instant>,
+            frames: Sink,
+        }
+        impl Output for SlowMouse {
+            fn now(&self) -> Instant {
+                self.now.get()
+            }
+            fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
+                self.now.set(self.now() + Duration::from_millis(150));
+                self.frames.send(report, data, release)
+            }
+        }
+        let mut s = unfinished_drag();
+        let out = SlowMouse {
+            now: std::cell::Cell::new(Instant::now() + Duration::from_secs(1)),
+            frames: Sink::default(),
+        };
+        s.handle(Input::Up, &out).unwrap();
+        s.handle(move_to(1525, 0), &out).unwrap();
+        assert_eq!(
+            *out.frames.0.borrow(),
+            [[1, 127, 0, 0], [1, 127, 0, 0], [0; 4], [0, 1, 0, 0],]
+        );
+    }
+
+    #[test]
+    fn leaving_mid_drag_skips_all_remaining_motion() {
+        let mut s = unfinished_drag();
+        let out = Sink::default();
+        s.handle(Input::Leave, &out).unwrap();
+        s.handle(Input::Up, &out).unwrap();
+        s.handle(move_to(1525, 0), &out).unwrap();
+        assert_eq!(*out.0.borrow(), [[0; 4]]);
+    }
+
     #[test]
     fn focus_loss_stops_a_long_motion_and_releases_the_button() {
         #[derive(Default)]
-        struct BlurAfterSecondMotion {
+        struct BlurDuringMotion {
+            blur_at: usize,
             gate: crate::safety::Gate,
             delivered: Sink,
         }
-        impl Output for BlurAfterSecondMotion {
+        impl Output for BlurDuringMotion {
             fn wait(&self, _: u64) {}
             fn send(&self, report: Report, data: &[u8], release: bool) -> Result<(), SendError> {
                 if !self.gate.allows(Stamp::default(), true, release) {
                     return Err(SendError::Interrupted);
                 }
                 self.delivered.send(report, data, release)?;
-                if self.delivered.0.borrow().len() == 3 {
+                if self.delivered.0.borrow().len() == self.blur_at {
                     self.gate.blur();
                 }
                 Ok(())
             }
         }
         let mut s = wide_pointer_session();
-        let out = BlurAfterSecondMotion::default();
+        let out = BlurDuringMotion {
+            blur_at: 3,
+            ..Default::default()
+        };
         s.handle(
             Input::Down {
                 point: Point { x: 0, y: 0 },
@@ -1303,6 +1416,16 @@ mod tests {
         );
         // The interrupted motion belongs to the old focus period.
         assert!(s.last.is_none() && !s.busy());
+
+        let mut s = unfinished_drag();
+        let out = BlurDuringMotion {
+            blur_at: 1,
+            ..Default::default()
+        };
+        assert_eq!(s.handle(Input::Up, &out), Err(SendError::Interrupted));
+        assert!(!s.busy());
+        s.pause(&out).unwrap();
+        assert_eq!(*out.delivered.0.borrow(), [[1, 127, 0, 0], [0; 4]]);
     }
 
     #[test]

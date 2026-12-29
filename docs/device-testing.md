@@ -23,7 +23,9 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 
 ### Drags
 
-- [ ] Draw in [Markup](https://support.apple.com/guide/iphone/draw-and-handwrite-with-markup-iph893c6f8bf/27/ios/27), slowly and quickly. The line follows the mouse and ends where you release.
+- [ ] Draw in [Markup](https://support.apple.com/guide/iphone/draw-and-handwrite-with-markup-iph893c6f8bf/27/ios/27), slowly and quickly in all three modes. The line follows the mouse and ends where you release.
+- [ ] In Pointer mode, drag quickly across a wide window and release. A small mouse movement afterwards causes no jump.
+- [ ] Flick a long list and release while moving. Scrolling continues smoothly.
 - [ ] Drag for 10 seconds without pausing. Control stays on.
 - [ ] Switch windows during a drag. The drag ends, and typing stays on the PC.
 - [ ] Press **Esc**, disconnect or lose Bluetooth during a drag. Input stops and does not resume by itself.

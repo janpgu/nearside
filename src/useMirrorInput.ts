@@ -28,6 +28,9 @@ export function useMirrorInput(
   const [focused, setFocused] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
   const lastMove = useRef(-Infinity);
+  const drag = useRef<{ id: number; last: ReturnType<typeof point> } | null>(
+    null,
+  );
   const hoverTimer = useRef<number | undefined>(undefined);
   const lastScroll = useRef(-Infinity);
   const gesture = useRef(new ScrollGesture());
@@ -45,6 +48,7 @@ export function useMirrorInput(
     const wheel = preciseWheel.current;
     const motion = gesture.current;
     return () => {
+      drag.current = null;
       cancelHover();
       wheel.reset();
       motion.reset();
@@ -60,6 +64,12 @@ export function useMirrorInput(
 
   const send = useCallback(
     (command: Request) => {
+      if (
+        command.type !== "input" &&
+        command.type !== "volume" &&
+        command.type !== "edge"
+      )
+        drag.current = null;
       if (command.type !== "input" || command.input.type !== "wheel") {
         preciseWheel.current.reset();
         if (
@@ -83,13 +93,15 @@ export function useMirrorInput(
       return;
     // Activation can deliver pointerdown before React renders the focus event.
     // Windows checks the actual foreground window on every request.
-    if (!focused && input.type !== "down" && input.type !== "up") return;
+    if (!focused && !["down", "up", "leave"].includes(input.type)) return;
+    if (input.type === "move" && drag.current) drag.current.last = input.point;
     send({
       type: "input",
       revision: status.display?.revision,
       token: status.token,
       input,
     });
+    return true;
   }
 
   const measure = useEffectEvent(() => {
@@ -220,15 +232,18 @@ export function useMirrorInput(
       input({ type: "side", action, point: point(event) });
       return;
     }
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current) return;
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
-    input({ type: "down", point: point(event) });
+    const position = point(event);
+    if (input({ type: "down", point: position }))
+      drag.current = { id: event.pointerId, last: position };
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     if (
       !armed ||
       !event.isPrimary ||
+      (drag.current && drag.current.id !== event.pointerId) ||
       (settings.mode === "touch" && !(event.buttons & 1))
     )
       return;
@@ -253,6 +268,12 @@ export function useMirrorInput(
     input({ type: "move", point: position });
   }
 
+  function leave(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current && drag.current.id !== event.pointerId) return;
+    drag.current = null;
+    input({ type: "leave" });
+  }
+
   function focusMirror() {
     if (armed) stage.current?.focus({ preventScroll: true });
   }
@@ -275,14 +296,21 @@ export function useMirrorInput(
     onPointerMove: move,
     onPointerUp(e) {
       preventHistory(e);
-      if (!e.isPrimary || e.button !== 0) return;
-      if (precise && hoverTimer.current !== undefined)
-        input({ type: "move", point: point(e) });
+      if (!e.isPrimary || e.button !== 0 || drag.current?.id !== e.pointerId)
+        return;
+      const { last } = drag.current;
+      drag.current = null;
+      // The release can arrive between throttled moves, or without a move at all.
+      const position = point(e);
+      if (last.x !== position.x || last.y !== position.y)
+        input({ type: "move", point: position });
       input({ type: "up" });
     },
-    onPointerCancel: () => input({ type: "leave" }),
-    onLostPointerCapture: () => input({ type: "up" }),
-    onPointerLeave: () => input({ type: "leave" }),
+    onPointerCancel: leave,
+    onLostPointerCapture(e) {
+      if (drag.current) leave(e);
+    },
+    onPointerLeave: leave,
     onWheel(e) {
       if (
         !armed ||
