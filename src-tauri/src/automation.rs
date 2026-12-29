@@ -359,6 +359,29 @@ mod tests {
     }
 
     #[test]
+    fn typing_stops_between_characters_on_focus_loss() {
+        struct Sink(RefCell<Vec<u8>>);
+        impl Output for Sink {
+            fn wait(&self, _: u64) {}
+            fn send(&self, _: Report, bytes: &[u8], release: bool) -> Result<(), SendError> {
+                let mut log = self.0.borrow_mut();
+                if !release && !log.is_empty() {
+                    return Err(SendError::Interrupted);
+                }
+                log.push(bytes[2]);
+                Ok(())
+            }
+        }
+        let sink = Sink(RefCell::default());
+        let keys = text_steps("abc").unwrap();
+        assert_eq!(
+            execute(keys, &mut session(), &sink),
+            Err(SendError::Interrupted)
+        );
+        assert_eq!(*sink.0.borrow(), [4, 0]);
+    }
+
+    #[test]
     fn a_revoked_swipe_lifts_contact_without_sending_the_remaining_moves() {
         struct Sink(RefCell<Vec<bool>>);
         impl Output for Sink {
