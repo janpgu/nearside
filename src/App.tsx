@@ -9,6 +9,7 @@ import {
   Camera,
   CircleHelp,
   Square,
+  X,
 } from "lucide-react";
 import { EdgeControl } from "./EdgeControl";
 import { useShortcuts } from "./Shortcuts";
@@ -60,6 +61,7 @@ export function App() {
   const [transfers, setTransfers] = useState(false);
   const help = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
+  const [recordingError, setRecordingError] = useState("");
   const shooting = useRef(false);
   useEffect(() => {
     if (!notice) return;
@@ -219,7 +221,7 @@ export function App() {
                 onError={setError}
               >
                 <AudioControls
-                  key={status.stream}
+                  key={"audio-" + status.stream}
                   stream={status.stream}
                   send={send}
                 />
@@ -244,7 +246,10 @@ export function App() {
                 </div>
                 <Diagnostics status={status} />
                 {stats && (
-                  <PerformancePanel key={status.stream} stats={stats} />
+                  <PerformancePanel
+                    key={"performance-" + status.stream}
+                    stats={stats}
+                  />
                 )}
                 <div className="tool-group">
                   <button
@@ -266,7 +271,10 @@ export function App() {
                     key={status.stream}
                     stream={status.stream}
                     canvas={canvas}
-                    notify={setNotice}
+                    notify={(message, outcome) => {
+                      setRecordingError(outcome === "failed" ? message : "");
+                      if (outcome === "saved") setNotice(message);
+                    }}
                   />
                 </div>
                 {!status.agent && (
@@ -384,16 +392,33 @@ export function App() {
           restoreFocus={focusMirror}
         />
       )}
-      {notice && !problem && (
-        <div role="status" className="notice capture-feedback">
-          {notice}
-        </div>
-      )}
-      {status.attached && problem && (
-        <div role="alert" className="notice">
-          {problem}
-        </div>
-      )}
+      <div className="notices">
+        {notice && (
+          <div role="status" className="notice capture-feedback">
+            {notice}
+          </div>
+        )}
+        {recordingError && (
+          <div className="notice recording-warning">
+            <p role="alert">{recordingError}</p>
+            <button
+              className="icon"
+              aria-label="Dismiss recording warning"
+              onClick={() => {
+                setRecordingError("");
+                focusMirror();
+              }}
+            >
+              <X />
+            </button>
+          </div>
+        )}
+        {status.attached && problem && (
+          <div role="alert" className="notice">
+            {problem}
+          </div>
+        )}
+      </div>
       {status.attached && feedback && (
         <span className="sr-only">{feedback}</span>
       )}

@@ -128,7 +128,7 @@ These modes reset when you disconnect.
 - Choose WebM or MP4, the quality and optional audio under **Preferences → Recording**. These choices reset when you quit.
 - Audio comes from the mirror only. The microphone and other apps are never recorded. Muting the mirror may also mute the recording.
 - The size is fixed when recording starts. If you rotate the phone, the picture is fitted inside.
-- If a recording fails, the message names the partial file.
+- If a recording fails, the warning names any partial file that was saved. It stays visible after disconnecting until you dismiss it or another recording finishes.
 
 ### Performance
 

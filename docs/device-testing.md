@@ -58,6 +58,7 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 - [ ] Record while rotating the phone. The video keeps its proportions and excludes the desktop.
 - [ ] Record with audio while another app plays sound. The file contains only the phone's audio and stays in sync.
 - [ ] Close Nearside while recording. The last seconds are saved.
+- [ ] Interrupt a recording while disconnecting. If a partial video is saved, its filename stays visible alongside any connection error. Dismissing the warning leaves the connection error visible.
 - [ ] Freeze the WebView for a second while recording with audio. The recording continues and stays in sync afterward.
 - [ ] Mirror volume and mute leave other apps unchanged.
 

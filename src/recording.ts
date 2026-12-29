@@ -29,10 +29,15 @@ export function fitFrame(
   );
 }
 
+export type RecordingDone = (
+  message: string,
+  outcome: "saved" | "failed",
+) => void;
+
 export function record(
   source: HTMLCanvasElement,
   stream: number,
-  done: (message: string) => void,
+  done: RecordingDone,
   saving?: () => void,
   started?: () => void,
   options = defaults,
@@ -97,7 +102,7 @@ export function record(
       });
     } catch (e) {
       release();
-      done(reason(e));
+      done(reason(e), "failed");
       return;
     }
     async function finish() {
@@ -113,16 +118,21 @@ export function record(
           failed: Boolean(failure),
         });
         const path = "Videos → Nearside → " + file;
-        if (!file) done(failure || "Recording stopped before the first frame.");
+        if (!file)
+          done(
+            failure || "Recording stopped before the first frame.",
+            "failed",
+          );
         else if (failure)
           done(
             failure.replace(/[^.!?]$/, "$&.") +
               " Partial video saved to " +
               path,
+            "failed",
           );
-        else done("Saved to " + path);
+        else done("Saved to " + path, "saved");
       } catch (e) {
-        done(failure || reason(e));
+        done(failure || reason(e), "failed");
       }
     }
     if (stopped) {

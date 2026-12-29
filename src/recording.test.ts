@@ -142,9 +142,25 @@ it.each([true, false])(
     expect(done).toHaveBeenCalledExactlyOnceWith(
       (fail ? "disk full. Partial video saved" : "Saved") +
         " to Videos → Nearside → clip.webm",
+      fail ? "failed" : "saved",
     );
   },
 );
+it("reports a rejected recording start as a failure without a file", async () => {
+  const { canvas, track } = setup();
+  vi.mocked(invoke).mockRejectedValueOnce(
+    new Error("Cannot create recording in Videos."),
+  );
+  const done = vi.fn();
+  record(canvas, 4, done);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(track).toHaveBeenCalledOnce();
+  expect(done).toHaveBeenCalledExactlyOnceWith(
+    "Cannot create recording in Videos.",
+    "failed",
+  );
+});
+
 it("does not capture a replacement stream if disconnected during startup", async () => {
   const { canvas } = setup();
   const done = vi.fn();
@@ -172,6 +188,7 @@ it("finishes once and releases the encoder if a later frame cannot be drawn", as
   expect(track).toHaveBeenCalledOnce();
   expect(done).toHaveBeenCalledExactlyOnceWith(
     expect.stringContaining("Cannot draw"),
+    "failed",
   );
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
     "start_recording",
@@ -191,6 +208,7 @@ it("rejects oversized encoder output before copying it into the write queue", as
   expect(vi.getTimerCount()).toBe(0);
   expect(done).toHaveBeenCalledExactlyOnceWith(
     expect.stringContaining("Storage could not keep up"),
+    "failed",
   );
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
     "start_recording",
@@ -216,6 +234,7 @@ it("keeps the bytes before an overflow but nothing after the gap", async () => {
   ).toEqual([1]);
   expect(done).toHaveBeenCalledExactlyOnceWith(
     "Recording stopped. Storage could not keep up. Partial video saved to Videos → Nearside → clip.webm",
+    "failed",
   );
 });
 
@@ -234,6 +253,7 @@ it("reports the first failure when saving the tail also fails", async () => {
   await vi.advanceTimersByTimeAsync(10);
   expect(done).toHaveBeenCalledExactlyOnceWith(
     "Recording interrupted by the video encoder.",
+    "failed",
   );
 });
 
@@ -292,7 +312,10 @@ it.each([
       id: "id",
       failed,
     });
-    expect(done).toHaveBeenCalledExactlyOnceWith(message);
+    expect(done).toHaveBeenCalledExactlyOnceWith(
+      message,
+      failed ? "failed" : "saved",
+    );
   },
 );
 
@@ -316,7 +339,7 @@ it.each([
       id: "id",
       failed,
     });
-    expect(done).toHaveBeenCalledExactlyOnceWith(message);
+    expect(done).toHaveBeenCalledExactlyOnceWith(message, "failed");
   },
 );
 

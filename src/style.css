@@ -419,17 +419,46 @@ dialog .error {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.notice {
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 55vh;
+  pointer-events: none;
+}
+.notices:empty {
+  display: none;
+}
+.simple .notices {
+  margin: 0 8px 8px;
+}
+.connected .notices {
   position: absolute;
   bottom: 54px;
   left: 8px;
   right: 8px;
+  z-index: 3;
+}
+.notice {
+  pointer-events: auto;
   padding: 8px 12px;
   max-height: 30vh;
   overflow: auto;
   background: #301c1ef5;
   border: 1px solid #ffab9938;
   border-radius: 10px;
+}
+.recording-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-right: 8px;
+}
+.recording-warning button {
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 .sr-only {
   position: absolute;
@@ -936,7 +965,6 @@ main.compact {
   color: #f5f7fb;
   border-color: #c4a8ff3d;
   background: #181427fa;
-  z-index: 3;
 }
 .output-picker {
   width: 100%;
