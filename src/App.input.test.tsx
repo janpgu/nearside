@@ -69,6 +69,102 @@ it("uses physical pixels for clicks on the decoded picture", async () => {
   });
 });
 
+async function startDrag(mode: "touch" | "pointer" | "precise") {
+  status.activeSettings = { mode, orientation: "portrait", ratio: "full" };
+  await liveMirror();
+  stage().setPointerCapture = vi.fn();
+  pointer("pointerdown", 40, 100);
+}
+
+function pointer(type: string, x: number, time: number) {
+  const event = new PointerEvent(type, {
+    clientX: x,
+    clientY: 120,
+    button: 0,
+    buttons: type === "pointerup" ? 0 : 1,
+    isPrimary: true,
+    pointerId: 1,
+    bubbles: true,
+  });
+  Object.defineProperty(event, "timeStamp", { value: time });
+  stage().dispatchEvent(event);
+}
+
+it.each(["touch", "pointer", "precise"] as const)(
+  "finishes a fast %s drag at the release position exactly once",
+  async (mode) => {
+    await startDrag(mode);
+    pointer("pointermove", 50, 120);
+    pointer("pointermove", 70, 125);
+    pointer("pointerup", 100, 127);
+    pointer("lostpointercapture", 100, 128);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40);
+    });
+    expect(sentInputs()).toEqual([
+      { type: "down", point: { x: 60, y: 180 } },
+      { type: "move", point: { x: 75, y: 180 } },
+      { type: "move", point: { x: 150, y: 180 } },
+      { type: "up" },
+    ]);
+  },
+);
+
+it("sends a final move only when the release position changed", async () => {
+  await startDrag("precise");
+  pointer("pointerup", 40, 110);
+  pointer("pointerdown", 40, 200);
+  pointer("pointermove", 50, 230);
+  pointer("pointerup", 50, 240);
+  pointer("pointerdown", 40, 300);
+  pointer("pointerup", 60, 310);
+  expect(sentInputs()).toEqual([
+    { type: "down", point: { x: 60, y: 180 } },
+    { type: "up" },
+    { type: "down", point: { x: 60, y: 180 } },
+    { type: "move", point: { x: 75, y: 180 } },
+    { type: "up" },
+    { type: "down", point: { x: 60, y: 180 } },
+    { type: "move", point: { x: 90, y: 180 } },
+    { type: "up" },
+  ]);
+});
+
+it.each(["pointercancel", "lostpointercapture", "blur", "Escape"])(
+  "abandons queued drag movement on %s",
+  async (event) => {
+    await startDrag("precise");
+    pointer("pointermove", 50, 120);
+    pointer("pointermove", 70, 125);
+    calls.mockClear();
+    if (event === "blur") {
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+      });
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(calls).toHaveBeenLastCalledWith("request", {
+        request: { type: "blur" },
+      });
+    } else if (event === "Escape") {
+      press("Escape", "Escape");
+      expect(calls).toHaveBeenLastCalledWith("request", {
+        request: { type: "disable" },
+      });
+    } else {
+      pointer(event, 70, 126);
+      expect(sentInputs()).toEqual([{ type: "leave" }]);
+    }
+    calls.mockClear();
+    pointer("pointerup", 100, 127);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40);
+    });
+    expect(calls).not.toHaveBeenCalled();
+  },
+);
+
 it("sends a precise wheel turn at the scaled cursor position only while active", async () => {
   status.bluetooth = status.attached = true;
   status.display = { key: "phone", width: 1080, height: 760, revision: 8 };
@@ -158,7 +254,7 @@ it.each(["blur", "Escape", "leave", "resize", "click"])(
   },
 );
 
-function keyboardInputs() {
+function sentInputs() {
   return calls.mock.calls.map(
     ([, args]) => (args as { request: { input: unknown } }).request.input,
   );
@@ -181,7 +277,7 @@ it("sends physical positions even after upgrading with translation enabled", asy
     chord(">", "IntlBackslash", { shiftKey: true });
     press("k", "KeyK", true);
     press("ArrowUp", "ArrowUp");
-    expect(keyboardInputs()).toEqual([
+    expect(sentInputs()).toEqual([
       { type: "key", code: "KeyY", shift: false },
       { type: "key", code: "BracketLeft", shift: false },
       { type: "key", code: "Equal", shift: false },
@@ -200,7 +296,7 @@ it("keeps Shift and the Alt side without treating AltGraph as a Ctrl shortcut", 
   chord("€", "KeyE", { modifierAltGraph: true, altKey: true, ctrlKey: true });
   chord("Dead", "KeyV", { modifierAltGraph: true, ctrlKey: true });
   chord("|", "IntlBackslash", { modifierAltGraph: true, shiftKey: true });
-  expect(keyboardInputs()).toEqual([
+  expect(sentInputs()).toEqual([
     { type: "key", code: "KeyA", shift: false, alt: "left" },
     { type: "key", code: "Digit2", shift: false, alt: "right" },
     { type: "key", code: "KeyE", shift: false, alt: "right" },
@@ -220,7 +316,7 @@ it("recognizes Ctrl+Alt as AltGr only while right Alt is held in the mirror", as
   );
   chord("r", "KeyR", ctrlAlt);
   chord("Alt", "AltRight", ctrlAlt);
-  expect(keyboardInputs()).toEqual([
+  expect(sentInputs()).toEqual([
     { type: "key", code: "Digit2", shift: false, alt: "right" },
   ]);
   act(() => {

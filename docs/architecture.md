@@ -41,7 +41,7 @@ All input, manual or from MCP, goes through one queue to the worker, which sends
 - **Queue:** The queue holds 12 requests. Consecutive moves are merged and do not count. If a click, key or wheel step does not fit, control stops, so no release can get lost. **Esc** and **Disconnect** are always accepted.
 - **Subscriber:** Before each report, the worker checks that exactly the approved device is subscribed.
 - **Timeouts:** A notification may take up to 200 ms. After a timeout, only releases are sent before the link is closed.
-- **Relative motion:** Pointer mode splits long moves into reports of up to 127 counts per axis.
+- **Drag release:** The mirror sends the release position if it differs from the last position sent. Pointer mode splits moves into reports of up to 127 counts per axis, eight reports per move. On normal release it can start additional reports for 250 ms, then discards any remaining motion so it cannot affect hover. A pause or cancellation skips this step.
 
 Touch input holds a tap for at least 70 ms and pauses 25 ms between taps. Precise waits 60 ms after moving and holds a click for at least 80 ms. The touch descriptor and sequence are adapted from [IceScreenTouch](https://github.com/shinplaster/IceScreenTouch/blob/7d30b0f4ee1bbde677146929659a29b0752cac09/docs/ARCHITECTURE.md), and the absolute mouse report and click timing from [iPhone Use](https://github.com/xhoantran/iphone-use/tree/bc0fe36e78ec5a3af095c813574e3a8b7bbea4dd).
 
