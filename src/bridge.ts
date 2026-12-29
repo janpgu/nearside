@@ -50,7 +50,6 @@ export interface Settings {
   orientation: "portrait" | "topLeft" | "topRight" | "upsideDown";
   ratio: "full" | "tall" | "wide" | "classic";
   mode: "touch" | "pointer" | "precise";
-  correctTripleTravel?: boolean;
 }
 
 interface Point {

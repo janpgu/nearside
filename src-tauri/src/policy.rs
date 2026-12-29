@@ -172,7 +172,6 @@ mod tests {
     const SETTINGS: Settings = Settings {
         orientation: crate::geometry::Orientation::Portrait,
         ratio: crate::geometry::Ratio::Full,
-        correct_triple_travel: false,
         mode: Mode::Precise,
     };
 
