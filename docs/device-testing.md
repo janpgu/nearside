@@ -42,6 +42,8 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 - [ ] AltGr symbols and accented letters on a non-US layout.
 - [ ] Switch windows while holding AltGr. Typing works normally afterward.
 - [ ] **Home** and **App switcher**.
+- [ ] Enable Windows paste and test a URL with punctuation in Notes on a US hardware layout. Ctrl+Shift+V still pastes the phone clipboard. Multiline or unsupported text types nothing.
+- [ ] Press Esc or switch windows during a long paste. No further characters appear after refocusing.
 
 ## Display
 
@@ -77,7 +79,10 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 - [ ] Send a file with an emoji in its name, and one close to 256 MiB.
 - [ ] In both directions, edit or replace the original while waiting for approval. The received file matches the version offered. Include a file from iCloud or another provider.
 - [ ] Cancel during a transfer. No partial file remains.
-- [ ] Forget the phone. The old pairing stops working.
+- [ ] With Shared clipboard off, both shortcuts fail. Enable it and transfer Unicode text and an image each way with the panel closed, including from the tray after restarting Nearside.
+- [ ] Lock Windows or switch to a Public network. Neither shortcut can read or replace the PC clipboard. Return to the Private network and unlock to resume.
+- [ ] With sharing enabled, a file still requires approval. Turn sharing off and verify shortcuts stop working after restart.
+- [ ] Forget the phone. The old pairing stops working for both manual transfers and shortcuts.
 - [ ] The properties of a received file show that it came from another computer. On an exFAT drive, the panel says that the mark is missing.
 - [ ] On a foldable iPhone, fold and unfold while comparing codes, during a transfer and with the share sheet open. Nothing restarts.
 
