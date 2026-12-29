@@ -77,7 +77,7 @@ struct SendWindowsImage: AppIntent {
   static var description = IntentDescription("Replace the paired PC’s clipboard with an image.")
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
 
-  @Parameter(title: "Image", supportedContentTypes: [.image]) var image: IntentFile
+  @Parameter(title: "Image", supportedTypeIdentifiers: ["public.image"]) var image: IntentFile
   static var parameterSummary: some ParameterSummary { Summary("Send \(\.$image) to Windows") }
 
   func perform() async throws -> some IntentResult {
