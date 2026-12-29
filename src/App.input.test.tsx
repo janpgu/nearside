@@ -508,3 +508,47 @@ it("types Windows text only on an opted-in, focused mirror and keeps phone paste
   paste({});
   expect(calls).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["v", "KeyV", true, { type: "pasteWindows" }],
+  ["c", "KeyC", true, { type: "edit", paste: false }],
+  ["a", "KeyA", false, { type: "key", code: "KeyA", shift: false }],
+] as const)(
+  "sends the final Precise position before %s between mouse updates",
+  async (key, code, ctrl, expected) => {
+    localStorage.setItem(
+      "nearside.gestures",
+      JSON.stringify({
+        speed: 1,
+        swipe: true,
+        reverse: false,
+        windowsPaste: true,
+      }),
+    );
+    try {
+      await liveMirror();
+    } finally {
+      localStorage.removeItem("nearside.gestures");
+    }
+    const hover = (x: number, time: number) => {
+      const event = new PointerEvent("pointermove", {
+        clientX: x,
+        clientY: 120,
+        isPrimary: true,
+        bubbles: true,
+      });
+      Object.defineProperty(event, "timeStamp", { value: time });
+      stage().dispatchEvent(event);
+    };
+    hover(40, 100);
+    hover(100, 110);
+    hover(180, 120);
+    press(key, code, ctrl);
+    await act(async () => vi.advanceTimersByTimeAsync(40));
+    expect(sentInputs()).toEqual([
+      { type: "move", point: { x: 60, y: 180 } },
+      { type: "move", point: { x: 270, y: 180 } },
+      expected,
+    ]);
+  },
+);
