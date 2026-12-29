@@ -122,7 +122,8 @@
     "savedSettings": {
       "mode": "precise",
       "orientation": "topRight",
-      "ratio": "wide"
+      "ratio": "wide",
+      "correctTripleTravel": true
     },
     "attached": true,
     "layoutPending": true,

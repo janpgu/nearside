@@ -17,6 +17,7 @@ Automated tests cannot cover AirPlay, Bluetooth or playback on real devices. Use
 ### Precise
 
 - [ ] In Calculator, each click enters exactly one digit, including near the edges.
+- [ ] If the phone pointer reaches the edge at one third of the mirror, enable **Correct 3× pointer travel**. Check hover, clicks, drags and scrolling at the center and edges. Reconnect and verify the setting is specific to the display and orientation. Turn it off to restore the normal range.
 - [ ] Long press, drag and scroll in both directions.
 - [ ] Scroll a long list quickly, reverse, and switch windows. Scrolling stops and no row opens.
 - [ ] Mouse side buttons perform their assigned actions.

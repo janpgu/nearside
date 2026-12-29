@@ -46,6 +46,8 @@ pub struct Settings {
     pub ratio: Ratio,
     #[serde(alias = "pointer", deserialize_with = "read_mode")]
     pub mode: Mode,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub correct_triple_travel: bool,
 }
 
 impl Settings {
@@ -58,6 +60,7 @@ impl Settings {
             },
             ratio: Ratio::Full,
             mode: Mode::Touch,
+            correct_triple_travel: false,
         }
     }
 
@@ -297,7 +300,14 @@ impl Session {
         let precise = self.settings.mode == Mode::Precise;
         let map = |p| {
             if precise {
-                self.picture.map_range(p, self.settings.orientation, 32767)
+                // Some displays reach both edges after one third of the
+                // advertised absolute range. Keep hit testing in preview pixels.
+                let max = if self.settings.correct_triple_travel {
+                    32767 / 3
+                } else {
+                    32767
+                };
+                self.picture.map_range(p, self.settings.orientation, max)
             } else {
                 self.picture.map(p, self.settings.orientation)
             }
@@ -559,11 +569,7 @@ mod tests {
     fn session() -> Session {
         Session::new(
             Stamp::default(),
-            Settings {
-                mode: Mode::Touch,
-                orientation: Orientation::Portrait,
-                ratio: Ratio::Full,
-            },
+            Settings::for_view(false),
             Rect {
                 x: 0,
                 y: 0,
@@ -596,6 +602,57 @@ mod tests {
                 .borrow_mut()
                 .push(Event::Delay((deadline - self.now()).as_millis() as u64));
         }
+    }
+
+    #[test]
+    fn triple_travel_correction_scales_precise_reports_after_rotation() {
+        let out = Sink::default();
+        let mut s = session();
+        s.settings.mode = Mode::Precise;
+        s.settings.correct_triple_travel = true;
+        let corner = Point { x: 100, y: 200 };
+        let middle = Point { x: 50, y: 100 };
+        for input in [
+            Input::Move { point: corner },
+            Input::Down { point: middle },
+            Input::Move { point: corner },
+            Input::Up,
+            Input::Wheel {
+                point: corner,
+                down: true,
+            },
+        ] {
+            s.handle(input, &out).unwrap();
+        }
+        let max = 10922;
+        let end = (max, max);
+        let half = (5461, 5461);
+        assert_eq!(
+            *out.0.borrow(),
+            [
+                reports::absolute(end, false, 0),
+                reports::absolute(half, false, 0),
+                reports::absolute(half, true, 0),
+                reports::absolute(end, true, 0),
+                reports::absolute(end, false, 0),
+                reports::absolute(end, false, 1),
+            ]
+        );
+        s.settings.reverse();
+        s.handle(Input::Move { point: corner }, &out).unwrap();
+        assert_eq!(
+            out.0.borrow().last().unwrap(),
+            &reports::absolute((0, max), false, 0)
+        );
+        s.settings = Settings {
+            correct_triple_travel: true,
+            ..Settings::for_view(false)
+        };
+        s.handle(Input::Down { point: corner }, &out).unwrap();
+        assert_eq!(
+            out.0.borrow().last().unwrap(),
+            &reports::touch((10000, 10000), true)
+        );
     }
 
     #[test]

@@ -73,7 +73,8 @@ Change the mode in **Control settings** and choose **Apply changes**. Nearside r
 - To toggle AssistiveTouch with a triple-click of the side or Home button, select only **AssistiveTouch** under **Settings → Accessibility → Accessibility Shortcut**.
 - For a button next to Screen Mirroring, create a shortcut in **Shortcuts** with the **Set AssistiveTouch** action. Tap **Turn** and choose **Toggle**. Name it **Toggle AssistiveTouch**, then [add it to Control Center](https://support.apple.com/en-ca/guide/shortcuts/apd06a9201d4/ios) using **Add a Control → Shortcut → Choose**. Tap it once when you start mirroring and again when you finish.
 - To hide the AssistiveTouch menu, turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) and leave **AssistiveTouch** on.
-- If clicks land in the wrong place, press **Ctrl+R** to rotate the mapping by 90°. In **Zoom tap**, this reverses the direction.
+- In **Precise**, if the pointer starts aligned near the top left but reaches the opposite edge after only a third of the picture, enable **Control settings → Correct 3× pointer travel** and choose **Apply changes**. Turn it off again if the pointer falls short.
+- If the pointer moves in the wrong direction, press **Ctrl+R** to rotate the mapping by 90°. In **Zoom tap**, this reverses the direction.
 - In **Pointer** mode, watch the iPhone pointer. It can drift from the Windows pointer.
 
 If the picture includes black bars, choose the phone's shape under **Control settings**: **11 × 16** for a wide display, **9 × 19.5** for a tall one or **9 × 16** for older models.

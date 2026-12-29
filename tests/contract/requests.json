@@ -113,7 +113,8 @@
     "settings": {
       "mode": "precise",
       "orientation": "topRight",
-      "ratio": "wide"
+      "ratio": "wide",
+      "correctTripleTravel": true
     }
   },
   {

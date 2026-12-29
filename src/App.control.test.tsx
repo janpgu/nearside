@@ -380,3 +380,38 @@ it("forgets only the current pairing from control settings", async () => {
     request: { type: "forgetDevice", ticket: status.ticket },
   });
 });
+
+it("lets Precise users correct triple pointer travel and switch back", async () => {
+  status.bluetooth = true;
+  const initial = {
+    mode: "precise",
+    orientation: "portrait",
+    ratio: "full",
+  } as const;
+  status.activeSettings = initial;
+  await liveMirror();
+  for (const enabled of [true, false]) {
+    clickLabel("Control settings");
+    const box = document.querySelector<HTMLInputElement>(
+      'dialog[aria-label="Control settings"] input[type="checkbox"]',
+    )!;
+    expect(box.checked).toBe(!enabled);
+    act(() => box.click());
+    act(() => button("Apply changes").click());
+    const settings = { ...initial, correctTripleTravel: enabled };
+    expect(calls).toHaveBeenLastCalledWith("request", {
+      request: { type: "configure", ticket: 1, token: 8, settings },
+    });
+    status.activeSettings = settings;
+    await tick();
+  }
+  clickLabel("Control settings");
+  const mode = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Input mode"]',
+  )!;
+  act(() => {
+    mode.value = "pointer";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.body.textContent).not.toContain("Correct 3× pointer travel");
+});

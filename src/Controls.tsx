@@ -309,6 +309,18 @@ export function Controls({
                   <option value="classic">9 × 16</option>
                 </select>
               </label>
+              {draft.mode === "precise" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={draft.correctTripleTravel ?? false}
+                    onChange={(e) =>
+                      change({ correctTripleTravel: e.target.checked })
+                    }
+                  />
+                  Correct 3× pointer travel
+                </label>
+              )}
               {armed && (
                 <p className="shortcut">
                   {draft.mode !== "pointer" && (

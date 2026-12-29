@@ -84,11 +84,13 @@ fn statuses_match_the_examples_that_the_webview_reads() {
                 mode: Mode::Touch,
                 orientation: Orientation::Portrait,
                 ratio: Ratio::Full,
+                correct_triple_travel: false,
             }),
             saved_settings: Some(Settings {
                 mode: Mode::Precise,
                 orientation: Orientation::TopRight,
                 ratio: Ratio::Wide,
+                correct_triple_travel: true,
             }),
             attached: true,
             layout_pending: true,

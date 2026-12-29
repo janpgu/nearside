@@ -313,6 +313,21 @@ mod tests {
     }
 
     #[test]
+    fn pointer_correction_only_applies_to_the_saved_view() {
+        let corrected = Settings {
+            mode: Mode::Precise,
+            correct_triple_travel: true,
+            ..Settings::for_view(false)
+        };
+        let approval = Approval::updated(None, [1; 32], View::Portrait, corrected);
+        let restored = Approval::decode(&serde_json::to_vec(&approval).unwrap()).unwrap();
+        assert_eq!(restored.settings(View::Portrait), corrected);
+        for view in [View::Landscape, View::InnerPortrait, View::InnerLandscape] {
+            assert!(!restored.settings(view).correct_triple_travel);
+        }
+    }
+
+    #[test]
     fn precise_follows_a_fold_without_overwriting_saved_calibration() {
         let precise = Settings {
             mode: Mode::Precise,
@@ -375,11 +390,7 @@ mod tests {
             None,
             target(&[1; 32], "paired-id"),
             View::Portrait,
-            Settings {
-                orientation: Orientation::Portrait,
-                ratio: Ratio::Full,
-                mode: Mode::Touch,
-            },
+            Settings::for_view(false),
         );
         let json = serde_json::to_string(&approval).unwrap();
         assert!(!json.contains("paired-id"));

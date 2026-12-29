@@ -46,7 +46,12 @@ const requests: Request[] = [
     type: "configure",
     ticket: 2,
     token: 3,
-    settings: { mode: "precise", orientation: "topRight", ratio: "wide" },
+    settings: {
+      mode: "precise",
+      orientation: "topRight",
+      ratio: "wide",
+      correctTripleTravel: true,
+    },
   },
   {
     type: "configure",
@@ -220,7 +225,12 @@ const statuses: Status[] = [
     remembered: true,
     profileCount: 2,
     activeSettings: { mode: "touch", orientation: "portrait", ratio: "full" },
-    savedSettings: { mode: "precise", orientation: "topRight", ratio: "wide" },
+    savedSettings: {
+      mode: "precise",
+      orientation: "topRight",
+      ratio: "wide",
+      correctTripleTravel: true,
+    },
     attached: true,
     layoutPending: true,
     bluetooth: true,
