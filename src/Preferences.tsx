@@ -15,6 +15,7 @@ function sideAction(value: unknown): SideAction {
 
 const key = "nearside.gestures";
 export interface Gestures {
+  windowsPaste: boolean;
   speed: number;
   reverse: boolean;
   swipe: boolean;
@@ -22,6 +23,7 @@ export interface Gestures {
   forward: SideAction;
 }
 const defaults: Gestures = {
+  windowsPaste: false,
   speed: 1,
   reverse: false,
   swipe: true,
@@ -43,6 +45,7 @@ function load(): Gestures {
       typeof saved.swipe === "boolean"
     )
       return {
+        windowsPaste: saved.windowsPaste === true,
         speed: saved.speed,
         reverse: saved.reverse,
         swipe: saved.swipe,
@@ -125,6 +128,22 @@ export function Preferences({
         Standby advertises Nearside on your network while the app runs. Use it
         on trusted networks only. Stop receiver pauses it until you connect or
         restart. Standby takes priority over timed retries.
+      </p>
+      <h2>Mirror keyboard</h2>
+      <section>
+        <label>
+          <input
+            type="checkbox"
+            checked={values.windowsPaste}
+            onChange={(e) => change({ windowsPaste: e.target.checked })}
+          />
+          Use Ctrl+V to type Windows text on the phone
+        </label>
+      </section>
+      <p>
+        Use a US hardware keyboard layout on the phone. Supports one line of up
+        to 128 printable ASCII characters. Ctrl+Shift+V pastes from the phone
+        when enabled.
       </p>
       <h2>Mouse and trackpad</h2>
       <section>

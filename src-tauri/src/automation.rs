@@ -146,6 +146,19 @@ fn character(c: char) -> Option<Input> {
 
 pub struct Step(pub Input, pub u64);
 
+pub fn text_steps(text: &str) -> Result<Vec<Step>, &'static str> {
+    if !(1..=128).contains(&text.len()) {
+        return Err("Send 1–128 printable ASCII characters.");
+    }
+    text.chars()
+        .map(|c| {
+            character(c)
+                .map(|key| Step(key, 8))
+                .ok_or("Only printable US ASCII is supported.")
+        })
+        .collect()
+}
+
 impl Call {
     pub fn plan(
         &self,
@@ -219,18 +232,7 @@ impl Call {
                     0,
                 )])
             }
-            Self::TypeText { text } if has(Report::Keyboard) => {
-                if !(1..=128).contains(&text.len()) {
-                    return Err("Send 1–128 printable ASCII characters.");
-                }
-                text.chars()
-                    .map(|c| {
-                        character(c)
-                            .map(|key| Step(key, 8))
-                            .ok_or("Only printable US ASCII is supported.")
-                    })
-                    .collect()
-            }
+            Self::TypeText { text } if has(Report::Keyboard) => text_steps(text),
             _ => Err("Required Bluetooth report unavailable."),
         }
     }

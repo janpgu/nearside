@@ -127,6 +127,12 @@ const requests: Request[] = [
     type: "input",
     revision: 7,
     token: 3,
+    input: { type: "pasteWindows" },
+  },
+  {
+    type: "input",
+    revision: 7,
+    token: 3,
     input: { type: "edit", paste: true },
   },
   {
@@ -278,6 +284,7 @@ it("has an example of every request, input and enum value", () => {
       wheel: true,
       key: true,
       edit: true,
+      pasteWindows: true,
       home: true,
     }),
   );

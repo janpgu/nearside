@@ -193,7 +193,18 @@ export function useMirrorInput(
     const altGr =
       event.getModifierState("AltGraph") || (event.altKey && rightAlt.current);
     if (event.ctrlKey && !altGr) {
-      if (event.shiftKey || event.altKey) return;
+      if (event.altKey) return;
+      if (keyboard && gestures.windowsPaste && event.code === "KeyV") {
+        event.preventDefault();
+        if (!event.repeat && !drag.current)
+          input(
+            event.shiftKey
+              ? { type: "edit", paste: true }
+              : { type: "pasteWindows" },
+          );
+        return;
+      }
+      if (event.shiftKey) return;
       if (canReverse && event.code === "KeyR") {
         event.preventDefault();
         if (!event.repeat) reverse();

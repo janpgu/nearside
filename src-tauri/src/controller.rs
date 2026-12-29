@@ -232,7 +232,7 @@ impl Controller {
         Ok(guard)
     }
 
-    pub fn dispatch(&self, request: Request) -> Result<(), String> {
+    pub fn dispatch(&self, mut request: Request) -> Result<(), String> {
         request.interrupt(&self.shared.gate);
         if policy::stops_agent(&request) {
             self.agent.stop();
@@ -244,6 +244,14 @@ impl Controller {
         {
             self.blur();
             return Ok(());
+        }
+        if let Request::Input {
+            input: Input::PasteWindows { sequence },
+            ..
+        } = &mut request
+        {
+            // A queued paste must never pick up something copied after Ctrl+V.
+            *sequence = clipboard_sequence();
         }
         self.shared.inbox.send(stamp, request).map_err(|message| {
             self.revoke();
@@ -257,6 +265,27 @@ impl Drop for Controller {
         self.revoke();
         self.shared.inbox.close();
     }
+}
+
+fn clipboard_sequence() -> u32 {
+    // SAFETY: No handles or pointers are passed.
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+fn paste_steps(sequence: u32) -> Result<Vec<automation::Step>, &'static str> {
+    let changed = "Clipboard changed. Press Ctrl+V again.";
+    if sequence == 0 || clipboard_sequence() != sequence {
+        return Err(changed);
+    }
+    let text = arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .map_err(|_| "Copy plain text on Windows first.")?;
+    if clipboard_sequence() != sequence {
+        return Err(changed);
+    }
+    automation::text_steps(&text).map_err(
+        |_| "Use one line of up to 128 printable ASCII characters, or use Shared clipboard.",
+    )
 }
 
 fn show_inactive(window: HWND) {
@@ -848,7 +877,22 @@ impl Worker {
                 revision,
                 stamp,
             };
-            match s.handle(input, &sender) {
+            let result = if let Input::PasteWindows { sequence } = input {
+                if s.busy() || !self.discovery.available[Report::Keyboard as usize - 1] {
+                    return Ok(());
+                }
+                self.status.error = None;
+                match paste_steps(sequence) {
+                    Ok(steps) => automation::execute(steps, s, &sender),
+                    Err(message) => {
+                        self.status.error = Some(message.into());
+                        return Ok(());
+                    }
+                }
+            } else {
+                s.handle(input, &sender)
+            };
+            match result {
                 Ok(()) => {}
                 Err(SendError::Interrupted) => self.pause(gate, gate.stamp()),
                 Err(SendError::Transport(e)) => return Err(e),

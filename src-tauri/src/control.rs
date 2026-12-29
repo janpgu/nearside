@@ -224,6 +224,7 @@ mod tests {
                 json!({"type":"key","code":code,"shift":shift,"alt":alt})
             }
             Input::Home { twice } => json!({"type":"home","twice":twice}),
+            Input::PasteWindows { .. } => json!({"type":"pasteWindows"}),
             Input::Edit { paste } => json!({"type":"edit","paste":paste}),
         })
     }

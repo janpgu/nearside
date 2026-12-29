@@ -464,3 +464,47 @@ it("applies scroll preferences and suppresses gestures over preferences", async 
   wheel(0, 100);
   expect(calls).not.toHaveBeenCalled();
 });
+
+it("types Windows text only on an opted-in, focused mirror and keeps phone paste", async () => {
+  localStorage.setItem(
+    "nearside.gestures",
+    JSON.stringify({
+      speed: 1,
+      swipe: true,
+      reverse: false,
+      windowsPaste: true,
+    }),
+  );
+  status.attached = status.bluetooth = true;
+  status.available[3] = true;
+  status.token = 8;
+  await render();
+  localStorage.removeItem("nearside.gestures");
+  calls.mockClear();
+  const paste = (options: KeyboardEventInit) =>
+    stage().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        code: "KeyV",
+        key: "v",
+        ctrlKey: true,
+        bubbles: true,
+        ...options,
+      }),
+    );
+  paste({});
+  paste({ repeat: true });
+  paste({ shiftKey: true });
+  paste({ altKey: true });
+  expect(calls.mock.calls).toEqual(
+    [{ type: "pasteWindows" }, { type: "edit", paste: true }].map((input) => [
+      "request",
+      { request: { type: "input", token: 8, input } },
+    ]),
+  );
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  calls.mockClear();
+  paste({});
+  expect(calls).not.toHaveBeenCalled();
+});
