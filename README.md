@@ -34,7 +34,11 @@ An optional [companion app](docs/user-guide.md#local-transfers) for iPhone and i
 
 ## Getting started
 
-1. [Build the installer](docs/releasing.md#build-the-windows-installer) or download a [test build](docs/releasing.md#test-builds), then run it.
+**[Download the Windows x64 preview](https://github.com/janpgu/nearside/releases/tag/v0.15.0-preview.1)**
+
+The installer is unsigned. Windows may show **Unknown publisher** or a SmartScreen warning. Check the SHA-256 hash against the release notes before running it.
+
+1. Run `Nearside-Setup-win-x64.exe`.
 2. Choose **Connect iPhone**. If Windows asks about network access, allow private networks only.
 3. On the iPhone, open **Control Center → Screen Mirroring** and choose **Nearside**.
 4. To control the phone, turn on **Settings → Accessibility → Touch → AssistiveTouch**, pair the PC under **Settings → Bluetooth**, then choose **Allow & remember** in Nearside.
@@ -60,7 +64,7 @@ npm ci
 npm run tauri dev
 ```
 
-[Development](docs/development.md) explains the setup and the test suites. [Architecture](docs/architecture.md) describes how the parts fit together.
+[Development](docs/development.md) explains the setup and the test suites. [Architecture](docs/architecture.md) describes how the parts fit together. You can also [build the installer](docs/releasing.md#build-the-windows-installer) or download a [test build](docs/releasing.md#test-builds).
 
 ## Documentation
 

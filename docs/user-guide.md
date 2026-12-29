@@ -15,6 +15,8 @@ To let an assistant on your PC use the mirror, see [MCP server](mcp.md).
 
 ## Set up
 
+Download `Nearside-Setup-win-x64.exe` from [GitHub Releases](https://github.com/janpgu/nearside/releases). The Windows preview is unsigned, so Windows may show **Unknown publisher** or a SmartScreen warning. Follow the checksum instructions on the release page before installing.
+
 1. **Install Nearside.** Run `Nearside-Setup-win-x64.exe`. It installs for your user account and includes the AirPlay receiver.
 2. **Connect.** Choose **Connect iPhone**. If Windows asks about UxPlay, allow it on private networks only. On the iPhone, open **Control Center → Screen Mirroring**, choose **Nearside** and enter the code if asked. After three wrong codes, stop the receiver and connect again for a new one.
 3. **Pair Bluetooth.** Choose **Pair iPhone**. Open **Settings → Bluetooth** on the iPhone, select your PC and confirm the pairing on both devices. You can skip this step if you only want to mirror.
