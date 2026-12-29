@@ -31,7 +31,7 @@ export function useMirrorInput(
   const drag = useRef<{ id: number; last: ReturnType<typeof point> } | null>(
     null,
   );
-  const hoverTimer = useRef<number | undefined>(undefined);
+  const pendingMove = useRef<{ timer: number; flush: () => void } | null>(null);
   const lastScroll = useRef(-Infinity);
   const gesture = useRef(new ScrollGesture());
   const preciseWheel = useRef(new PreciseWheel());
@@ -41,8 +41,8 @@ export function useMirrorInput(
   const keyboard = status.available[3];
   const precise = settings.mode === "precise";
   const cancelHover = useCallback(() => {
-    window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = undefined;
+    window.clearTimeout(pendingMove.current?.timer);
+    pendingMove.current = null;
   }, []);
   useEffect(() => {
     const wheel = preciseWheel.current;
@@ -94,6 +94,14 @@ export function useMirrorInput(
     // Activation can deliver pointerdown before React renders the focus event.
     // Windows checks the actual foreground window on every request.
     if (!focused && !["down", "up", "leave"].includes(input.type)) return;
+    // Keyboard reports carry no position. Send the last move before typing
+    // takes over the Bluetooth worker.
+    if (
+      input.type === "key" ||
+      input.type === "edit" ||
+      input.type === "pasteWindows"
+    )
+      pendingMove.current?.flush();
     if (input.type === "move" && drag.current) drag.current.last = input.point;
     send({
       type: "input",
@@ -270,11 +278,15 @@ export function useMirrorInput(
       if (paused) return;
       if (elapsed < 30) {
         const timestamp = event.timeStamp;
-        hoverTimer.current = window.setTimeout(() => {
-          hoverTimer.current = undefined;
+        const flush = () => {
+          cancelHover();
           lastMove.current = timestamp;
           input({ type: "move", point: position });
-        }, 30 - elapsed);
+        };
+        pendingMove.current = {
+          timer: window.setTimeout(flush, 30 - elapsed),
+          flush,
+        };
         return;
       }
     } else if (elapsed < 16) return;

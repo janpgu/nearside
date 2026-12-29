@@ -73,7 +73,7 @@ Change the mode in **Control settings** and choose **Apply changes**. Nearside r
 - To toggle AssistiveTouch with a triple-click of the side or Home button, select only **AssistiveTouch** under **Settings → Accessibility → Accessibility Shortcut**.
 - For a button next to Screen Mirroring, create a shortcut in **Shortcuts** with the **Set AssistiveTouch** action. Tap **Turn** and choose **Toggle**. Name it **Toggle AssistiveTouch**, then [add it to Control Center](https://support.apple.com/en-ca/guide/shortcuts/apd06a9201d4/ios) using **Add a Control → Shortcut → Choose**. Tap it once when you start mirroring and again when you finish.
 - To hide the AssistiveTouch menu, turn off [Always Show Menu](https://support.apple.com/en-mide/guide/iphone/iph96b21954/27/ios/27) and leave **AssistiveTouch** on.
-- If clicks land in the wrong place, press **Ctrl+R** to rotate the mapping by 90°. In **Zoom tap**, this reverses the direction.
+- If the pointer moves in the wrong direction, press **Ctrl+R** to rotate the mapping by 90°. In **Zoom tap**, this reverses the direction.
 - In **Pointer** mode, watch the iPhone pointer. It can drift from the Windows pointer.
 
 If the picture includes black bars, choose the phone's shape under **Control settings**: **11 × 16** for a wide display, **9 × 19.5** for a tall one or **9 × 16** for older models.
@@ -239,6 +239,7 @@ Start with **Check connection** under **Connection help**. It checks your networ
 | The PC is missing from Bluetooth settings                       | Attach the PC's Wi-Fi and Bluetooth antenna, even if you use Ethernet. Also look under **Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices**.      |
 | The iPhone is connected but Nearside still asks you to pair     | Look for a second entry with the PC's name under **Settings → Bluetooth** and pair it too.                                                                                       |
 | The pointer moves but clicks do nothing                         | Check that **AssistiveTouch** is on.                                                                                                                                             |
+| The Duo pointer reaches the edge too early in **Precise** mode  | Try unfolding the Duo and folding it again, or the reverse if it’s already open. Check the pointer at the center and edges of the mirror.                                        |
 | Scrolling fails or **Re-pair Bluetooth** stays visible          | Forget the PC on the iPhone and pair it again while Nearside is running. iOS can keep [outdated Bluetooth data](https://github.com/onehumanbeing/esp32-iphone-agent/issues/203). |
 | Bluetooth was interrupted                                       | Choose **Start Bluetooth**, then enable input.                                                                                                                                   |
 | The picture is frozen                                           | Stop input and reconnect. Nearside cannot detect every frozen picture.                                                                                                           |
