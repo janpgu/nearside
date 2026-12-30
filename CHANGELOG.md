@@ -2,9 +2,9 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.15.0 - Unreleased
+## [0.15.0 Preview 1](https://github.com/janpgu/nearside/releases/tag/v0.15.0-preview.1) - 2026-12-30
 
-First public version.
+First public Windows preview. The installer is unsigned and updates are manual.
 
 - iPhone mirroring over AirPlay with picture in picture, borderless, full-screen and actual-size modes
 - Mouse, keyboard, scroll wheel and touchpad control over Bluetooth, approved and remembered per phone
